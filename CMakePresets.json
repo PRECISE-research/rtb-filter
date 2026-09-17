@@ -1,0 +1,119 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "description": "Settings every preset shares. Preset names are deliberately short: the build tree is build/<presetName>, and MSVC still refuses object paths past the Windows path limit, which a long checkout plus a long preset name reaches on its own.",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "FILTER_BUILD_TESTING": "ON",
+        "FILTER_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "msvc",
+      "inherits": "base",
+      "displayName": "MSVC (Ninja Multi-Config)",
+      "description": "cl driven by Ninja, from a Visual Studio developer shell: Ninja does not set the environment up, so cl is only found if the shell already has it. Multi-Config so that Debug and Release come out of one configure and one compile database.",
+      "generator": "Ninja Multi-Config",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "cl" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "msvc-vs",
+      "inherits": "base",
+      "displayName": "MSVC (Visual Studio 17 2022, x64)",
+      "description": "The IDE generator, for opening the tree in Visual Studio. It sets its own environment, so it does not need a developer shell.",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "clang-cl",
+      "inherits": "base",
+      "displayName": "clang-cl (Ninja Multi-Config)",
+      "description": "The LLVM toolchain shipped with Visual Studio, in MSVC-compatible mode. A second front end over the same standard library catches what one compiler alone accepts; also needs a developer shell.",
+      "generator": "Ninja Multi-Config",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang-cl" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "gcc",
+      "inherits": "base",
+      "displayName": "GCC (Ninja, Release)",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "clang",
+      "inherits": "base",
+      "displayName": "Clang (Ninja, Release)",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "asan-ubsan",
+      "inherits": "base",
+      "displayName": "GCC with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "description": "RelWithDebInfo, not Debug: the sanitizers need optimisation to run the suite at a usable speed and debug information to name a line. -fno-sanitize-recover=all makes the first report an exit code, so a run that only prints a diagnostic cannot pass. Point CMAKE_CXX_COMPILER at clang++ for the same build under the other toolchain.",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
+      },
+      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "tidy",
+      "inherits": "base",
+      "displayName": "clang-tidy during the build",
+      "description": "Runs .clang-tidy on every translation unit the build compiles, which for a header-only library means the tests and the examples, and through them the headers. The compiler is whatever the environment provides, so this works from a developer shell on Windows and from a plain shell elsewhere. WarningsAsErrors is empty in .clang-tidy, so findings are printed and the build still succeeds.",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_CLANG_TIDY": "clang-tidy"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win", "hidden": true, "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "posix", "hidden": true, "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc", "inherits": "win", "configurePreset": "msvc", "configuration": "Release" },
+    { "name": "msvc-vs", "inherits": "win", "configurePreset": "msvc-vs", "configuration": "Release" },
+    { "name": "clang-cl", "inherits": "win", "configurePreset": "clang-cl", "configuration": "Release" },
+    { "name": "gcc", "inherits": "posix", "configurePreset": "gcc" },
+    { "name": "clang", "inherits": "posix", "configurePreset": "clang" },
+    { "name": "asan-ubsan", "inherits": "posix", "configurePreset": "asan-ubsan" },
+    { "name": "tidy", "configurePreset": "tidy" }
+  ],
+  "testPresets": [
+    {
+      "name": "common",
+      "hidden": true,
+      "description": "outputOnFailure so that a failing case prints the numbers it compared instead of only its name. noTestsAction error because ctest exits 0 when it finds no tests at all, which is indistinguishable from a suite that passed.",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": false }
+    },
+    { "name": "win", "hidden": true, "inherits": "common", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "posix", "hidden": true, "inherits": "common", "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc", "inherits": "win", "configurePreset": "msvc", "configuration": "Release" },
+    { "name": "msvc-vs", "inherits": "win", "configurePreset": "msvc-vs", "configuration": "Release" },
+    { "name": "clang-cl", "inherits": "win", "configurePreset": "clang-cl", "configuration": "Release" },
+    { "name": "gcc", "inherits": "posix", "configurePreset": "gcc" },
+    { "name": "clang", "inherits": "posix", "configurePreset": "clang" },
+    { "name": "asan-ubsan", "inherits": "posix", "configurePreset": "asan-ubsan" },
+    { "name": "tidy", "inherits": "common", "configurePreset": "tidy" }
+  ]
+}
