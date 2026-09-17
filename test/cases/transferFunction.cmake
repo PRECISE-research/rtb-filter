@@ -7,4 +7,5 @@ filter_add_test_suite(testTransferFunction
             multiplyRejectsMismatchedSamplingFrequency
             responseMatchesScipyReal
             responseMatchesScipyComplex
-            getBodeThrowsWithoutSamplingFrequency)
+            getBodeThrowsWithoutSamplingFrequency
+            gainIsFlooredAtTransmissionZero)

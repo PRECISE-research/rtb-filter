@@ -446,6 +446,60 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    int runGainIsFlooredAtTransmissionZero() {
+        bool failed{ false };
+        // A transmission zero makes |H| exactly zero, and 20*log10(0) is -inf. A notch at its own
+        // centre, an FIR null and a comb tooth all land there, so the filters that do their job
+        // best were the ones whose gain could not be plotted, averaged or compared. The floor is
+        // 1e-20, which is -400 dB: 380 dB below anything a double-precision filter resolves.
+        const double floorDecibels{ -400.0 };
+
+        // A single zero at z = 1: H(1) = 1 - 1, exactly zero in any arithmetic.
+        const TransferFunction<double> differencer(std::vector<double>{ 1.0, -1.0 },
+                                                   std::vector<double>{ 1.0 });
+        failed |= checkClose(std::abs(differencer.getResponseAt(0.0)), 0.0, 0.0,
+                             "1 - z^-1 has a response of exactly zero at DC");
+        const double atZero{ differencer.getGainAt(0.0) };
+        failed |= check(std::isfinite(atZero), "and its gain there is a finite number");
+        failed |= checkClose(atZero, floorDecibels, 1e-9, "which is the -400 dB floor");
+
+        // Just off the zero the gain is the real thing and nowhere near the floor, so the floor is
+        // a floor and not a clamp on everything.
+        const double nearZero{ differencer.getGainAt(1e-4) };
+        failed |= check(nearZero > -100.0 && nearZero < -60.0,
+                        "a little away from the zero the gain is the real -80 dB, got "
+                            + atFullPrecision(nearZero));
+        failed |= checkClose(differencer.getGainAt(std::numbers::pi), 20.0 * std::log10(2.0), 1e-12,
+                             "and at Nyquist it is 20*log10(2)");
+
+        // getBode reads the same floor, because it shares the conversion. The transfer function
+        // that is zero everywhere is the only one whose response is exactly zero at every grid
+        // point: a notch designed to null one grid frequency does not, because 2*pi*i/fs is not
+        // exactly pi/2 in binary and its response there comes out at 3e-16 rather than 0.
+        const TransferFunction<double> silence(std::vector<double>{ 0.0 },
+                                               std::vector<double>{ 1.0 }, 100.0);
+        std::vector<double> xValues, gain, phase;
+        silence.getBode(xValues, gain, phase);
+        failed |= check(!gain.empty(), "getBode on the zero transfer function reports a grid");
+        bool everyGainIsTheFloor{ !gain.empty() };
+        for (std::size_t i = 0; i < gain.size(); ++i)
+            everyGainIsTheFloor = everyGainIsTheFloor && std::isfinite(gain[i])
+                                  && std::abs(gain[i] - floorDecibels) <= 1e-9;
+        failed |= check(everyGainIsTheFloor,
+                        "and every one of its " + std::to_string(gain.size())
+                            + " gains is the finite -400 dB floor rather than -inf");
+
+        // The notch that very nearly nulls a grid point, for contrast: -310 dB is a real number
+        // that the floor must NOT round up to itself.
+        const TransferFunction<double> quarterRateNotch(std::vector<double>{ 1.0, 0.0, 1.0 },
+                                                        std::vector<double>{ 1.0 }, 100.0);
+        const double atNearNull{ quarterRateNotch.getGainAt(2 * std::numbers::pi / 100.0 * 25.0) };
+        failed |= check(atNearNull < -300.0 && atNearNull > floorDecibels,
+                        "a near-null is left where it is, got " + atFullPrecision(atNearNull));
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -460,6 +514,7 @@ namespace {
         { "responseMatchesScipyReal", &runResponseMatchesScipyReal },
         { "responseMatchesScipyComplex", &runResponseMatchesScipyComplex },
         { "getBodeThrowsWithoutSamplingFrequency", &runGetBodeThrowsWithoutSamplingFrequency },
+        { "gainIsFlooredAtTransmissionZero", &runGainIsFlooredAtTransmissionZero },
     };
 
     int usage(const char* program) {

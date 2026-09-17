@@ -167,10 +167,16 @@ namespace rtb {
             return numerator_.evaluateAt(zInverse) / denominator_.evaluateAt(zInverse);
         }
 
+        // Floored at 1e-20, which is -400 dB. A transmission zero makes |H| exactly zero -- a
+        // notch at its own centre frequency, an FIR null, a comb tooth -- and log10(0) is -inf, so
+        // the gain of a filter that does exactly what it was designed to do could not be plotted,
+        // averaged or compared. -400 dB is 380 dB below anything a double-precision filter can
+        // resolve, so nothing that was a number before is now a different number.
         template <std::floating_point T>
         double TransferFunction<T>::decibels(Complex response) {
 
-            return 20 * std::log10(static_cast<double>(std::abs(response)));
+            constexpr double smallestGain{ 1e-20 };
+            return 20 * std::log10(std::max(static_cast<double>(std::abs(response)), smallestGain));
         }
 
         template <std::floating_point T>
