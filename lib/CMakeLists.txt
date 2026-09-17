@@ -2,6 +2,7 @@
 
 # One entry per line, alphabetically, so that two people adding a header land on different lines.
 set(Filter_HEADERS rtb/Filter/Biquad.h
+                   rtb/Filter/CombFilter.h
                    rtb/Filter/Denormals.h
                    rtb/Filter/DeprecatedNamespace.h
                    rtb/Filter/Designer.h
@@ -16,7 +17,8 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
 
 # Template definitions, included by their own headers. Marked HEADER_FILE_ONLY so that no
 # generator tries to compile them on their own.
-set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Designer.tpp
+set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/CombFilter.tpp
+                                   rtb/Filter/Designer.tpp
                                    rtb/Filter/DirectFormFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/SosFilter.tpp
