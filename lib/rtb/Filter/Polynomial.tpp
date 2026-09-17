@@ -17,10 +17,10 @@
 #define rtb_Filter_Polynomial_tpp
 
 #include <algorithm>
-#include <cstddef>
-#include <vector>
 #include <complex>
+#include <cstddef>
 #include <ostream>
+#include <vector>
 
 #include "Polynomial.h"
 
@@ -101,7 +101,7 @@ namespace rtb {
 
         template <typename T>
         Polynomial<T>::Polynomial(size_t order) :
-            coefficients_(order + 1, .0), size_(order + 1), order_(order) { }
+            coefficients_(order + 1, .0), order_(order), size_(order + 1) { }
 
         template <typename T>
         size_t Polynomial<T>::getOrder() const {

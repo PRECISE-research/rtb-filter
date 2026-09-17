@@ -17,10 +17,10 @@
 #ifndef rtb_Filter_StateSpaceFilter_tpp
 #define rtb_Filter_StateSpaceFilter_tpp
 
-#include <vector>
-#include <ostream>
-#include <limits>
 #include <cmath>
+#include <limits>
+#include <ostream>
+#include <vector>
 
 #include "StateSpaceFilter.h"
 

@@ -16,9 +16,9 @@
 #ifndef rtb_Filter_Filter_tpp
 #define rtb_Filter_Filter_tpp
 
-#include <vector>
-#include <ostream>
 #include <complex>
+#include <ostream>
+#include <vector>
 
 #include "Filter.h"
 
@@ -27,10 +27,10 @@ namespace rtb {
 
         template<typename T>
         Filter<T>::Filter() :
-            count_(0),
             tf_({ 1 }, { 1 }),
-            y_(tf_.getDenominatorSize(), .0),
             x_(tf_.getNumeratorSize(), .0),
+            y_(tf_.getDenominatorSize(), .0),
+            count_(0),
             n_(tf_.getDenominatorSize()),
             m_(tf_.getNumeratorSize()) { }
 
@@ -47,9 +47,9 @@ namespace rtb {
         template<typename T>
         Filter<T>::Filter(const TransferFunction<T>& tf) :
             tf_(tf),
-            count_(0),
-            y_(tf_.getDenominatorSize(), .0),
             x_(tf_.getNumeratorSize(), .0),
+            y_(tf_.getDenominatorSize(), .0),
+            count_(0),
             n_(tf_.getDenominatorSize()),
             m_(tf_.getNumeratorSize())  { }
 

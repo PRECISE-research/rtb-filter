@@ -15,11 +15,13 @@
 
 #ifndef rtb_Filter_Filter_h
 #define rtb_Filter_Filter_h
+
+#include <complex>
+#include <cstddef>
 #include <ostream>
 #include <vector>
-#include <cstddef>
+
 #include "TransferFunction.h"
-#include <complex>
 
 namespace rtb {
     namespace Filter {

@@ -16,6 +16,7 @@
 
 #ifndef rtb_Filter_StateSpaceFilter_h
 #define rtb_Filter_StateSpaceFilter_h
+
 #include <ostream>
 #include <vector>
 

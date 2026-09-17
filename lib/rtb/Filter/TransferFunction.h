@@ -16,12 +16,13 @@
 #ifndef rtb_Filter_TransferFunction_h
 #define rtb_Filter_TransferFunction_h
 
-#include "Polynomial.h"
+#include <cmath>
+#include <complex>
+#include <cstddef>
 #include <ostream>
 #include <vector>
-#include <complex>
-#include <cmath>
-#include <cstddef>
+
+#include "Polynomial.h"
 
 namespace rtb {
     namespace Filter {
@@ -32,15 +33,15 @@ namespace rtb {
         public:
             typedef std::complex<T> Complex;
 
-            TransferFunction() : numerator_({ { 1 } }), denominator_({ { 1 } }), samplingFrequency_(0.) { }
+            TransferFunction() : samplingFrequency_(0.), numerator_({ { 1 } }), denominator_({ { 1 } }) { }
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator) :
-                numerator_(numerator), denominator_(denominator), samplingFrequency_(0.){
+                samplingFrequency_(0.), numerator_(numerator), denominator_(denominator) {
                 normalize();
             }
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator, double samplingFrequency) :
-                numerator_(numerator), denominator_(denominator), samplingFrequency_(samplingFrequency) {
+                samplingFrequency_(samplingFrequency), numerator_(numerator), denominator_(denominator) {
                 normalize();
             }
 
