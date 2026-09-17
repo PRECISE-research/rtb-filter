@@ -5,6 +5,7 @@ filter_add_test_suite(testPolynomial
             evaluateConstantPolynomial
             evaluateAtZero
             rejectsEmptyCoefficients
+            getCoefficientOutOfRangeThrows
             multiplyMatchesConvolve
             multiplyByZeroPolynomial
             addIsCommutative

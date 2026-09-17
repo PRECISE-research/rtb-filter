@@ -27,6 +27,7 @@
 #include <limits>
 #include <numbers>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -217,6 +218,46 @@ namespace {
         Polynomial<double> smallest({ 7.0 });
         failed |= check(smallest.getSize() == 1 && smallest.getOrder() == 0,
                         "one coefficient is accepted and has order 0");
+        return failed ? 1 : 0;
+    }
+
+    int runGetCoefficientOutOfRangeThrows() {
+        bool failed{ false };
+        // getCoefficient indexes through at(), which is why it is not noexcept: an index the
+        // polynomial does not have is a throw rather than a read past the end of a vector. Written
+        // with its own try/catch rather than through the harness's checkThrows, because that helper
+        // catches std::invalid_argument only and the type is the point here -- a bounds error is
+        // not a value error, and the library's set-up contract is about the latter.
+        const Polynomial<double> quadratic({ 1.0, 2.0, 3.0 });
+        failed |= check(quadratic.getCoefficient(2) == Complex(3.0, 0.0),
+                        "the last coefficient of a 3-coefficient polynomial reads back");
+
+        bool threwOutOfRange{ false };
+        bool threwSomethingElse{ false };
+        try {
+            static_cast<void>(quadratic.getCoefficient(3));
+        } catch (const std::out_of_range&) {
+            threwOutOfRange = true;
+        } catch (const std::exception&) {
+            threwSomethingElse = true;
+        }
+        failed |= check(threwOutOfRange, "and one past the end throws std::out_of_range");
+        failed |= check(!threwSomethingElse, "and nothing of another type");
+
+        // Which matters more than it looks, because the trimming rule makes an index that was valid
+        // for the array the caller pasted invalid for the polynomial built from it: { 1, -1, 0 } has
+        // two coefficients, not three.
+        const Polynomial<double> trimmed({ 1.0, -1.0, 0.0 });
+        failed |= check(trimmed.getSize() == 2,
+                        "{ 1, -1, 0 } keeps two coefficients, got " + std::to_string(trimmed.getSize()));
+        bool trimmedThrew{ false };
+        try {
+            static_cast<void>(trimmed.getCoefficient(2));
+        } catch (const std::out_of_range&) {
+            trimmedThrew = true;
+        }
+        failed |= check(trimmedThrew,
+                        "and index 2, which the pasted array had, throws on the polynomial");
         return failed ? 1 : 0;
     }
 
@@ -651,6 +692,7 @@ namespace {
         { "evaluateConstantPolynomial", &runEvaluateConstantPolynomial },
         { "evaluateAtZero", &runEvaluateAtZero },
         { "rejectsEmptyCoefficients", &runRejectsEmptyCoefficients },
+        { "getCoefficientOutOfRangeThrows", &runGetCoefficientOutOfRangeThrows },
         { "multiplyMatchesConvolve", &runMultiplyMatchesConvolve },
         { "multiplyByZeroPolynomial", &runMultiplyByZeroPolynomial },
         { "addIsCommutative", &runAddIsCommutative },
