@@ -24,33 +24,13 @@ if(FILTER_BUILD_TESTING)
 endif()
 
 if(FILTER_INSTALL)
-    set(ConfigPackageLocation ${CMAKE_INSTALL_LIBDIR}/Filter)
-
-    include(CMakePackageConfigHelpers)
-    configure_package_config_file(FilterConfig.cmake.in
-                                  ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-                                  INSTALL_DESTINATION ${ConfigPackageLocation}
-                                  PATH_VARS CMAKE_INSTALL_INCLUDEDIR)
-
-    write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-                                     VERSION 0.1
-                                     COMPATIBILITY ExactVersion)
-
-    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-            DESTINATION ${ConfigPackageLocation}
-            RENAME FilterConfig.cmake)
-
-    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-            DESTINATION ${ConfigPackageLocation})
-
-    install(EXPORT Filter_Exports NAMESPACE rtb::
-            DESTINATION ${ConfigPackageLocation})
+    include("${CMAKE_CURRENT_LIST_DIR}/cmake/Install.cmake")
 endif()
 
 # Target names are global: a host project that already has an uninstall target would fail to
 # configure if this one were created unconditionally.
 if(PROJECT_IS_TOP_LEVEL AND FILTER_INSTALL AND NOT TARGET uninstall)
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
                    @ONLY)
     add_custom_target(uninstall

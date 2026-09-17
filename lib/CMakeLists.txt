@@ -44,6 +44,4 @@ endif()
 if(FILTER_INSTALL)
     install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS}
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rtb/Filter)
-
-    install(TARGETS rtb_filter EXPORT Filter_Exports DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()

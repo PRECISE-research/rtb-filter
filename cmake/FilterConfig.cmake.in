@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+# Nothing below may rely on PACKAGE_PREFIX_DIR: the copy of this file that serves the build tree
+# computes it from the install destination, which means nothing there.
+
+include("${CMAKE_CURRENT_LIST_DIR}/FilterTargets.cmake")
+
+check_required_components(Filter)
