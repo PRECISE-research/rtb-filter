@@ -35,7 +35,10 @@ namespace rtb {
         template<typename T>
         typename TransferFunction<T>::Complex TransferFunction<T>::getResponseAt(double w) const {
 
-            return numerator_.solveFor(std::exp(Complex(0, w))) / denominator_.solveFor(std::exp(Complex(0, w)));
+            // w is an angle in radians per sample and is always a double; the point it is turned
+            // into is a std::complex<T>. Spelling that conversion out is what lets T be float.
+            return numerator_.solveFor(std::exp(Complex(0, static_cast<T>(w))))
+                 / denominator_.solveFor(std::exp(Complex(0, static_cast<T>(w))));
         }
 
         template<typename T>

@@ -45,10 +45,15 @@ namespace rtb {
             double F = 4 * h * a / denom;
             double y = A * lastValue_ + B * lastFirstDerivative_ + E * (value + lastValue_) / 2;
             double yd = C * lastValue_ + D * lastFirstDerivative_ + F * (value + lastValue_) / 2;
-            lastSecondDerivative_ = (yd - lastFirstDerivative_) / h;
+            // The recursion runs in double whatever T is, so a float filter keeps double-precision
+            // state through the step and rounds once on the way out. The three conversions are
+            // written out because an implicit one is a warning the compiler is right to give: at
+            // T = float these lines do lose digits, and the loss should be somebody's decision
+            // rather than a silent consequence of the state being narrower than the arithmetic.
+            lastSecondDerivative_ = static_cast<T>((yd - lastFirstDerivative_) / h);
 
-            lastValue_ = y;
-            lastFirstDerivative_ = yd;
+            lastValue_ = static_cast<T>(y);
+            lastFirstDerivative_ = static_cast<T>(yd);
             return lastValue_;
         }
 
