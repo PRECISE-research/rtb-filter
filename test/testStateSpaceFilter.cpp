@@ -113,6 +113,22 @@ namespace {
         return 20.0 * std::log10(fitResponse(parameters, sampleRateHz, probeHz, 400).magnitude);
     }
 
+    // The frequency at which the filter is 3.0103 dB down, found by bisection on the measured gain,
+    // which is monotone through the cutoff for every design here. Forty halvings of a range that
+    // starts at the whole spectrum leave an interval of 1e-11 of the sample rate.
+    [[nodiscard]] double minusThreeDbHz(const Ssf::Parameters& parameters, double sampleRateHz) {
+        double low = sampleRateHz * 1e-4;
+        double high = sampleRateHz * 0.45;
+        for (int iteration = 0; iteration < 40; ++iteration) {
+            const double middle = 0.5 * (low + high);
+            if (gainDbAt(parameters, sampleRateHz, middle) > minusThreeDecibels)
+                low = middle;
+            else
+                high = middle;
+        }
+        return 0.5 * (low + high);
+    }
+
     // The damping ratio of the two discrete poles, recovered from the filter's own impulse response.
     // Once the impulse has left the input term, a second-order filter satisfies
     // y[n] = -a1*y[n-1] - a2*y[n-2] exactly, so a least-squares solve over the tail returns (a1, a2)
@@ -261,19 +277,26 @@ namespace {
         // state equations in Python, so this compares the library against an independent
         // implementation rather than against itself. Tolerance zero for the same reason as the
         // legacy pin: +, -, * and / on doubles, all exactly specified by IEEE-754.
+        //
+        // Both pre-warped and plain sequences, because pre-warping is the shipped default and a
+        // sample-by-sample pin on every mode but the default one would leave the recursion every
+        // consumer runs held only by the aggregate response measurements below.
         std::size_t sequencesChecked{ 0 };
         for (const goldens::StateSpaceSequence& sequence : goldens::stateSpaceSequences) {
-            if (std::strcmp(sequence.mode, "corrected") != 0)
+            const bool prewarped = std::strcmp(sequence.mode, "correctedPrewarped") == 0;
+            if (!prewarped && std::strcmp(sequence.mode, "corrected") != 0)
                 continue;
             ++sequencesChecked;
             const WorstDifference worst =
-                runAgainstSequence(sequence, correctedParameters(sequence.cutoffHz, false));
-            const std::string label = std::string(" on ") + sequence.signalName;
+                runAgainstSequence(sequence, correctedParameters(sequence.cutoffHz, prewarped));
+            const std::string label = std::string(prewarped ? " pre-warped on " : " on ")
+                                      + sequence.signalName;
             failed |= checkClose(worst.value, 0.0, 0.0, "the corrected value matches the replica" + label);
             failed |= checkClose(worst.firstDerivative, 0.0, 0.0, "and its first derivative" + label);
             failed |= checkClose(worst.secondDerivative, 0.0, 0.0, "and its second derivative" + label);
         }
-        failed |= check(sequencesChecked == 3, "all three golden corrected sequences were driven, ran "
+        failed |= check(sequencesChecked == 5, "all five golden corrected sequences were driven, three "
+                                               "plain and two pre-warped, ran "
                                                    + std::to_string(sequencesChecked));
         return failed ? 1 : 0;
     }
@@ -284,31 +307,34 @@ namespace {
         // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff by definition, and the
         // pre-1.0 recursion is 9.59 dB down there.
         //
-        // Without pre-warping the bilinear transform moves the cutoff by O((cutoffHz/fs)^2), so the
-        // -3.0103 dB assertion is made where that is smaller than the tolerance, and the whole grid
-        // is held to the response the same recursion has in Python.
+        // Pre-warped, every pair on the grid is at -3.0103 dB. Without pre-warping the bilinear
+        // transform moves the cutoff by O((cutoffHz/fs)^2), so there the -3.0103 dB assertion is
+        // made only where that is smaller than the tolerance; the whole grid, warped and not, is
+        // held to the response the same recursion has in Python.
         double worstAgainstGolden{ 0.0 };
         std::size_t pairsChecked{ 0 };
         std::size_t pairsAtMinusThreeDb{ 0 };
         for (const goldens::StateSpaceResponse& row : goldens::stateSpaceResponses) {
-            if (std::strcmp(row.mode, "corrected") != 0)
+            const bool prewarped = std::strcmp(row.mode, "correctedPrewarped") == 0;
+            if (!prewarped && std::strcmp(row.mode, "corrected") != 0)
                 continue;
             ++pairsChecked;
-            const double measured = gainDbAt(correctedParameters(row.cutoffHz, false), row.sampleRateHz,
+            const double measured = gainDbAt(correctedParameters(row.cutoffHz, prewarped), row.sampleRateHz,
                                              row.cutoffHz);
             worstAgainstGolden = std::max(worstAgainstGolden, std::abs(measured - row.gainAtCutoffDb));
-            if (row.cutoffHz / row.sampleRateHz <= 0.01) {
+            if (prewarped || row.cutoffHz / row.sampleRateHz <= 0.01) {
                 ++pairsAtMinusThreeDb;
                 failed |= checkClose(measured, minusThreeDecibels, 0.005,
-                                     "gain at the cutoff, " + atFullPrecision(row.cutoffHz) + " Hz at "
-                                         + atFullPrecision(row.sampleRateHz) + " Hz");
+                                     std::string(prewarped ? "pre-warped" : "plain")
+                                         + " gain at the cutoff, " + atFullPrecision(row.cutoffHz)
+                                         + " Hz at " + atFullPrecision(row.sampleRateHz) + " Hz");
             }
         }
         failed |= checkClose(worstAgainstGolden, 0.0, 1e-7,
                              "and every pair on the golden grid agrees with the replica response");
-        failed |= check(pairsChecked == 21 && pairsAtMinusThreeDb == 8,
+        failed |= check(pairsChecked == 42 && pairsAtMinusThreeDb == 29,
                         "the grid was walked: " + std::to_string(pairsChecked) + " pairs, "
-                            + std::to_string(pairsAtMinusThreeDb) + " of them below f0/fs = 0.01");
+                            + std::to_string(pairsAtMinusThreeDb) + " of them held to -3.0103 dB");
         return failed ? 1 : 0;
     }
 
@@ -459,6 +485,71 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runPrewarpMakesCutoffExact() {
+        bool failed{ false };
+        // The measurement the pre-warp exists for: where the filter is actually 3 dB down, found by
+        // driving it with sines. 300 Hz at 1 kHz is the extreme case a real consumer reaches --
+        // cometa_middleware designs a 300 Hz low-pass at 2 kHz -- and unwarped it lands at 240.6 Hz,
+        // a fifth of the way down the spectrum from where it was asked for.
+        struct Grid {
+            double cutoffHz;
+            double sampleRateHz;
+        };
+        constexpr Grid grid[]{ { 300.0, 1000.0 }, { 6.0, 100.0 }, { 50.0, 1000.0 }, { 20.0, 100.0 } };
+        for (const Grid& point : grid) {
+            const std::string where = atFullPrecision(point.cutoffHz) + " Hz at "
+                                      + atFullPrecision(point.sampleRateHz) + " Hz";
+            const double warped = minusThreeDbHz(correctedParameters(point.cutoffHz, true),
+                                                 point.sampleRateHz);
+            failed |= checkClose(warped, point.cutoffHz, 0.01, "pre-warped, the -3 dB point is at " + where);
+
+            // And the same measurement without it, against the golden for that recursion, so that
+            // this case says what pre-warping is worth rather than only that it is on.
+            const goldens::StateSpaceResponse& plain =
+                findResponse("corrected", point.cutoffHz, point.sampleRateHz);
+            const double unwarped = minusThreeDbHz(correctedParameters(point.cutoffHz, false),
+                                                   point.sampleRateHz);
+            failed |= checkCloseRel(unwarped, plain.minusThreeDbHz, 1e-6,
+                                    "and without it, where the replica says: " + where);
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runGapLongerThanHalfACutoffPeriodReseeds() {
+        bool failed{ false };
+        // The sample loop must not throw, and a gap is a normal event in a real-time stream. Once
+        // cutoffHz*dt reaches 0.5 the pre-warped recursion has no meaning -- the tangent has passed
+        // through pi/2 -- so the filter starts again from that sample, exactly as it does from a
+        // first sample.
+        Ssf filter(correctedParameters(6.0, true));
+        for (std::size_t i = 0; i < 100; ++i)
+            filter.filter(std::sin(0.2 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
+        failed |= check(std::abs(filter.getFilteredFirstDerivative()) > 0.0,
+                        "the filter is running with a derivative to lose");
+
+        // 6 Hz across 0.05 s is 0.3 of a cutoff period: filtered, not reseeded.
+        const double afterShortGap = filter.filter(2.0, 0.099 + 0.05);
+        failed |= check(afterShortGap != 2.0, "a gap of 0.3 cutoff periods is filtered as a long step");
+
+        // 6 Hz across 0.1 s is 0.6 of one: reseeded.
+        const double afterLongGap = filter.filter(2.0, 0.149 + 0.1);
+        failed |= checkClose(afterLongGap, 2.0, 0.0, "a gap of 0.6 cutoff periods returns the input itself");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), 0.0, 0.0, "with no first derivative");
+        failed |= checkClose(filter.getFilteredSecondDerivative(), 0.0, 0.0, "and no second derivative");
+
+        // And it is a reseed, not a reset: the stream carries on from there.
+        const double next = filter.filter(2.5, 0.25);
+        failed |= check(next > 2.0 && next < 2.5, "and the next sample is filtered from the new seed");
+
+        // With pre-warping off there is no such limit, and the same gap is just a long step.
+        Ssf plain(correctedParameters(6.0, false));
+        plain.filter(0.0, 0.0);
+        const double acrossGap = plain.filter(2.0, 1.0);
+        failed |= check(acrossGap != 2.0 && std::isfinite(acrossGap),
+                        "without pre-warping a six-second gap is filtered, not reseeded");
+        return failed ? 1 : 0;
+    }
+
 // The deprecated entry points are the subject of the case below, so the diagnostic is off for it
 // and turned back on straight afterwards.
 #if defined(_MSC_VER)
@@ -532,6 +623,8 @@ namespace {
         { "dcGroupDelayMatchesPublishedValue", &runDcGroupDelayMatchesPublishedValue },
         { "derivativesMatchAnalyticResponse", &runDerivativesMatchAnalyticResponse },
         { "duplicateTimestampIsANoOp", &runDuplicateTimestampIsANoOp },
+        { "prewarpMakesCutoffExact", &runPrewarpMakesCutoffExact },
+        { "gapLongerThanHalfACutoffPeriodReseeds", &runGapLongerThanHalfACutoffPeriodReseeds },
         { "deprecatedEntryPointsUseTheStoredParameters", &runDeprecatedEntryPointsUseTheStoredParameters },
     };
 

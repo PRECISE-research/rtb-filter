@@ -33,7 +33,7 @@ namespace rtb {
         // THE STATE EQUATIONS. The filter is a mass-spring-damper driven by the input u:
         //
         //     y'  = yd
-        //     yd' = a*(u - y) - b*yd,      a = w0^2,  b = sqrt(2)*w0,  w0 = 2*pi*cutoffHz
+        //     yd' = a*(u - y) - b*yd,      a = w0^2,  b = sqrt(2)*w0
         //
         // The damping ratio is b/(2*sqrt(a)) = 1/sqrt(2), which is what makes the continuous filter
         // a second-order Butterworth rather than a critically damped one. y is the filtered value,
@@ -49,6 +49,20 @@ namespace rtb {
         //     den   = 4 + 2*h*b + h*h*a
         //     y [n] = [ (4 + 2*h*b - h*h*a)*y[n-1] + 4*h*yd[n-1] + 2*h*h*a*uMid ] / den
         //     yd[n] = [ -4*h*a*y[n-1] + (4 - 2*h*b - h*h*a)*yd[n-1] + 4*h*a*uMid ] / den
+        //
+        // PRE-WARPING. w0 is 2*pi*cutoffHz warped through the discretisation,
+        // w0 = (2/h)*tan(pi*cutoffHz*h), so that the DIGITAL cutoff is the one that was asked for.
+        // Without it the bilinear transform lands the cutoff low by tan(pi*f0*h)/(pi*f0*h): 300 Hz
+        // at 1 kHz turns over at 240.6 Hz, and 6 Hz at 100 Hz at 5.93 Hz. It costs one tangent
+        // whenever the step changes, and Parameters::prewarp turns it off.
+        //
+        // A GAP LONGER THAN HALF A CUTOFF PERIOD RESEEDS. The tangent is meaningless once
+        // cutoffHz*h reaches 0.5, and a long gap between samples is a normal event in a real-time
+        // stream -- a dropped connection, a device that stopped and started. Rather than throw from
+        // the sample loop, the filter starts again from that sample exactly as it does from a first
+        // one: the value is the input and the derivatives are zero. Everything before the gap is
+        // forgotten, which is the honest answer, because the state was describing a signal that is
+        // no longer being sampled. With prewarp off there is no such limit and no reseeding.
         //
         // A REPEATED TIMESTAMP IS A NO-OP. h = 0 leaves y and yd exactly where they were -- the
         // step matrix is the identity and the input term is zero -- and the acceleration is still
@@ -149,15 +163,36 @@ namespace rtb {
             friend std::ostream& operator<< (std::ostream& os, const StateSpaceFilter<U>& tf);
 
         private:
+            // The step matrix for one h, and the two coefficients of the state equation it was
+            // built from. The acceleration is read off the equation, so a and b are kept rather
+            // than recovered from the matrix.
+            struct Coefficients {
+                double squaredFrequency{ 0.0 };
+                double damping{ 0.0 };
+                double valueFromValue{ 0.0 };
+                double valueFromDerivative{ 0.0 };
+                double derivativeFromValue{ 0.0 };
+                double derivativeFromDerivative{ 0.0 };
+                double valueFromInput{ 0.0 };
+            };
+
             // A first sample is filtered by being taken as the filter's own state: there is nothing
             // behind it to filter it against.
             void seedFrom(T value, double timeSeconds) noexcept;
-            // One step of the recursion, h > 0, in whichever mode is set.
+            [[nodiscard]] double angularCutoff(double h) const noexcept;
+            [[nodiscard]] bool isBeyondPrewarp(double h) const noexcept;
+            void updateCoefficients(double h) noexcept;
+            // One step of the recursion, h >= 0, in whichever mode is set.
             void advance(T value, double h) noexcept;
             void advanceCorrected(T value, double h) noexcept;
             void advanceLegacy(T value, double h) noexcept;
 
             Parameters p_{};
+            Coefficients c_{};
+            // The step the cached coefficients were built for. Negative until there are any; a step
+            // is never negative, so the first call cannot hit the cache by accident.
+            double cachedDt_{ -1.0 };
+            double cachedCutoffHz_{ 0.0 };
             double lastTime_{ 0.0 };
             T lastValue_{};
             T lastFirstDerivative_{};

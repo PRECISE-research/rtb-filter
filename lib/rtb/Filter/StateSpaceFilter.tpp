@@ -66,6 +66,8 @@ namespace rtb {
                                             "pre-1.0 numbers exactly and those had no pre-warping, got "
                                             "prewarp=true");
             p_ = parameters;
+            // The cached coefficients belong to the parameters that built them.
+            cachedDt_ = -1.0;
         }
 
         template <std::floating_point T>
@@ -88,22 +90,62 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        void StateSpaceFilter<T>::advanceCorrected(T value, double h) noexcept {
-            const double w0 = 2 * std::numbers::pi * p_.cutoffHz;
+        double StateSpaceFilter<T>::angularCutoff(double h) const noexcept {
+            // Pre-warping puts the DIGITAL cutoff where it was asked for. The bilinear transform
+            // compresses the frequency axis, so without it a design lands low by a factor of
+            // tan(pi*f0*h)/(pi*f0*h): 300 Hz at 1 kHz turns over at 240.6 Hz and 6 Hz at 100 Hz at
+            // 5.93 Hz. Below about f0/fs = 0.01 the two agree to better than the 0.005 dB the gain
+            // is asserted to, which is why the pre-1.0 code got away without it at 6 Hz and 1 kHz.
+            //
+            // (2/h)*tan(pi*f0*h) tends to 2*pi*f0 as h tends to zero, so a repeated timestamp takes
+            // the limit rather than 0 * infinity. Above pi/2 the tangent has no meaning here and the
+            // caller never reaches this: filter() reseeds instead.
+            if (!p_.prewarp || h <= 0.0)
+                return 2 * std::numbers::pi * p_.cutoffHz;
+            return (2 / h) * std::tan(std::numbers::pi * p_.cutoffHz * h);
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::updateCoefficients(double h) noexcept {
+            // Cached on the EXACT step and cutoff they were built from. A stream that keeps one step
+            // for hours -- which is what filterTimeStep and a clock measured from the start of the
+            // stream give -- would otherwise recompute a tangent and five products per sample for an
+            // answer that has not changed; a stream whose step wanders by an ulp misses the cache
+            // and recomputes, which is the correct answer rather than a stale one. An epoch-sized
+            // clock misses it at nearly every sample, because the difference of two timestamps near
+            // 1.8e9 s is quantised differently each time: correct, and no faster than no cache.
+            if (h == cachedDt_ && p_.cutoffHz == cachedCutoffHz_)
+                return;
+            const double w0 = angularCutoff(h);
             const double a = w0 * w0;
             const double b = std::numbers::sqrt2 * w0;
             // One division, not seven: the five coefficients share a denominator, and the input
-            // coefficient of the second row is exactly -C (verified bit-exact), so F is not needed.
+            // coefficient of the second row is exactly the negative of derivativeFromValue
+            // (verified bit-exact), so it is not stored.
             const double inverse = 1 / (4 + 2 * h * b + h * h * a);
-            const double A = (4 + 2 * h * b - h * h * a) * inverse;
-            const double B = 4 * h * inverse;
-            const double C = -4 * h * a * inverse;
-            const double D = (4 - 2 * h * b - h * h * a) * inverse;
-            const double E = 2 * h * h * a * inverse;
+            c_.squaredFrequency = a;
+            c_.damping = b;
+            c_.valueFromValue = (4 + 2 * h * b - h * h * a) * inverse;
+            c_.valueFromDerivative = 4 * h * inverse;
+            c_.derivativeFromValue = -4 * h * a * inverse;
+            c_.derivativeFromDerivative = (4 - 2 * h * b - h * h * a) * inverse;
+            c_.valueFromInput = 2 * h * h * a * inverse;
+            cachedDt_ = h;
+            cachedCutoffHz_ = p_.cutoffHz;
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::advanceCorrected(T value, double h) noexcept {
+            updateCoefficients(h);
+            const double a = c_.squaredFrequency;
+            const double b = c_.damping;
             // The trapezoid over the INPUT: the new sample averaged with the previous raw sample.
             const double middle = 0.5 * (static_cast<double>(value) + static_cast<double>(lastRawValue_));
-            const double y = A * lastValue_ + B * lastFirstDerivative_ + E * middle;
-            const double yd = C * lastValue_ + D * lastFirstDerivative_ - C * middle;
+            const double y = c_.valueFromValue * lastValue_ + c_.valueFromDerivative * lastFirstDerivative_
+                             + c_.valueFromInput * middle;
+            const double yd = c_.derivativeFromValue * lastValue_
+                              + c_.derivativeFromDerivative * lastFirstDerivative_
+                              - c_.derivativeFromValue * middle;
             // The acceleration is read straight off the second state equation at the new state and
             // the CURRENT raw input, rather than differenced backwards out of yd. Measured against
             // the analytic acceleration of a filtered 1 Hz sine, 20 Hz cutoff at 1 kHz: 6.6e-6
@@ -152,10 +194,16 @@ namespace rtb {
         }
 
         template <std::floating_point T>
+        bool StateSpaceFilter<T>::isBeyondPrewarp(double h) const noexcept {
+            return p_.prewarp && p_.cutoffHz * h >= 0.5;
+        }
+
+        template <std::floating_point T>
         T StateSpaceFilter<T>::filter(T value, double timeSeconds) {
             // A timestamp that does not move forward starts the filter again from this sample,
-            // which is what the pre-1.0 code did with its +infinity sentinel.
-            if (!initialised_ || timeSeconds < lastTime_) {
+            // which is what the pre-1.0 code did with its +infinity sentinel. So does a gap the
+            // pre-warped recursion has no meaning across.
+            if (!initialised_ || timeSeconds < lastTime_ || isBeyondPrewarp(timeSeconds - lastTime_)) {
                 seedFrom(value, timeSeconds);
                 return lastValue_;
             }
@@ -166,6 +214,10 @@ namespace rtb {
 
         template <std::floating_point T>
         T StateSpaceFilter<T>::filterTimeStep(T value, double dtSeconds) {
+            if (isBeyondPrewarp(dtSeconds)) {
+                seedFrom(value, lastTime_);
+                return lastValue_;
+            }
             advance(value, dtSeconds);
             return lastValue_;
         }

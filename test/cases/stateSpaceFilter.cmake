@@ -9,4 +9,6 @@ filter_add_test_suite(testStateSpaceFilter
             dcGroupDelayMatchesPublishedValue
             derivativesMatchAnalyticResponse
             duplicateTimestampIsANoOp
+            prewarpMakesCutoffExact
+            gapLongerThanHalfACutoffPeriodReseeds
             deprecatedEntryPointsUseTheStoredParameters)
