@@ -1,0 +1,345 @@
+/* -------------------------------------------------------------------------- *
+ * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ *                                                                            *
+ * Licensed under the Apache License, Version 2.0 (the "License");            *
+ * you may not use this file except in compliance with the License.           *
+ * You may obtain a copy of the License at:                                   *
+ * http://www.apache.org/licenses/LICENSE-2.0                                 *
+ *                                                                            *
+ * Unless required by applicable law or agreed to in writing, software        *
+ * distributed under the License is distributed on an "AS IS" BASIS,          *
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.   *
+ * See the License for the specific language governing permissions and        *
+ * limitations under the License.                                             *
+ * -------------------------------------------------------------------------- */
+
+// COMPILE COVERAGE. A class template only compiles the members somebody calls, so a member nobody
+// calls can be wrong -- a misspelled data member, a conversion that does not exist, a body that was
+// never valid for one of the two sample types -- and the build stays green for years. The explicit
+// instantiations below compile every member of every class template for float and for double, so
+// this file failing to build is the point of it as much as the cases are.
+//
+// Two defects were still in the library when it was written, and both are here as measurements
+// rather than as claims:
+//
+//   * StateSpaceFilter's operator<< printed filter.lasValue_, a member that does not exist. It had
+//     been there since 2016 because operator<< is a friend, and explicit instantiation of a class
+//     does NOT instantiate a friend free function. That is why streamsEveryType exists as a case:
+//     the instantiation block alone would not have caught it.
+//   * butter2ndOrder put doubles into a braced initialiser list for Polynomial<float>, so the whole
+//     float side of the designer was ill-formed and nothing said so.
+//
+// Every case here also asserts a number, so that "it links" is not the whole of the coverage.
+
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "rtb/Filter/Designer.h"
+#include "rtb/Filter/Filter.h"
+#include "rtb/Filter/Polynomial.h"
+#include "rtb/Filter/StateSpaceFilter.h"
+#include "rtb/Filter/TransferFunction.h"
+#include "support/Check.h"
+
+// The four-argument resetState ignores all four of its arguments and resets to zero instead, which
+// is a defect with a fix and a test of its own still to come. Two compilers report it, in two
+// different places, and the pragma below answers only one of them.
+//
+// MSVC diagnoses the INSTANTIATION, and the explicit instantiation below is the only one in the
+// project, so its four C4100 (measured: four, with the pragma taken out) appear here and nowhere
+// else, and disabling C4100 around that block is what keeps the MSVC build at zero warnings. It is
+// scoped to the block so that nothing else in this file loses C4100.
+//
+// clang-cl diagnoses the DEFINITION: four -Wunused-parameter at StateSpaceFilter.cpp:86 from every
+// translation unit that includes the header -- testInstantiation, testLegacyBehaviour and
+// testRealTimeSafety, twelve lines in all -- which this pragma silences in none of them, this one
+// included. Only the fix to resetState will. GCC never emits them: -Wunused-parameter is in
+// -Wextra, which the test targets do not turn on.
+//
+// Answering any of it by editing the library here would mean fixing an unrelated defect inside a
+// commit whose job is compile coverage.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4100)
+#endif
+
+namespace rtb {
+    namespace Filter {
+        template class Polynomial<double>;
+        template class Polynomial<float>;
+        template class TransferFunction<double>;
+        template class TransferFunction<float>;
+        template class Filter<double>;
+        template class Filter<float>;
+        template class StateSpaceFilter<double>;
+        template class StateSpaceFilter<float>;
+    }// namespace Filter
+}// namespace rtb
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+using namespace rtb::Filter;
+using namespace rtb::test;
+
+namespace {
+
+    [[nodiscard]] bool contains(const std::string& text, const std::string& phrase) {
+        return text.find(phrase) != std::string::npos;
+    }
+
+    constexpr double pi = 3.14159265358979323846;
+
+    // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff.
+    constexpr double minusThreeDecibels = -3.0102999566398120;
+
+    // Every class template and every free function template, for one sample type. The tolerances
+    // are passed in because the same body has to hold for float, where the useful agreement is
+    // around six digits rather than fifteen.
+    template <typename T>
+    int runInstantiation(const std::string& typeName, double coefficientTolerance, double dcTolerance,
+                         double gainTolerance) {
+        bool failed{ false };
+        const std::string suffix = " <" + typeName + ">";
+
+        // Polynomial: both scalar constructors, both complex ones, the accessors, the scalar
+        // division, and evaluation. 1 + 2z + 3z^2 at z = 2 is 1 + 4 + 12 = 17.
+        Polynomial<T> polynomial({ static_cast<T>(1), static_cast<T>(2), static_cast<T>(3) });
+        failed |= check(polynomial.getSize() == 3, "a three-coefficient polynomial has size 3" + suffix);
+        failed |= check(polynomial.getOrder() == 2, "and order 2" + suffix);
+        failed |= checkCloseRel(static_cast<double>(polynomial.getCoefficient(2).real()), 3.0,
+                                coefficientTolerance, "and keeps its leading coefficient" + suffix);
+        failed |= checkCloseRel(static_cast<double>(polynomial.solveFor(std::complex<T>(2, 0)).real()), 17.0,
+                                coefficientTolerance, "1 + 2z + 3z^2 is 17 at z = 2" + suffix);
+
+        const std::vector<T> asVector{ static_cast<T>(1), static_cast<T>(1) };
+        Polynomial<T> fromVector(asVector);
+        const std::vector<std::complex<T>> asComplexVector{ std::complex<T>(1, 0), std::complex<T>(1, 0) };
+        Polynomial<T> fromComplexVector(asComplexVector);
+        Polynomial<T> fromComplexList({ std::complex<T>(1, 0), std::complex<T>(1, 0) });
+        failed |= check(fromVector.getSize() == 2 && fromComplexVector.getSize() == 2
+                            && fromComplexList.getSize() == 2,
+                        "the four constructors agree on the same polynomial" + suffix);
+
+        // The two free function templates on Polynomial. (1 + z)*(1 + z) is 1 + 2z + z^2, and
+        // (1 + z) + (1 + z) is 2 + 2z.
+        Polynomial<T> product(multiply(fromVector, fromVector));
+        failed |= check(product.getSize() == 3, "multiply gives the convolution length" + suffix);
+        failed |= checkCloseRel(static_cast<double>(product.getCoefficient(1).real()), 2.0,
+                                coefficientTolerance, "and the middle coefficient is 2" + suffix);
+        Polynomial<T> viaOperator(fromVector * fromVector);
+        failed |= check(viaOperator.getSize() == product.getSize(),
+                        "operator* is the same thing as multiply" + suffix);
+        Polynomial<T> sum(add(fromVector, fromVector));
+        failed |= checkCloseRel(static_cast<double>(sum.getCoefficient(0).real()), 2.0,
+                                coefficientTolerance, "add doubles every coefficient" + suffix);
+        Polynomial<T> halved(sum);
+        halved.divideByScalar(std::complex<T>(2, 0));
+        failed |= checkCloseRel(static_cast<double>(halved.getCoefficient(0).real()), 1.0,
+                                coefficientTolerance, "and divideByScalar puts it back" + suffix);
+
+        // Both butter2ndOrder overloads and butter. A low-pass passes DC at unit gain, whatever the
+        // sample type, which is the one thing that has to survive the narrowing to float.
+        const double cutoffHz = 100.0;
+        const double sampleRateHz = 1000.0;
+        TransferFunction<T> fromAngle(butter2ndOrder<T>(std::tan(pi * cutoffHz / sampleRateHz)));
+        TransferFunction<T> design(butter2ndOrder<T>(cutoffHz, sampleRateHz));
+        TransferFunction<T> cascade(butter<T>(4, cutoffHz, sampleRateHz));
+        failed |= checkClose(fromAngle.getGainAt(0.0), 0.0, dcTolerance,
+                             "butter2ndOrder from a pre-warped angle passes DC" + suffix);
+        failed |= checkClose(design.getGainAt(0.0), 0.0, dcTolerance,
+                             "butter2ndOrder from a cutoff and a rate passes DC" + suffix);
+        failed |= checkClose(cascade.getGainAt(0.0), 0.0, dcTolerance, "and so does butter(4)" + suffix);
+        failed |= checkClose(design.getSamplingFrequency(), sampleRateHz, 0.0,
+                             "the design carries its sampling frequency" + suffix);
+        failed |= check(design.getNumeratorSize() == 3 && design.getDenominatorSize() == 3,
+                        "a second-order design has three coefficients each side" + suffix);
+        failed |= check(cascade.getDenominatorSize() == 5,
+                        "and the two-section cascade has five" + suffix);
+        failed |= check(std::abs(design.getPhaseAt(0.0)) < 1e-6,
+                        "the phase at DC is zero" + suffix);
+        // The DC assertions above cannot catch a wrong design: this transfer function is built so
+        // that 1 + a1 + a2 equals b0 + b1 + b2 identically, which makes its DC gain exactly 1 for
+        // ANY value of b0. Measured by putting a factor of 1 + 1e-9 on b0 and watching every DC
+        // assertion in this case still pass. What pins the shape is the gain at the cutoff, so
+        // that is asserted too, and it is the assertion a perturbed coefficient trips.
+        failed |= checkClose(design.getGainAt(2.0 * pi * cutoffHz / sampleRateHz), minusThreeDecibels,
+                             gainTolerance, "and it is 3.0103 dB down at its own cutoff" + suffix);
+        failed |= checkClose(static_cast<double>(design.a(0).real()), 1.0, coefficientTolerance,
+                             "the denominator is normalised to a0 = 1" + suffix);
+        failed |= checkCloseRel(static_cast<double>(design.b(2).real()),
+                                static_cast<double>(design.b(0).real()), coefficientTolerance,
+                                "and the numerator is symmetric, b2 = b0" + suffix);
+
+        TransferFunction<T> multiplied(design * design);
+        failed |= check(multiplied.getDenominatorSize() == 5, "operator* multiplies the polynomials" + suffix);
+        TransferFunction<T> defaultConstructed;
+        failed |= checkClose(defaultConstructed.getGainAt(1.0), 0.0, 0.0,
+                             "a default transfer function is the identity" + suffix);
+        TransferFunction<T> withRate(polynomial, polynomial, sampleRateHz);
+        failed |= checkClose(withRate.getSamplingFrequency(), sampleRateHz, 0.0,
+                             "the three-argument constructor takes the rate" + suffix);
+
+        std::vector<double> bodeX, bodeGain, bodePhase;
+        design.getBode(bodeX, bodeGain, bodePhase);
+        failed |= check(bodeX.size() == 499 && bodeGain.size() == 499 && bodePhase.size() == 499,
+                        "getBode fills one point per hertz up to Nyquist" + suffix);
+
+        // Filter: both constructors, setTransferFunction, filter, pass, resetState. A constant in
+        // gives that constant out once the transient is over.
+        Filter<T> filter(design);
+        Filter<T> defaultFilter;
+        defaultFilter.setTransferFunction(design);
+        const std::vector<T> constantInput(400, static_cast<T>(700));
+        const std::vector<T> filtered(filter.pass(constantInput));
+        failed |= check(filtered.size() == constantInput.size(), "pass returns one sample per sample" + suffix);
+        failed |= checkCloseRel(static_cast<double>(filtered.back()), 700.0, dcTolerance,
+                                "a constant 700 comes back out as 700" + suffix);
+        defaultFilter.resetState();
+        double last{ 0.0 };
+        for (std::size_t i = 0; i < constantInput.size(); ++i)
+            last = static_cast<double>(defaultFilter.filter(constantInput[i]));
+        failed |= checkCloseRel(last, static_cast<double>(filtered.back()), coefficientTolerance,
+                                "and sample by sample gives the same answer as pass" + suffix);
+
+        // StateSpaceFilter: both filter entry points, the three observers, pass and both resetState
+        // overloads. The four-argument one ignores its arguments today; this only asserts that it
+        // compiles and leaves a defined state behind, because pinning what it does would be
+        // asserting the defect.
+        StateSpaceFilter<T> stateSpace;
+        const double stateSpaceCutoffHz = 6.0;
+        for (std::size_t i = 0; i < 4000; ++i)
+            stateSpace.filter(static_cast<T>(700), static_cast<double>(i) / sampleRateHz, stateSpaceCutoffHz);
+        failed |= checkCloseRel(static_cast<double>(stateSpace.getFilteredValue()), 700.0, dcTolerance,
+                                "the state-space filter settles on a constant input" + suffix);
+        failed |= checkClose(static_cast<double>(stateSpace.getFilteredFirstDerivative()), 0.0, 1e-3,
+                             "with no velocity left" + suffix);
+        failed |= checkClose(static_cast<double>(stateSpace.getFilteredSecondDerivative()), 0.0, 1e-3,
+                             "and no acceleration" + suffix);
+        stateSpace.filter_dt(static_cast<T>(700), 1.0 / sampleRateHz, stateSpaceCutoffHz);
+        failed |= checkCloseRel(static_cast<double>(stateSpace.getFilteredValue()), 700.0, dcTolerance,
+                                "filter_dt keeps it there" + suffix);
+        stateSpace.resetState();
+        failed |= checkClose(static_cast<double>(stateSpace.getFilteredValue()), 0.0, 0.0,
+                             "resetState clears the value" + suffix);
+        stateSpace.resetState(1.0, 2.0, 3.0, 4.0);
+        failed |= check(std::isfinite(static_cast<double>(stateSpace.getFilteredValue())),
+                        "the four-argument resetState leaves a finite value behind" + suffix);
+        const std::vector<T> passed(stateSpace.pass(constantInput, stateSpaceCutoffHz));
+        failed |= check(passed.size() == constantInput.size(),
+                        "state-space pass returns one sample per sample" + suffix);
+
+        return failed ? 1 : 0;
+    }
+
+    int runInstantiatesForDouble() {
+        return runInstantiation<double>("double", 1e-12, 1e-12, 1e-12);
+    }
+
+    int runInstantiatesForFloat() {
+        // float carries about seven significant digits, so the same assertions hold to about six.
+        // Measured worst relative error across this case is 1.7e-7 on MSVC 14.44 and on GCC 11.4,
+        // so 1e-5 is roughly sixty times the observed spread rather than a shrug.
+        return runInstantiation<float>("float", 1e-5, 1e-5, 1e-5);
+    }
+
+    int runStreamsEveryType() {
+        bool failed{ false };
+        // Explicit class instantiation does not instantiate a friend free operator<<, so every one
+        // of these has to be called from somewhere to be compiled at all. That is how
+        // StateSpaceFilter's operator<< referred to a member called lasValue_ for nine years.
+
+        Polynomial<double> polynomial({ 1.0, 2.0, 3.0 });
+        std::ostringstream polynomialStream;
+        polynomialStream << polynomial;
+        const std::string polynomialText(polynomialStream.str());
+        std::cout << "\tPolynomial<double>: " << polynomialText << std::endl;
+        failed |= check(contains(polynomialText, "[("), "the polynomial stream opens with a bracket");
+        failed |= check(contains(polynomialText, "(3,0)]"), "and ends on its leading coefficient");
+
+        TransferFunction<double> design(butter2ndOrder<double>(100.0, 1000.0));
+        std::ostringstream designStream;
+        designStream << design;
+        const std::string designText(designStream.str());
+        failed |= check(contains(designText, "Num: "), "the transfer function stream names its numerator");
+        failed |= check(contains(designText, "Den: "), "and its denominator");
+
+        Filter<double> filter(design);
+        filter.filter(1.0);
+        std::ostringstream filterStream;
+        filterStream << filter;
+        const std::string filterText(filterStream.str());
+        failed |= check(contains(filterText, "Num: "), "the filter stream includes its transfer function");
+        failed |= check(contains(filterText, "State"), "and labels its state");
+        failed |= check(contains(filterText, "x: ") && contains(filterText, "y: "),
+                        "and prints both state buffers");
+
+        // A value that is exact in binary and distinctive in the output. The first sample seeds the
+        // filter, so lastValue_ is exactly 0.5 here: if operator<< printed some other member, or
+        // failed to print the value at all, this is the assertion that says so.
+        StateSpaceFilter<double> stateSpace;
+        stateSpace.filter(0.5, 0.0, 6.0);
+        std::ostringstream stateSpaceStream;
+        stateSpaceStream << stateSpace;
+        const std::string stateSpaceText(stateSpaceStream.str());
+        std::cout << "\tStateSpaceFilter<double>: " << stateSpaceText << std::endl;
+        failed |= check(contains(stateSpaceText, "Current time : "), "the state-space stream prints the time");
+        failed |= check(contains(stateSpaceText, "Current value : 0.5"),
+                        "and the filtered value it actually holds");
+        failed |= check(contains(stateSpaceText, "Current first derivative : "), "and the first derivative");
+        failed |= check(contains(stateSpaceText, "Current second derivative : "), "and the second");
+
+        // The same four, instantiated for float, because a friend operator<< is a separate
+        // specialisation for every sample type and only the one that is called gets compiled.
+        Polynomial<float> floatPolynomial({ 1.0f, 2.0f, 3.0f });
+        TransferFunction<float> floatDesign(butter2ndOrder<float>(100.0, 1000.0));
+        Filter<float> floatFilter(floatDesign);
+        floatFilter.filter(1.0f);
+        StateSpaceFilter<float> floatStateSpace;
+        floatStateSpace.filter(0.5f, 0.0, 6.0);
+        std::ostringstream floatStream;
+        floatStream << floatPolynomial << floatDesign << floatFilter << floatStateSpace;
+        const std::string floatText(floatStream.str());
+        failed |= check(contains(floatText, "[("), "the float polynomial streams too");
+        failed |= check(contains(floatText, "Num: ") && contains(floatText, "Den: "),
+                        "and so does the float transfer function");
+        failed |= check(contains(floatText, "State"), "and the float filter");
+        failed |= check(contains(floatText, "Current value : 0.5"), "and the float state-space filter");
+        return failed ? 1 : 0;
+    }
+
+    struct Case {
+        const char* name;
+        int (*run)();
+    };
+
+    constexpr Case cases[]{
+        { "instantiatesForDouble", &runInstantiatesForDouble },
+        { "instantiatesForFloat", &runInstantiatesForFloat },
+        { "streamsEveryType", &runStreamsEveryType },
+    };
+
+    int usage(const char* program) {
+        std::cerr << "usage: " << program << " <case>\ncases:\n";
+        for (const Case& c : cases)
+            std::cerr << "    " << c.name << "\n";
+        return 2;
+    }
+}// namespace
+
+int main(int argc, char* argv[]) {
+    if (argc != 2)
+        return usage(argv[0]);
+    for (const Case& c : cases) {
+        if (std::strcmp(argv[1], c.name) == 0)
+            return c.run();
+    }
+    std::cerr << "unknown case: " << argv[1] << "\n";
+    return usage(argv[0]);
+}

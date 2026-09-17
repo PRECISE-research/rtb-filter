@@ -106,7 +106,7 @@ namespace rtb {
         template<typename T>
         std::ostream & operator<< (std::ostream& os, const StateSpaceFilter<T>& filter) {
             os << "Current time : " << filter.lastTime_ << std::endl;
-            os << "Current value : " << filter.lasValue_ << std::endl;
+            os << "Current value : " << filter.lastValue_ << std::endl;
             os << "Current first derivative : " << filter.lastFirstDerivative_ << std::endl;
             os << "Current second derivative : " << filter.lastSecondDerivative_ << std::endl;
 
