@@ -184,6 +184,72 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    int runMultiplyPropagatesSamplingFrequency() {
+        bool failed{ false };
+        // A cascade is sampled at the rate its sections were designed for. operator* used to build
+        // its result with the two-argument constructor, which leaves the rate at zero, so a product
+        // forgot something both of its operands knew.
+        const std::vector<double> lowPassNumerator{ 0.0201, 0.0402, 0.0201 };
+        const std::vector<double> lowPassDenominator{ 1.0, -1.5610, 0.6414 };
+        const std::vector<double> highPassNumerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<double> highPassDenominator{ 1.0, -1.9112, 0.9150 };
+
+        const TransferFunction<double> lowPass(lowPassNumerator, lowPassDenominator, 2000.0);
+        const TransferFunction<double> highPass(highPassNumerator, highPassDenominator, 2000.0);
+        const TransferFunction<double> bandPass(lowPass * highPass);
+        failed |= checkClose(bandPass.getSamplingFrequency(), 2000.0, 0.0,
+                             "two designs at 2000 Hz cascade into one at 2000 Hz");
+
+        // Zero means "not stated", which is what the two-argument constructor leaves behind and
+        // what every pasted-coefficient consumer has. The rate that IS stated wins.
+        const TransferFunction<double> unstated(highPassNumerator, highPassDenominator);
+        failed |= check(unstated.getSamplingFrequency() == 0.0,
+                        "a two-argument transfer function states no sampling frequency");
+        failed |= checkClose((lowPass * unstated).getSamplingFrequency(), 2000.0, 0.0,
+                             "stated times unstated keeps the stated rate");
+        failed |= checkClose((unstated * lowPass).getSamplingFrequency(), 2000.0, 0.0,
+                             "and so does unstated times stated");
+        failed |= check((unstated * unstated).getSamplingFrequency() == 0.0,
+                        "unstated times unstated is still unstated");
+
+        // The cascade is still the product of the two responses, so propagating the rate has not
+        // moved a coefficient: in decibels the gain of a product is the sum of the gains, at every
+        // point on the circle.
+        const double points[]{ 0.0, 0.05, 0.4, 1.7, 3.0 };
+        for (const double w : points) {
+            failed |= checkClose(bandPass.getGainAt(w), lowPass.getGainAt(w) + highPass.getGainAt(w), 1e-9,
+                                 "the cascade's gain is the sum of its sections' at w = "
+                                     + atFullPrecision(w) + " dB");
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runMultiplyRejectsMismatchedSamplingFrequency() {
+        bool failed{ false };
+        // Two designs at different rates are not a cascade of anything: the coefficients of one of
+        // them mean different frequencies from the coefficients of the other, and quietly picking
+        // either rate would make every later answer wrong by that ratio.
+        const std::vector<double> numerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<double> denominator{ 1.0, -1.9112, 0.9150 };
+        const TransferFunction<double> atOneKilohertz(numerator, denominator, 1000.0);
+        const TransferFunction<double> atTwoKilohertz(numerator, denominator, 2000.0);
+
+        failed |= checkThrows([&]{ const TransferFunction<double> product(atOneKilohertz * atTwoKilohertz);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "sampling",
+                              "1000 Hz times 2000 Hz throws");
+        failed |= checkThrows([&]{ const TransferFunction<double> product(atOneKilohertz * atTwoKilohertz);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "got 1000 and 2000",
+                              "and the message names both rates");
+        failed |= checkThrows([&]{ const TransferFunction<double> product(atTwoKilohertz * atOneKilohertz);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "got 2000 and 1000",
+                              "in the order they were multiplied");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -193,6 +259,8 @@ namespace {
         { "rejectsZeroLeadingDenominator", &runRejectsZeroLeadingDenominator },
         { "rejectsTinyLeadingDenominator", &runRejectsTinyLeadingDenominator },
         { "rejectsNonFiniteCoefficients", &runRejectsNonFiniteCoefficients },
+        { "multiplyPropagatesSamplingFrequency", &runMultiplyPropagatesSamplingFrequency },
+        { "multiplyRejectsMismatchedSamplingFrequency", &runMultiplyRejectsMismatchedSamplingFrequency },
     };
 
     int usage(const char* program) {

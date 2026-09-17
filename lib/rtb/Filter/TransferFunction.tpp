@@ -110,10 +110,36 @@ namespace rtb {
             denominator_.divideByScalar(normalFactor);
         }
 
+        // Two designs put in series were sampled at one rate or at the other, never at neither.
+        // The previous operator* dropped both and returned 0, so
+        // butter<double>(2, 300, 2000) * TransferFunction<double>(bHighPass, aHighPass, 2000) --
+        // how cometa_middleware builds its EMG band-pass -- came back saying it had no sampling
+        // rate, and getBode on the result had no grid to walk.
+        template <std::floating_point T>
+        double TransferFunction<T>::combineSamplingFrequencies(double left, double right) {
+
+            if (left == right)
+                return left;
+            // Zero is "not stated": it is what the two-argument constructor leaves behind, and what
+            // the pasted-coefficient consumers never set. The rate that IS stated wins, rather than
+            // the two of them counting as a disagreement.
+            if (left == 0.)
+                return right;
+            if (right == 0.)
+                return left;
+
+            std::ostringstream text;
+            text << std::setprecision(std::numeric_limits<double>::max_digits10)
+                 << "TransferFunction: cascaded transfer functions must agree on the sampling "
+                    "frequency, got " << left << " and " << right;
+            throw std::invalid_argument(text.str());
+        }
+
         template <std::floating_point T>
         TransferFunction<T>  TransferFunction<T>::operator* (const TransferFunction<T>& tf) const {
 
-            return TransferFunction<T>(numerator_*tf.numerator_, denominator_*tf.denominator_);
+            return TransferFunction<T>(numerator_*tf.numerator_, denominator_*tf.denominator_,
+                                       combineSamplingFrequencies(samplingFrequency_, tf.samplingFrequency_));
         }
 
         template <std::floating_point T>

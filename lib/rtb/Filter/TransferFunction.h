@@ -132,6 +132,7 @@ namespace rtb {
             // into a NaN somewhere in a filtered signal. The default constructor does not run it:
             // its 1/1 satisfies the invariant by construction.
             void validate() const;
+            [[nodiscard]] static double combineSamplingFrequencies(double left, double right);
             static void requireFiniteCoefficients(const Polynomial<T>& polynomial, const char* which);
             [[nodiscard]] static std::string coefficientText(Complex value);
             Complex getResponseAt(double w) const;
