@@ -1,0 +1,22 @@
+# CMake build trees
+build/
+build-*/
+out/
+_deps/
+
+# Tooling
+.vs/
+.cache/
+.idea/
+CMakeUserPresets.json
+compile_commands.json
+
+# CTest's in-source scratch directory
+Testing/
+
+# Written by the examples into whatever directory they are run from
+*.csv
+
+# OS / editor
+.DS_Store
+*.swp
