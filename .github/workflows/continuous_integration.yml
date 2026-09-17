@@ -1,0 +1,107 @@
+name: continuous integration
+
+# Only the two events that gate the default branch. Documentation-only changes are skipped because
+# nothing under doc/ reaches the compiler or the test suite.
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'doc/**'
+  pull_request:
+    branches: [master]
+    paths-ignore:
+      - 'doc/**'
+
+# A second push to the same branch makes the first run's answer irrelevant, so cancel it rather than
+# pay for it. Keyed on the ref so that two branches never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# This workflow reads the repository and writes nothing back.
+permissions:
+  contents: read
+
+# No dependency cache anywhere. A full configure, build and test of a header-only library takes
+# under a minute, which is less than restoring and saving a cache costs.
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Ninja is not on the image by default; g++ and clang++ are.
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # Two compilers over the same source, because a template library is only checked by the
+      # front end that instantiates it, and the two disagree about what they accept.
+      # --no-tests=error on every ctest invocation: ctest exits 0 when it finds no tests at all,
+      # so without it a build that registered nothing is indistinguishable from a green suite.
+      - name: GCC, Release
+        run: |
+          cmake -S . -B build/gcc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build/gcc
+          ctest --test-dir build/gcc --output-on-failure --no-tests=error
+
+      - name: Clang, Release
+        run: |
+          cmake -S . -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/clang
+          ctest --test-dir build/clang --output-on-failure --no-tests=error
+
+      # RelWithDebInfo rather than Debug so the suite still runs at a usable speed under the
+      # sanitizers, and with line numbers when something is reported. -fno-sanitize-recover=all
+      # turns the first report into a non-zero exit: by default UBSan prints and carries on, and a
+      # printed diagnostic in a green log is one nobody reads.
+      - name: AddressSanitizer and UndefinedBehaviorSanitizer
+        run: |
+          cmake -S . -B build/asan -G Ninja \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                -DCMAKE_CXX_COMPILER=g++ \
+                -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+                -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build/asan
+          ctest --test-dir build/asan --output-on-failure --no-tests=error
+
+      # The goldens are scipy's answers, committed as headers so that the suite needs no Python.
+      # Regenerating them here and failing if anything moved is what keeps the committed copy and
+      # the generator from drifting apart, in either direction: a generator edited without
+      # regenerating, and a header edited by hand.
+      #
+      # It is also sensitive to which numpy and scipy are installed, and that is the point rather
+      # than a flaw: measured on the maintainer's machine, the committed headers come back byte for
+      # byte under numpy 2.5.0 with scipy 1.18.0, while under numpy 1.26.4 with scipy 1.15.3 six of
+      # the eight differ in the last digit. A library whose arithmetic has moved is a finding.
+      - name: Goldens are fresh
+        run: |
+          pip install -r tools/requirements.txt
+          python tools/generateGoldens.py --check
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ninja does not set up a compiler environment the way the Visual Studio generator does, so
+      # cl, the headers and the libraries have to be on PATH before cmake runs. vswhere reports
+      # where the installation is without this file naming a version or an edition. The whole
+      # sequence is one step because the environment vcvars64.bat sets does not survive into the
+      # next one.
+      #
+      # Ninja Multi-Config so that one configure covers both configurations: the tests are built
+      # twice from the same tree, and RelWithDebInfo carries the assertions that Release drops.
+      - name: Configure, build and test
+        shell: cmd
+        run: |
+          set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq tokens=*" %%i in (`"%vswhere%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S . -B build/msvc -G "Ninja Multi-Config" || exit /b 1
+          cmake --build build/msvc --config RelWithDebInfo || exit /b 1
+          ctest --test-dir build/msvc -C RelWithDebInfo --output-on-failure --no-tests=error || exit /b 1
+          cmake --build build/msvc --config Release || exit /b 1
+          ctest --test-dir build/msvc -C Release --output-on-failure --no-tests=error || exit /b 1
