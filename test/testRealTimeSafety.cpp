@@ -230,6 +230,13 @@ namespace {
     static_assert(noexcept(std::declval<SosFilter<double>&>().resetState(1.0)));
     static_assert(noexcept(std::declval<const SosFilter<double>&>().getResponseAt(0.0)));
     static_assert(noexcept(std::declval<const SosFilter<double>&>().isLastInputFinite()));
+    static_assert(noexcept(std::declval<const SosFilter<double>&>().getDefaultPadLength()));
+    // The other direction again: filtfilt allocates several times the length of the signal and
+    // throws when the signal is too short, so it is NOT part of the real-time contract and must not
+    // be noexcept. An offline entry point that acquired one would be a std::terminate waiting for a
+    // recording shorter than its pad.
+    static_assert(!noexcept(std::declval<const SosFilter<double>&>().filtfilt(
+        std::declval<const std::vector<double>&>())));
     static_assert(!noexcept(std::declval<SosFilter<double>&>().setParameters(
         std::declval<const SosParameters<double>&>())));
     // DirectFormFilter has its own set, because it is a separate class with its own sample loop and

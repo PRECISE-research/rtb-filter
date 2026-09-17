@@ -24,6 +24,7 @@ adding one module and one header and editing nothing that anybody else is editin
 | `frequencyResponse.py` | `FrequencyResponse.h` | `freqz` for a real and a complex-coefficient transfer function |
 | `polynomial.py` | `Polynomial.h` | `polyval` and `convolve` on fixed-seed complex polynomials |
 | `stateSpace.py` | `StateSpace.h` | replicas of the pre-1.0 and corrected state-space recursions |
+| `zeroLag.py` | `ZeroLag.h` | `sosfiltfilt` under every pad mode, and the pad-length table for a ramp |
 | `adaptive.py` | `Adaptive.h` | comb and line-canceller closed forms, and an FIR system to identify |
 
 ### Rules the generated headers follow

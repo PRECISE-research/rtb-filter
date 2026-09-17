@@ -131,6 +131,60 @@ namespace rtb {
             [[nodiscard]] std::vector<T> pass(const std::vector<T>& values,
                                               InitialState initialState = InitialState::Zero);
 
+            // Zero-lag offline filtering: filter the signal forwards, then backwards, so the two
+            // phase responses cancel exactly and the result has no phase distortion at all. The
+            // price is that it is not causal and so cannot be streamed, and that the magnitude is
+            // applied twice -- a design asked for -3 dB at fc is -6 dB there after a filtfilt, which
+            // is what multiPassCutoffCorrection is for.
+            //
+            // This is scipy.signal.sosfiltfilt, formula for formula: the signal is extended by
+            // padLength samples at each end, each pass is seeded with the steady state for the first
+            // sample it sees, and the padding is stripped at the end. padLength 0 asks for scipy's
+            // own default, 3*(2*sections + 1 - min(#{b2 == 0}, #{a2 == 0})): three times the number
+            // of taps the cascade has, which is scipy's rule of thumb and not a bound on anything --
+            // see what it does and does not buy, below. Measured against sosfiltfilt over the six
+            // golden designs and four signals: worst 3.7e-10 absolute, on a 700 N constant, which is
+            // 5.2e-13 of the signal.
+            //
+            // WHAT THE PADDING DOES AND DOES NOT BUY, because the default oversells itself. The
+            // padding is what stops the filter seeing a step at each end of the signal, and Odd
+            // padding -- reflecting the signal through its own end point -- is the only mode that
+            // continues a TREND across the boundary rather than folding it back. Even so, on a 6 Hz
+            // order-4 low-pass at 1000 Hz a ramp comes back with a worst error of 0.54 in a signal
+            // that spans 0 to 19.99, which is 2.7 per cent, and the way to improve that is a longer
+            // pad and nothing else: 100 gives 4.5e-2, 500 gives 1.7e-4 and 1000 gives 1.1e-7. Those
+            // are scipy's numbers as much as ours. A CONSTANT input is exact at any pad length,
+            // because the steady-state seeding is exact for a constant.
+            //
+            // ONE PLACE WHERE THIS IS NOT scipy: a non-finite sample inside the signal. Every pass
+            // goes through filter(), which holds its last valid output for one, so a NaN at index 50
+            // of a 100-sample constant leaves every sample of the result finite here, where
+            // scipy.sosfiltfilt returns all NaN. That is the non-finite policy above applied in both
+            // passes, and it is worth saying because "formula for formula" invites a literal reading.
+            //
+            // PadMode::None is scipy's padtype=None and forces padLength to 0 whatever is asked for,
+            // which is scipy's behaviour and not a simplification: with no padding there is nothing
+            // for a pad length to describe.
+            //
+            // const, and it works on a scratch copy of the sections, so calling it on a filter that
+            // is in the middle of a live stream does not disturb that stream by a single bit. It
+            // allocates -- several times the length of the signal -- and is not part of the
+            // real-time contract.
+            //
+            // Throws std::invalid_argument when the signal is not longer than the pad length,
+            // naming padLength, which is scipy's rule as well: a pad taken from a signal shorter
+            // than the pad is not an extrapolation of anything.
+            [[nodiscard]] std::vector<T> filtfilt(const std::vector<T>& values,
+                                                  PadMode padMode = PadMode::Odd,
+                                                  std::size_t padLength = 0) const;
+
+            // The pad length filtfilt() uses when it is given 0: scipy's
+            // 3*(2*sections + 1 - min(#{b2 == 0}, #{a2 == 0})). Public because a caller that has to
+            // decide whether its recording is long enough needs the number before it calls. A filter
+            // with no sections answers 0, because it has no design to pad for and filtfilt refuses
+            // it whatever the length of the signal.
+            [[nodiscard]] std::size_t getDefaultPadLength() const noexcept;
+
             // False when the last sample offered to filter() or process() was a NaN or an
             // infinity, true again after the next finite sample. Reset by both resetState overloads
             // and by setParameters. It says nothing about the samples before the last one, so after

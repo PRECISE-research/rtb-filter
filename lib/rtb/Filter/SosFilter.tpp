@@ -16,6 +16,7 @@
 #ifndef rtb_Filter_SosFilter_tpp
 #define rtb_Filter_SosFilter_tpp
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -176,6 +177,121 @@ namespace rtb {
             for (T value : values)
                 filtered.push_back(filter(value));
             return filtered;
+        }
+
+        template <std::floating_point T>
+        std::size_t SosFilter<T>::getDefaultPadLength() const noexcept {
+            // A filter with no design has no default to report. The formula below would answer 3 for
+            // it, and a caller that asks this before it calls -- which is what the accessor is for --
+            // would be told a four-sample recording is long enough for a filter filtfilt refuses
+            // outright.
+            if (p_.sections.empty())
+                return 0;
+            // scipy's ntaps for a cascade: 2*sections + 1, less the sections that are really
+            // first-order. It counts those as the MINIMUM of two separate counts, how many sections
+            // have b2 == 0 and how many have a2 == 0, and not as how many have both -- so the two
+            // are counted separately here and the smaller kept, which is the same number only when
+            // the two coincide. For every Butterworth design in the suite they do coincide, because
+            // a design's unpaired real pole and its matching zero land in the same section; a
+            // cascade assembled by hand need not have that property, and this is what scipy would
+            // answer for it.
+            std::size_t numeratorFirstOrder{ 0 };
+            std::size_t denominatorFirstOrder{ 0 };
+            for (const BiquadCoefficients<T>& c : p_.sections) {
+                if (c.b2 == T{})
+                    ++numeratorFirstOrder;
+                if (c.a2 == T{})
+                    ++denominatorFirstOrder;
+            }
+            const std::size_t firstOrder = (numeratorFirstOrder < denominatorFirstOrder)
+                                               ? numeratorFirstOrder
+                                               : denominatorFirstOrder;
+            return 3 * (2 * p_.sections.size() + 1 - firstOrder);
+        }
+
+        namespace detail {
+
+            // The four extensions scipy's _validate_pad builds, written as one function because they
+            // differ only in what the reflected sample is measured against.
+            //
+            //   odd:       2*x[0] - x[k]        reflect through the end POINT, so a straight line
+            //                                   continues straight across the boundary
+            //   even:      x[k]                 reflect through the end SAMPLE, which folds a trend
+            //                                   back on itself
+            //   constant:  x[0]                 hold the end sample
+            //
+            // Indexing follows scipy's slices exactly: the leading pad is x[edge], ..., x[1] and the
+            // trailing pad is x[n-2], ..., x[n-1-edge], so neither pad repeats the end sample itself.
+            template <std::floating_point T>
+            [[nodiscard]] inline std::vector<T> extend(const std::vector<T>& values, std::size_t edge,
+                                                       PadMode padMode) {
+                // PadMode::None is not a fourth reflection: filtfilt forces its pad length to 0, so
+                // it arrives with nothing to build and returns below. Asserted rather than tested
+                // for, because a None that did arrive with an edge would fall through the chain
+                // below to the constant branch and pad a signal that asked for no padding.
+                assert(padMode != PadMode::None || edge == 0);
+                if (edge == 0)
+                    return values;
+
+                std::vector<T> extended;
+                extended.reserve(values.size() + 2 * edge);
+                const T front = values.front();
+                const T back = values.back();
+                for (std::size_t k = edge; k >= 1; --k) {
+                    const T mirrored = values[k];
+                    extended.push_back(padMode == PadMode::Odd      ? T{ 2 } * front - mirrored
+                                       : padMode == PadMode::Even   ? mirrored
+                                                                    : front);
+                }
+                extended.insert(extended.end(), values.begin(), values.end());
+                const std::size_t last = values.size() - 1;
+                for (std::size_t k = 1; k <= edge; ++k) {
+                    const T mirrored = values[last - k];
+                    extended.push_back(padMode == PadMode::Odd      ? T{ 2 } * back - mirrored
+                                       : padMode == PadMode::Even   ? mirrored
+                                                                    : back);
+                }
+                return extended;
+            }
+        }// namespace detail
+
+        template <std::floating_point T>
+        std::vector<T> SosFilter<T>::filtfilt(const std::vector<T>& values, PadMode padMode,
+                                              std::size_t padLength) const {
+            if (sections_.empty())
+                throw std::invalid_argument("SosFilter::filtfilt: the filter has no sections, got "
+                                            "sectionCount=0");
+            // scipy forces padlen to 0 for padtype None before it validates anything, so a caller
+            // that asks for no padding and a pad length of 500 gets no padding rather than an error.
+            const std::size_t edge = (padMode == PadMode::None) ? 0
+                                     : (padLength == 0)         ? getDefaultPadLength()
+                                                                : padLength;
+            if (values.size() <= edge)
+                throw std::invalid_argument("SosFilter::filtfilt: the signal must be longer than "
+                                            "padLength, got padLength=" + std::to_string(edge)
+                                            + " and values.size()=" + std::to_string(values.size()));
+
+            // A scratch copy, so that a filter in the middle of a live stream is not disturbed. The
+            // copy carries this object's state as well as its design and is immediately reseeded, so
+            // what it starts from is the first padded sample and nothing of the stream.
+            SosFilter<T> scratch(*this);
+
+            std::vector<T> working = detail::extend(values, edge, padMode);
+
+            // Forward, then reversed, then forward again, then reversed back: two passes over the
+            // signal in opposite directions, each seeded with the steady state for the first sample
+            // IT sees. The seeding is what makes the result independent of where the signal happens
+            // to start; without it each pass would begin with its own transient and the two would
+            // not cancel.
+            scratch.resetState(working.front());
+            scratch.process(std::span<T>(working));
+            std::reverse(working.begin(), working.end());
+            scratch.resetState(working.front());
+            scratch.process(std::span<T>(working));
+            std::reverse(working.begin(), working.end());
+
+            return std::vector<T>(working.begin() + static_cast<std::ptrdiff_t>(edge),
+                                  working.end() - static_cast<std::ptrdiff_t>(edge));
         }
 
         template <std::floating_point T>
