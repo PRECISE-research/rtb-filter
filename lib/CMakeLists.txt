@@ -17,21 +17,33 @@ set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATIONS} PROPERTIES HEADER
 source_group("Header files" FILES ${Filter_HEADERS})
 source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATIONS})
 
-add_library(Filter INTERFACE)
+# Target names are global, and "Filter" is too likely to collide once this project is embedded.
+# rtb::Filter is what an installed package exports, so the alias lets add_subdirectory and
+# FetchContent consumers write the same name. The bare Filter alias is the pre-1.0 in-tree
+# spelling, and gives way to a host that already owns that name.
+add_library(rtb_filter INTERFACE)
+add_library(rtb::Filter ALIAS rtb_filter)
+if(NOT TARGET Filter)
+    add_library(Filter ALIAS rtb_filter)
+endif()
+set_target_properties(rtb_filter PROPERTIES EXPORT_NAME Filter)
 
 # A floor, not a cap, and unlike a flag in CMAKE_CXX_FLAGS it reaches whoever links the target.
-target_compile_features(Filter INTERFACE cxx_std_11)
-target_compile_definitions(Filter INTERFACE "_USE_MATH_DEFINES")
+target_compile_features(rtb_filter INTERFACE cxx_std_11)
+target_compile_definitions(rtb_filter INTERFACE "_USE_MATH_DEFINES")
 
-target_include_directories(Filter INTERFACE
+target_include_directories(rtb_filter INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
-add_custom_target(Filter_IDE SOURCES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS})
+# Only so that the headers show up in an IDE; a host project has no use for it.
+if(PROJECT_IS_TOP_LEVEL)
+    add_custom_target(rtb_filter_ide SOURCES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS})
+endif()
 
 if(FILTER_INSTALL)
     install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS}
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rtb/Filter)
 
-    install(TARGETS Filter EXPORT Filter_Exports DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(TARGETS rtb_filter EXPORT Filter_Exports DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
