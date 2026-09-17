@@ -37,8 +37,8 @@ namespace rtb {
         //
         // The damping ratio is b/(2*sqrt(a)) = 1/sqrt(2), which is what makes the continuous filter
         // a second-order Butterworth rather than a critically damped one. y is the filtered value,
-        // yd the filtered first derivative, and the second derivative comes from the right-hand
-        // side of the second equation. The derivatives are the reason to reach for this class at
+        // yd the filtered first derivative, and the second derivative is the right-hand side of the
+        // second equation itself, evaluated at the new state and the current input. The derivatives are the reason to reach for this class at
         // all: they are derivatives of the FILTERED signal, produced inside the filter, not a
         // difference taken afterwards of an output that has already been smoothed.
         //
@@ -49,6 +49,10 @@ namespace rtb {
         //     den   = 4 + 2*h*b + h*h*a
         //     y [n] = [ (4 + 2*h*b - h*h*a)*y[n-1] + 4*h*yd[n-1] + 2*h*h*a*uMid ] / den
         //     yd[n] = [ -4*h*a*y[n-1] + (4 - 2*h*b - h*h*a)*yd[n-1] + 4*h*a*uMid ] / den
+        //
+        // A REPEATED TIMESTAMP IS A NO-OP. h = 0 leaves y and yd exactly where they were -- the
+        // step matrix is the identity and the input term is zero -- and the acceleration is still
+        // defined, because it is read off the state equation rather than differenced.
         //
         // h is whatever the caller's timestamps say it is, so a stream whose samples arrive at
         // irregular times is filtered without being resampled first. That is the whole point of the

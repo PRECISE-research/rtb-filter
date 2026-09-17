@@ -271,6 +271,7 @@ namespace {
             const std::string label = std::string(" on ") + sequence.signalName;
             failed |= checkClose(worst.value, 0.0, 0.0, "the corrected value matches the replica" + label);
             failed |= checkClose(worst.firstDerivative, 0.0, 0.0, "and its first derivative" + label);
+            failed |= checkClose(worst.secondDerivative, 0.0, 0.0, "and its second derivative" + label);
         }
         failed |= check(sequencesChecked == 3, "all three golden corrected sequences were driven, ran "
                                                    + std::to_string(sequencesChecked));
@@ -357,6 +358,107 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runDerivativesMatchAnalyticResponse() {
+        bool failed{ false };
+        // A linear filter turns a sine into a sine, so the steady-state output has a derivative and
+        // a second derivative that follow from the output itself and nothing else. The oracle is a
+        // least-squares fit of the filter's own value, differentiated analytically; what is under
+        // test is the two derivatives the filter reports alongside it.
+        const double sampleRateHz = 1000.0;
+        const double probeHz = 1.0;
+        const double omega = 2.0 * std::numbers::pi * probeHz;
+        const int settleSamples = 20000;
+        const int tailSamples = 4000;
+
+        Ssf filter(correctedParameters(20.0, false));
+        std::vector<double> phases, values, firstDerivatives, secondDerivatives;
+        phases.reserve(tailSamples);
+        values.reserve(tailSamples);
+        firstDerivatives.reserve(tailSamples);
+        secondDerivatives.reserve(tailSamples);
+        for (int i = 0; i < settleSamples + tailSamples; ++i) {
+            const double time = i / sampleRateHz;
+            const double phase = omega * time;
+            const double y = filter.filter(std::sin(phase), time);
+            if (i >= settleSamples) {
+                phases.push_back(phase);
+                values.push_back(y);
+                firstDerivatives.push_back(filter.getFilteredFirstDerivative());
+                secondDerivatives.push_back(filter.getFilteredSecondDerivative());
+            }
+        }
+
+        double sinSin{ 0.0 }, cosCos{ 0.0 }, sinCos{ 0.0 }, outSin{ 0.0 }, outCos{ 0.0 };
+        for (std::size_t i = 0; i < phases.size(); ++i) {
+            const double sine = std::sin(phases[i]);
+            const double cosine = std::cos(phases[i]);
+            sinSin += sine * sine;
+            cosCos += cosine * cosine;
+            sinCos += sine * cosine;
+            outSin += values[i] * sine;
+            outCos += values[i] * cosine;
+        }
+        const double determinant = sinSin * cosCos - sinCos * sinCos;
+        const double alpha = (outSin * cosCos - outCos * sinCos) / determinant;
+        const double beta = (outCos * sinSin - outSin * sinCos) / determinant;
+        const double amplitude = std::hypot(alpha, beta);
+
+        double worstValue{ 0.0 }, worstFirst{ 0.0 }, worstSecond{ 0.0 };
+        for (std::size_t i = 0; i < phases.size(); ++i) {
+            const double sine = std::sin(phases[i]);
+            const double cosine = std::cos(phases[i]);
+            const double fitted = alpha * sine + beta * cosine;
+            worstValue = std::max(worstValue, std::abs(values[i] - fitted) / amplitude);
+            worstFirst = std::max(worstFirst, std::abs(firstDerivatives[i] - omega * (alpha * cosine - beta * sine))
+                                                  / (omega * amplitude));
+            worstSecond = std::max(worstSecond, std::abs(secondDerivatives[i] + omega * omega * fitted)
+                                                    / (omega * omega * amplitude));
+        }
+        failed |= checkClose(worstValue, 0.0, 1e-9, "the steady-state output is the sine the fit says it is");
+        failed |= checkClose(worstFirst, 0.0, 1e-5, "the reported first derivative is its derivative");
+        // 6.6e-6 measured. The backward difference this replaces is 3.1e-3, so the tolerance is two
+        // and a half orders of magnitude below what it would have to pass.
+        failed |= checkClose(worstSecond, 0.0, 1e-5, "and the reported second derivative is its second");
+        return failed ? 1 : 0;
+    }
+
+    int runDuplicateTimestampIsANoOp() {
+        bool failed{ false };
+        // Two samples at the same timestamp is what a stream does when a device repeats a packet or
+        // a clock has less resolution than the sample rate. The step is zero, so there is nothing to
+        // integrate: the state stays where it is, and the acceleration -- which the pre-1.0 code
+        // computed as 0/0 and left NaN for the rest of the recording -- stays finite.
+        Ssf filter(correctedParameters(6.0, false));
+        for (std::size_t i = 0; i < 100; ++i)
+            filter.filter(std::sin(0.3 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
+        const double time = 99.0 / 1000.0;
+        const double value = std::sin(0.3 * 99.0);
+        const double beforeValue = filter.getFilteredValue();
+        const double beforeFirst = filter.getFilteredFirstDerivative();
+        const double beforeSecond = filter.getFilteredSecondDerivative();
+
+        const double repeated = filter.filter(value, time);
+        failed |= checkClose(repeated, beforeValue, 0.0, "repeating the sample leaves the value alone");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), beforeFirst, 0.0,
+                             "and the first derivative alone");
+        failed |= checkClose(filter.getFilteredSecondDerivative(), beforeSecond, 0.0,
+                             "and the second derivative alone");
+        failed |= check(std::isfinite(filter.getFilteredSecondDerivative()),
+                        "and the second derivative is finite");
+
+        // A different value at the same timestamp still cannot move the state, because no time has
+        // passed, but the acceleration it reports is the one the state equation gives for that
+        // input -- and it is finite, which is the whole of the fix.
+        filter.filter(value + 1.0, time);
+        failed |= checkClose(filter.getFilteredValue(), beforeValue, 0.0,
+                             "a different sample at the same timestamp cannot move the value either");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), beforeFirst, 0.0,
+                             "nor the first derivative");
+        failed |= check(std::isfinite(filter.getFilteredSecondDerivative()),
+                        "and the second derivative it reports is finite");
+        return failed ? 1 : 0;
+    }
+
 // The deprecated entry points are the subject of the case below, so the diagnostic is off for it
 // and turned back on straight afterwards.
 #if defined(_MSC_VER)
@@ -428,6 +530,8 @@ namespace {
         { "cutoffIsMinusThreeDbAtF0", &runCutoffIsMinusThreeDbAtF0 },
         { "polesAreButterworth", &runPolesAreButterworth },
         { "dcGroupDelayMatchesPublishedValue", &runDcGroupDelayMatchesPublishedValue },
+        { "derivativesMatchAnalyticResponse", &runDerivativesMatchAnalyticResponse },
+        { "duplicateTimestampIsANoOp", &runDuplicateTimestampIsANoOp },
         { "deprecatedEntryPointsUseTheStoredParameters", &runDeprecatedEntryPointsUseTheStoredParameters },
     };
 

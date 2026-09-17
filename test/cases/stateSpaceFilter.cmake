@@ -7,4 +7,6 @@ filter_add_test_suite(testStateSpaceFilter
             cutoffIsMinusThreeDbAtF0
             polesAreButterworth
             dcGroupDelayMatchesPublishedValue
+            derivativesMatchAnalyticResponse
+            duplicateTimestampIsANoOp
             deprecatedEntryPointsUseTheStoredParameters)
