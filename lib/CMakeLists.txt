@@ -19,6 +19,8 @@ source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATIONS})
 
 add_library(Filter INTERFACE)
 
+# A floor, not a cap, and unlike a flag in CMAKE_CXX_FLAGS it reaches whoever links the target.
+target_compile_features(Filter INTERFACE cxx_std_11)
 target_compile_definitions(Filter INTERFACE "_USE_MATH_DEFINES")
 
 target_include_directories(Filter INTERFACE
@@ -27,7 +29,9 @@ target_include_directories(Filter INTERFACE
 
 add_custom_target(Filter_IDE SOURCES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS})
 
-install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS}
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rtb/Filter)
+if(FILTER_INSTALL)
+    install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS}
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rtb/Filter)
 
-install(TARGETS Filter EXPORT Filter_Exports DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(TARGETS Filter EXPORT Filter_Exports DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()

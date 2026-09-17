@@ -1,47 +1,58 @@
-cmake_minimum_required(VERSION 2.8.11)
-project(Filter)
+cmake_minimum_required(VERSION 3.21)
+project(Filter
+        VERSION      0.2.0
+        DESCRIPTION  "Header-only filters for real-time biomechanics"
+        HOMEPAGE_URL "https://github.com/RealTimeBiomechanics/Filter"
+        LANGUAGES    CXX)
 
-#should maybe check whether chosen compiler supports c++11
-
-if(UNIX)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread -std=c++11")
-endif(UNIX)
-
-set(CMAKE_DEBUG_POSTFIX "d")
 include(GNUInstallDirs)
 
+# Off when this project is pulled in through add_subdirectory or FetchContent, so that embedding
+# a header-only library does not build its tests or add install rules to the host project.
+option(FILTER_BUILD_TESTING "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
+
+if(PROJECT_IS_TOP_LEVEL)
+    # The compile database clang-tidy and clangd read.
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
 add_subdirectory(lib)
-add_subdirectory(tests)
 
-# Create ConcurrencyConfig.cmake
-set(ConfigPackageLocation ${CMAKE_INSTALL_LIBDIR}/Filter)
+if(FILTER_BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
 
-include(CMakePackageConfigHelpers)
-configure_package_config_file(FilterConfig.cmake.in
-                              ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-                              INSTALL_DESTINATION ${ConfigPackageLocation}
-                              PATH_VARS CMAKE_INSTALL_INCLUDEDIR)
+if(FILTER_INSTALL)
+    set(ConfigPackageLocation ${CMAKE_INSTALL_LIBDIR}/Filter)
 
-write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-                                    VERSION 0.1
-                                    COMPATIBILITY ExactVersion )
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(FilterConfig.cmake.in
+                                  ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
+                                  INSTALL_DESTINATION ${ConfigPackageLocation}
+                                  PATH_VARS CMAKE_INSTALL_INCLUDEDIR)
 
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-              DESTINATION ${ConfigPackageLocation}
-              RENAME FilterConfig.cmake)
+    write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
+                                     VERSION 0.1
+                                     COMPATIBILITY ExactVersion)
 
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-              DESTINATION ${ConfigPackageLocation})
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
+            DESTINATION ${ConfigPackageLocation}
+            RENAME FilterConfig.cmake)
 
-install(EXPORT Filter_Exports NAMESPACE rtb::
-                              DESTINATION ${ConfigPackageLocation})
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
+            DESTINATION ${ConfigPackageLocation})
 
-# Uninstall target
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
-    IMMEDIATE @ONLY)
+    install(EXPORT Filter_Exports NAMESPACE rtb::
+            DESTINATION ${ConfigPackageLocation})
+endif()
 
-add_custom_target(uninstall
-    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake)
-
+# Target names are global: a host project that already has an uninstall target would fail to
+# configure if this one were created unconditionally.
+if(PROJECT_IS_TOP_LEVEL AND FILTER_INSTALL AND NOT TARGET uninstall)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
+                   @ONLY)
+    add_custom_target(uninstall
+                      COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake)
+endif()
