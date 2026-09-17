@@ -17,6 +17,7 @@
 #define rtb_Filter_Filter_tpp
 
 #include <complex>
+#include <concepts>
 #include <ostream>
 #include <vector>
 
@@ -25,7 +26,7 @@
 namespace rtb {
     namespace Filter {
 
-        template<typename T>
+        template <std::floating_point T>
         Filter<T>::Filter() :
             tf_({ 1 }, { 1 }),
             x_(tf_.getNumeratorSize(), .0),
@@ -34,7 +35,7 @@ namespace rtb {
             n_(tf_.getDenominatorSize()),
             m_(tf_.getNumeratorSize()) { }
 
-        template<typename T>
+        template <std::floating_point T>
         void Filter<T>::setTransferFunction(const TransferFunction<T>& tf) {
             tf_ = tf;
             n_ = tf_.getDenominatorSize();
@@ -44,7 +45,7 @@ namespace rtb {
             resetState();
         }
 
-        template<typename T>
+        template <std::floating_point T>
         Filter<T>::Filter(const TransferFunction<T>& tf) :
             tf_(tf),
             x_(tf_.getNumeratorSize(), .0),
@@ -53,7 +54,7 @@ namespace rtb {
             n_(tf_.getDenominatorSize()),
             m_(tf_.getNumeratorSize())  { }
 
-        template<typename T>
+        template <std::floating_point T>
         T Filter<T>::filter(T value) {
 
             pushInput(value);
@@ -62,7 +63,7 @@ namespace rtb {
             return result.real();
         }
 
-        template<typename T>
+        template <std::floating_point T>
         typename Filter<T>::Complex Filter<T>::directCoefficientsProduct() const {
 
             Complex result{ 0 };
@@ -71,7 +72,7 @@ namespace rtb {
             return result;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         typename Filter<T>::Complex Filter<T>::feedbackCoefficientsProduct() const {
 
             Complex result{ 0 };
@@ -80,7 +81,7 @@ namespace rtb {
             return -result;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void Filter<T>::pushInput(Complex valueX) {
 
             ++count_;
@@ -88,13 +89,13 @@ namespace rtb {
             y_.at(count_ % n_) = 0;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void Filter<T>::updateOutputState(Complex valueY) {
 
             y_.at(count_ % n_) = valueY;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void Filter<T>::resetState() {
             for (auto& element : x_)
                 element = 0;
@@ -104,7 +105,7 @@ namespace rtb {
             count_ = 0;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         std::vector<T> Filter<T>::pass(const std::vector<T>& values) {
             resetState();
             std::vector<T> filteredValues;
@@ -113,7 +114,7 @@ namespace rtb {
             return filteredValues;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         std::ostream & operator<< (std::ostream& os, const Filter<T>& filter) {
             os << filter.tf_ << std::endl;
 

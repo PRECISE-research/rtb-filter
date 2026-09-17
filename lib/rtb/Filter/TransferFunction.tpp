@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <complex>
+#include <concepts>
 #include <numbers>
 #include <ostream>
 #include <vector>
@@ -27,7 +28,7 @@
 namespace rtb {
     namespace Filter {
 
-        template<typename T>
+        template <std::floating_point T>
         void  TransferFunction<T>::normalize() {
 
             Complex const normalFactor(a(0));
@@ -37,13 +38,13 @@ namespace rtb {
             }
         }
 
-        template<typename T>
+        template <std::floating_point T>
         TransferFunction<T>  TransferFunction<T>::operator* (const TransferFunction<T>& tf) const {
 
             return TransferFunction<T>(numerator_*tf.numerator_, denominator_*tf.denominator_);
         }
 
-        template<typename T>
+        template <std::floating_point T>
         typename TransferFunction<T>::Complex TransferFunction<T>::getResponseAt(double w) const {
 
             // w is an angle in radians per sample and is always a double; the point it is turned
@@ -52,19 +53,19 @@ namespace rtb {
                  / denominator_.solveFor(std::exp(Complex(0, static_cast<T>(w))));
         }
 
-        template<typename T>
+        template <std::floating_point T>
         double TransferFunction<T>::getGainAt(double w) const {
 
             return 20 * std::log10(std::abs(getResponseAt(w)));
         }
 
-        template<typename T>
+        template <std::floating_point T>
         double TransferFunction<T>::getPhaseAt(double w) const {
 
             return -std::arg<T>(getResponseAt(w));
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void TransferFunction<T>::getBode(std::vector<double>& xValues, std::vector<double>& gain, std::vector<double>& phase) const {
 
             xValues.clear();
@@ -79,7 +80,7 @@ namespace rtb {
             }
         }
 
-        template<typename U>
+        template <std::floating_point U>
         std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf) {
 
             os << "Num: " << tf.numerator_ << std::endl;

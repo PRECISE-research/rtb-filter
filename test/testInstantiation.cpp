@@ -32,6 +32,7 @@
 // Every case here also asserts a number, so that "it links" is not the whole of the coverage.
 
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstring>
 #include <iostream>
@@ -314,6 +315,56 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The sample type is constrained to std::floating_point, and this is how that is asserted
+    // without the assertion being unable to fail. static_assert(!requires { typename
+    // Polynomial<int>; }) written inline would not do it: an unsatisfied constraint on a template
+    // parameter is a substitution failure only in the immediate context of the requires-expression,
+    // and anything the library rejected some other way would be a hard error that stops the
+    // translation unit rather than a red test. A named concept over the type-id yields false, so
+    // both directions are assertions: the floating-point types must still work.
+    template <typename T>
+    concept CanInstantiatePolynomial = requires { typename Polynomial<T>; };
+
+    template <typename T>
+    concept CanInstantiateTransferFunction = requires { typename TransferFunction<T>; };
+
+    template <typename T>
+    concept CanInstantiateFilter = requires { typename Filter<T>; };
+
+    template <typename T>
+    concept CanInstantiateStateSpaceFilter = requires { typename StateSpaceFilter<T>; };
+
+    // The free designers carry the same constraint, and a class type-id would not exercise them.
+    template <typename T>
+    concept CanDesignButterworth = requires { butter<T>(2u, 6.0, 1000.0); };
+
+    static_assert(CanInstantiatePolynomial<double> && CanInstantiatePolynomial<float>);
+    static_assert(!CanInstantiatePolynomial<int> && !CanInstantiatePolynomial<unsigned>);
+    static_assert(!CanInstantiatePolynomial<std::complex<double>>);
+    static_assert(CanInstantiateTransferFunction<double> && !CanInstantiateTransferFunction<int>);
+    static_assert(CanInstantiateFilter<double> && !CanInstantiateFilter<int>);
+    static_assert(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>);
+    static_assert(CanDesignButterworth<double> && !CanDesignButterworth<int>);
+
+    int runRejectsNonFloatingPointTypes() {
+        bool failed{ false };
+        failed |= check(CanInstantiatePolynomial<double> && CanInstantiatePolynomial<float>,
+                        "Polynomial takes float and double");
+        failed |= check(!CanInstantiatePolynomial<int> && !CanInstantiatePolynomial<unsigned>,
+                        "and rejects int and unsigned");
+        failed |= check(!CanInstantiatePolynomial<std::complex<double>>,
+                        "and rejects a complex sample type, which the run-time path never supported");
+        failed |= check(CanInstantiateTransferFunction<double> && !CanInstantiateTransferFunction<int>,
+                        "TransferFunction takes double and rejects int");
+        failed |= check(CanInstantiateFilter<double> && !CanInstantiateFilter<int>,
+                        "Filter takes double and rejects int");
+        failed |= check(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>,
+                        "StateSpaceFilter takes double and rejects int");
+        failed |= check(CanDesignButterworth<double> && !CanDesignButterworth<int>,
+                        "butter designs for double and rejects int");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -323,6 +374,7 @@ namespace {
         { "instantiatesForDouble", &runInstantiatesForDouble },
         { "instantiatesForFloat", &runInstantiatesForFloat },
         { "streamsEveryType", &runStreamsEveryType },
+        { "rejectsNonFloatingPointTypes", &runRejectsNonFloatingPointTypes },
     };
 
     int usage(const char* program) {

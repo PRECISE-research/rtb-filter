@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <ostream>
 #include <vector>
@@ -27,7 +28,7 @@
 namespace rtb {
     namespace Filter {
 
-        template<typename T = double >
+        template <std::floating_point T = double>
         class TransferFunction {
 
         public:
@@ -57,7 +58,7 @@ namespace rtb {
             size_t getNumeratorSize() { return numerator_.getSize(); }
             size_t getDenominatorSize() { return denominator_.getSize(); }
 
-            template<typename U>
+            template <std::floating_point U>
             friend std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf);
 
         private:

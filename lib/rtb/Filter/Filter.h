@@ -17,6 +17,7 @@
 #define rtb_Filter_Filter_h
 
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <ostream>
 #include <vector>
@@ -26,7 +27,7 @@
 namespace rtb {
     namespace Filter {
 
-        template<typename T = double>
+        template <std::floating_point T = double>
         class Filter {
 
         public:
@@ -37,7 +38,7 @@ namespace rtb {
             void resetState();
             T filter(T value);
             std::vector<T> pass(const std::vector<T>& values);
-            template<typename U>
+            template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const Filter<U>& tf);
         private:
             Complex directCoefficientsProduct() const;

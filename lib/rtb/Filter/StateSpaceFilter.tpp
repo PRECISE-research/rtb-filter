@@ -17,6 +17,7 @@
 #ifndef rtb_Filter_StateSpaceFilter_tpp
 #define rtb_Filter_StateSpaceFilter_tpp
 
+#include <concepts>
 #include <limits>
 #include <numbers>
 #include <ostream>
@@ -27,7 +28,7 @@
 namespace rtb {
     namespace Filter {
 
-        template<typename T>
+        template <std::floating_point T>
         StateSpaceFilter<T>::StateSpaceFilter() :
             lastTime_(std::numeric_limits<double>::infinity()),
             lastValue_(0.0),
@@ -36,7 +37,7 @@ namespace rtb {
         { }
 
 
-        template<typename T>
+        template <std::floating_point T>
         T StateSpaceFilter<T>::filter_dt(T value, double dt, double f0) {
             double h = dt;
             double a = (2 * std::numbers::pi * f0) * (2 * std::numbers::pi * f0);
@@ -62,7 +63,7 @@ namespace rtb {
             return lastValue_;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         T StateSpaceFilter<T>::filter(T value, double time, double f0) {
 
             if (time < lastTime_)
@@ -79,7 +80,7 @@ namespace rtb {
             return lastValue_;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void StateSpaceFilter<T>::resetState() {
             lastTime_ = std::numeric_limits<double>::infinity();
             lastValue_ = 0.0;
@@ -87,7 +88,7 @@ namespace rtb {
             lastSecondDerivative_ = 0.0;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         void StateSpaceFilter<T>::resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative) {
             lastTime_ = std::numeric_limits<double>::infinity();
             lastValue_ = 0.0;
@@ -95,7 +96,7 @@ namespace rtb {
             lastSecondDerivative_ = 0.0;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         std::vector<T> StateSpaceFilter<T>::pass(const std::vector<T>& values, double f0) {
 
             resetState();
@@ -108,7 +109,7 @@ namespace rtb {
             return filteredValues;
         }
 
-        template<typename T>
+        template <std::floating_point T>
         std::ostream & operator<< (std::ostream& os, const StateSpaceFilter<T>& filter) {
             os << "Current time : " << filter.lastTime_ << std::endl;
             os << "Current value : " << filter.lastValue_ << std::endl;

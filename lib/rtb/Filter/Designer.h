@@ -17,6 +17,7 @@
 #define rtb_Filter_Designer_h
 
 #include <cmath>
+#include <concepts>
 #include <numbers>
 
 #include "Polynomial.h"
@@ -26,7 +27,7 @@ namespace rtb {
     namespace Filter {
         enum class Type { LowPass, HighPass, BandPass };
 
-        template<typename T>
+        template <std::floating_point T = double>
         TransferFunction<T> butter2ndOrder(double wc) {
             double const k1{ std::numbers::sqrt2*wc };
             double const k2{ wc*wc };
@@ -46,7 +47,7 @@ namespace rtb {
             return TransferFunction<T>(num, den);
         }
 
-        template<typename T>
+        template <std::floating_point T = double>
         TransferFunction<T> butter2ndOrder(double fc, double fs) {
 
             double const wc{ std::tan((std::numbers::pi*fc) / fs) };
@@ -55,7 +56,7 @@ namespace rtb {
             return tf;
         }
 
-        template<typename T>
+        template <std::floating_point T = double>
         TransferFunction<T> butter(unsigned order, double fc, double fs) {
             TransferFunction<T> tf(butter2ndOrder<T>(fc, fs));
             for (unsigned i{ 2 }; i < order; i += 2)

@@ -17,6 +17,7 @@
 #define rtb_Filter_Polynomial_h
 
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <initializer_list>
 #include <ostream>
@@ -25,7 +26,7 @@
 namespace rtb {
     namespace Filter {
 
-        template <typename T = double>
+        template <std::floating_point T = double>
         class Polynomial {
 
         public:
@@ -45,15 +46,15 @@ namespace rtb {
             Complex getCoefficient(unsigned i) const { return coefficients_.at(i); }
             void divideByScalar(Complex value);
 
-            template<typename U>
+            template <std::floating_point U>
             friend Polynomial<U> multiply(const Polynomial<U>& p1, const Polynomial<U>& p2);
 
             Polynomial operator* (const Polynomial<T>& p) const;
 
-            template<typename U>
+            template <std::floating_point U>
             friend Polynomial<U> add(const Polynomial<U>& p1, const Polynomial<U>& p2);
 
-            template<typename U>
+            template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const Polynomial<U>& p);
 
         private:
@@ -63,6 +64,14 @@ namespace rtb {
             size_t order_;
             size_t size_;
         };
+
+        // Declared at namespace scope as well as befriended above, because a friend declaration may
+        // not carry a default template argument: this is where multiply<> and add<> get theirs.
+        template <std::floating_point T = double>
+        Polynomial<T> multiply(const Polynomial<T>& p1, const Polynomial<T>& p2);
+
+        template <std::floating_point T = double>
+        Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2);
     }
 } // namespace
 

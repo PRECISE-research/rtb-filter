@@ -17,13 +17,14 @@
 #ifndef rtb_Filter_StateSpaceFilter_h
 #define rtb_Filter_StateSpaceFilter_h
 
+#include <concepts>
 #include <ostream>
 #include <vector>
 
 namespace rtb {
     namespace Filter {
 
-        template<typename T = double>
+        template <std::floating_point T = double>
         class StateSpaceFilter {
 
         public:
@@ -45,7 +46,7 @@ namespace rtb {
                 return lastSecondDerivative_;
             };
             std::vector<T> pass(const std::vector<T>& values, double f0);
-            template<typename U>
+            template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const StateSpaceFilter<U>& tf);
         private:
             double lastTime_;

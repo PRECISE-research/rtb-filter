@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <ostream>
 #include <vector>
@@ -27,7 +28,7 @@
 namespace rtb {
     namespace Filter {
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::vector<Complex>& coefficients) :
             coefficients_(coefficients) {
 
@@ -35,7 +36,7 @@ namespace rtb {
             updateOrderAndSize();
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::vector<T>& coefficients)
         {
             for (auto c : coefficients)
@@ -45,7 +46,7 @@ namespace rtb {
             updateOrderAndSize();
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::initializer_list<Complex>& coefficients) :
             coefficients_(coefficients) {
 
@@ -53,7 +54,7 @@ namespace rtb {
             updateOrderAndSize();
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::initializer_list<T>& coefficients) {
 
             for (auto c : coefficients)
@@ -63,13 +64,13 @@ namespace rtb {
             updateOrderAndSize();
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(const Polynomial<T>& rhs) :
             coefficients_(rhs.coefficients_),
             order_(rhs.order_),
             size_(rhs.size_) { }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>& Polynomial<T>::operator=(const Polynomial<T>& rhs)  {
 
             coefficients_ = rhs.coefficients_;
@@ -78,14 +79,14 @@ namespace rtb {
             return *this;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         void Polynomial<T>::updateOrderAndSize() {
 
             size_ = coefficients_.size();
             order_ = size_ - 1;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         void Polynomial<T>::removeHighOrderZeroCoefficients() {
 
             Complex sum(0);
@@ -99,23 +100,23 @@ namespace rtb {
             updateOrderAndSize();
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T>::Polynomial(size_t order) :
             coefficients_(order + 1, .0), order_(order), size_(order + 1) { }
 
-        template <typename T>
+        template <std::floating_point T>
         size_t Polynomial<T>::getOrder() const {
 
             return order_;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         size_t Polynomial<T>::getSize() const {
 
             return size_;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2) {
 
             Polynomial<T> result(std::max(p1.getOrder(), p2.getOrder()));
@@ -129,7 +130,7 @@ namespace rtb {
             return result;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T> multiply(const Polynomial<T>& p1, const Polynomial<T>& p2) {
 
             typedef typename Polynomial<T>::Complex Complex;
@@ -160,7 +161,7 @@ namespace rtb {
             return result;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         void Polynomial<T>::divideByScalar(Complex value){
 
             for (Complex& c : coefficients_)
@@ -176,7 +177,7 @@ namespace rtb {
         // evaluated at the origin came back NaN on GCC while MSVC returned the right answer. It is also
         // what lets Polynomial<float> evaluate at all: std::pow promotes a complex<float> base to
         // complex<double>, and complex<float> has no operator* taking one.
-        template <typename T>
+        template <std::floating_point T>
         typename Polynomial<T>::Complex Polynomial<T>::solveFor(Complex value) const {
 
             Complex r{ 0 };
@@ -185,13 +186,13 @@ namespace rtb {
             return r;
         }
 
-        template <typename T>
+        template <std::floating_point T>
         Polynomial<T> Polynomial<T>::operator* (const Polynomial<T>& p) const {
 
             return multiply(*this, p);
         }
 
-        template <typename T>
+        template <std::floating_point T>
         std::ostream& operator<< (std::ostream& os, const Polynomial<T>& p) {
 
             os << "[";
