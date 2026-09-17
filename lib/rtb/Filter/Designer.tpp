@@ -133,31 +133,40 @@ namespace rtb {
                                                 + designerText(sampleRateHz));
             }
 
-            // The last check, and the one that is not about the arguments: what came out. A design
-            // whose coefficients are finite and whose every section passes the Jury condition is
-            // one SosFilter will accept, so a caller never has to find out at setParameters that
-            // the designer handed it something it cannot run. Both failures are unreachable for
-            // arguments that passed the checks above -- which is the point of asserting them here,
-            // where an arithmetic mistake in a new design is caught by every existing test rather
-            // than by whichever one happens to look at the coefficients.
+            // The last check, and the one that is not about the arguments: what came out. A section
+            // whose coefficients are finite and which passes the Jury condition is one SosFilter
+            // will accept, so a caller never has to find out at setParameters that the designer
+            // handed it something it cannot run. `where` names the section in the message: "the
+            // section" for a designer that returns one, "section 3" for one of a cascade.
+            //
+            // NOT unreachable for arguments that passed the checks above. A quality factor of 1e15
+            // is finite and positive and still produces an unusable section: K/Q falls below half
+            // an ulp of 1 + K^2, so 1 - K/Q and 1 + K/Q round to the same double, a2 comes out
+            // exactly 1, and both poles land ON the unit circle. Biquad stores its coefficients
+            // without looking at them, so such a section runs -- measured at 0.038 peak and
+            // -0.0014 last after two million samples of impulse, an undamped resonator that never
+            // decays. This is the only place between that arithmetic and the caller.
+            template <std::floating_point T>
+            void validateSection(const char* designer, const std::string& where,
+                                 const BiquadCoefficients<T>& section) {
+                const T values[]{ section.b0, section.b1, section.b2, section.a1, section.a2 };
+                const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
+                for (std::size_t i = 0; i < 5; ++i) {
+                    if (!std::isfinite(values[i]))
+                        throw std::invalid_argument(std::string(designer) + ": " + where + " coefficient "
+                                                    + names[i] + " is not finite, got " + names[i] + "="
+                                                    + designerText(static_cast<double>(values[i])));
+                }
+                if (!isStable(section))
+                    throw std::invalid_argument(std::string(designer) + ": " + where + " is unstable, got a1="
+                                                + designerText(static_cast<double>(section.a1)) + ", a2="
+                                                + designerText(static_cast<double>(section.a2)));
+            }
+
             template <std::floating_point T>
             void validateDesign(const char* designer, const SosParameters<T>& design) {
-                for (std::size_t k = 0; k < design.sections.size(); ++k) {
-                    const BiquadCoefficients<T>& section = design.sections[k];
-                    const T values[]{ section.b0, section.b1, section.b2, section.a1, section.a2 };
-                    const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
-                    for (std::size_t i = 0; i < 5; ++i) {
-                        if (!std::isfinite(values[i]))
-                            throw std::invalid_argument(std::string(designer) + ": section " + std::to_string(k)
-                                                        + " coefficient " + names[i] + " is not finite, got "
-                                                        + names[i] + "=" + designerText(static_cast<double>(values[i])));
-                    }
-                    if (!isStable(section))
-                        throw std::invalid_argument(std::string(designer) + ": section " + std::to_string(k)
-                                                    + " is unstable, got a1="
-                                                    + designerText(static_cast<double>(section.a1)) + ", a2="
-                                                    + designerText(static_cast<double>(section.a2)));
-                }
+                for (std::size_t k = 0; k < design.sections.size(); ++k)
+                    validateSection(designer, "section " + std::to_string(k), design.sections[k]);
             }
         }// namespace detail
 
@@ -198,6 +207,7 @@ namespace rtb {
             section.b2 = section.b0;
             section.a1 = static_cast<T>(2.0 * (kSquared - 1.0) * normalisation);
             section.a2 = static_cast<T>((1.0 - k / qualityFactor + kSquared) * normalisation);
+            detail::validateSection("lowPassBiquad", "the section", section);
             return section;
         }
 
@@ -213,6 +223,7 @@ namespace rtb {
             section.b2 = T{ 0 };
             section.a1 = static_cast<T>((k - 1.0) * normalisation);
             section.a2 = T{ 0 };
+            detail::validateSection("firstOrderLowPassBiquad", "the section", section);
             return section;
         }
 
@@ -246,6 +257,7 @@ namespace rtb {
             section.b2 = section.b0;
             section.a1 = static_cast<T>(2.0 * (kSquared - 1.0) * normalisation);
             section.a2 = static_cast<T>((1.0 - k / qualityFactor + kSquared) * normalisation);
+            detail::validateSection("highPassBiquad", "the section", section);
             return section;
         }
 
@@ -261,6 +273,7 @@ namespace rtb {
             section.b2 = T{ 0 };
             section.a1 = static_cast<T>((k - 1.0) * normalisation);
             section.a2 = T{ 0 };
+            detail::validateSection("firstOrderHighPassBiquad", "the section", section);
             return section;
         }
 
@@ -461,6 +474,7 @@ namespace rtb {
             section.b2 = section.b0;
             section.a1 = section.b1;
             section.a2 = static_cast<T>((1.0 - terms.alpha) * terms.normalisation);
+            detail::validateSection("notchBiquad", "the section", section);
             return section;
         }
 
@@ -476,6 +490,7 @@ namespace rtb {
             section.b2 = static_cast<T>(-terms.alpha * terms.normalisation);
             section.a1 = static_cast<T>(-2.0 * terms.cosine * terms.normalisation);
             section.a2 = static_cast<T>((1.0 - terms.alpha) * terms.normalisation);
+            detail::validateSection("peakBiquad", "the section", section);
             return section;
         }
 

@@ -427,6 +427,17 @@ namespace {
                               "a zero quality factor is rejected rather than dividing by zero");
         failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, -1.0); }, "qualityFactor=-1",
                               "and a negative one, which designs an unstable section");
+        // A quality factor that passes every argument check and still produces a section that
+        // cannot be run: at 1e15 the damping term K/Q falls below half an ulp of 1 + K^2, a2 comes
+        // out exactly 1, and both poles land on the unit circle. Biquad would run it for ever.
+        failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, 1e15); }, "is unstable",
+                              "a section whose poles reach the unit circle is rejected");
+        failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, 1e15); }, "a2=1",
+                              "and the message names the coefficient that put them there");
+        // 1e14 is the largest quality factor that still designs here, so the check is not simply
+        // rejecting everything above some round number.
+        const BiquadCoefficients<double> sharp(lowPassBiquad<double>(6.0, 1000.0, 1e14));
+        failed |= check(isStable(sharp), "a quality factor of 1e14 still designs a stable section");
         return failed ? 1 : 0;
     }
 
@@ -652,6 +663,12 @@ namespace {
                               "cutoffHz=500", "the high-pass rejects a cutoff at Nyquist too");
         failed |= checkThrows([] { return highPassBiquad<double>(6.0, 1000.0, 0.0); },
                               "qualityFactor=0", "and the high-pass section a zero quality factor");
+        // The high-pass shares the low-pass denominator, so it degenerates the same way: at a
+        // quality factor of 1e16 a2 rounds to exactly 1 and both poles sit on the unit circle.
+        failed |= checkThrows([] { return highPassBiquad<double>(6.0, 1000.0, 1e16); }, "is unstable",
+                              "a high-pass section whose poles reach the unit circle is rejected");
+        failed |= checkThrows([] { return highPassBiquad<double>(6.0, 1000.0, 1e16); }, "a2=1",
+                              "naming the coefficient that put them there");
         // The message names the sample rate the Nyquist limit came from, as the low-pass one does.
         failed |= checkThrows([] { return butterworthBandPass<double>(2, 100.0, 500.0, 1000.0); },
                               "sampleRateHz=1000", "the band message names the sample rate");
@@ -811,6 +828,16 @@ namespace {
                               "fundamentalHz=600", "a fundamental above Nyquist is rejected by its own name");
         failed |= checkThrows([] { return peakBiquad<double>(50.0, 0.0, 1000.0); }, "qualityFactor=0",
                               "and a peak with a zero quality factor");
+        // A quality factor of 1e16 passes every argument check and still degenerates: alpha
+        // vanishes below half an ulp of 1, a2 rounds to exactly 1, and the "notch" becomes an
+        // all-pass whose poles sit on the unit circle with no null at all.
+        failed |= checkThrows([] { return notchBiquad<double>(50.0, 1e16, 1000.0); }, "is unstable",
+                              "a notch whose poles reach the unit circle is rejected");
+        failed |= checkThrows([] { return peakBiquad<double>(50.0, 1e16, 1000.0); }, "is unstable",
+                              "and so is the peak that shares its denominator");
+        // 1e12 still designs, so the check is not rejecting every sharp notch.
+        const BiquadCoefficients<double> sharpNotch(notchBiquad<double>(50.0, 1e12, 1000.0));
+        failed |= check(isStable(sharpNotch), "a quality factor of 1e12 still designs a stable notch");
         return failed ? 1 : 0;
     }
 

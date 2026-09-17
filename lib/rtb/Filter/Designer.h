@@ -49,9 +49,11 @@ namespace rtb {
         // No function here has state of its own -- no static, no thread_local, no cache -- and none
         // of them touches anything a caller shares, so any number of threads may design at once.
         //
-        // SET-UP THROWS. Every entry point validates its arguments and throws std::invalid_argument
-        // naming the value that is wrong. Nothing here belongs in a sample loop: each one allocates
-        // its result.
+        // SET-UP THROWS. Every entry point validates its arguments AND the section or cascade it
+        // produced -- every coefficient finite, every section stable -- and throws
+        // std::invalid_argument naming the value that is wrong. So a design that comes back is one
+        // SosFilter will accept. Nothing here belongs in a sample loop: each one allocates its
+        // result.
 
         // The damping ratios of the analog Butterworth prototype of this order, one per CONJUGATE
         // PAIR of poles, lowest Q first:
