@@ -11,7 +11,6 @@ filter_add_test_suite(testDesigner
             rejectsCutoffAtOrAboveNyquist
             rejectsNonPositiveSampleRate
             butterIsATrueNthOrderButterworth
-            cascadedMatchesLegacyGain
             highPassMatchesScipy
             bandPassMatchesScipy
             bandStopMatchesScipy
@@ -21,4 +20,8 @@ filter_add_test_suite(testDesigner
             rejectsInvertedBand
             notchMatchesAnalytic
             harmonicNotchBankPreservesDc
-            harmonicNotchBankAcceptsNonIntegerFundamental)
+            harmonicNotchBankAcceptsNonIntegerFundamental
+            multiPassCorrection
+            zeroLagDesignHitsMinusThreeDb
+            dcGroupDelayFormula
+            cascadedMatchesLegacyGain)

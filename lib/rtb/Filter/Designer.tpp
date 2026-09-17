@@ -108,6 +108,13 @@ namespace rtb {
                                                 + designerText(qualityFactor));
             }
 
+            inline void validatePassCount(const char* designer, std::size_t passes) {
+                if (passes < 1)
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": passes must be at least 1, got passes="
+                                                + std::to_string(passes));
+            }
+
             inline void validateHarmonicCount(const char* designer, std::size_t harmonics) {
                 if (harmonics < 1)
                     throw std::invalid_argument(std::string(designer)
@@ -497,6 +504,53 @@ namespace rtb {
             }
             detail::validateDesign("harmonicNotchBank", design);
             return design;
+        }
+
+        inline double multiPassCutoffCorrection(std::size_t order, std::size_t passes) {
+            detail::validateOrder("multiPassCutoffCorrection", order);
+            detail::validatePassCount("multiPassCutoffCorrection", passes);
+            const double halfPower = std::pow(2.0, 1.0 / static_cast<double>(passes)) - 1.0;
+            const double correction = std::pow(halfPower, 1.0 / (2.0 * static_cast<double>(order)));
+            // 2^(1/passes) rounds to exactly 1 once passes is past about 1e16, halfPower becomes 0
+            // and pow(0, x) is 0. The documented use is cutoffHz/correction, so a caller handed a 0
+            // divides by it and the designer that follows rejects an infinite cutoff the caller
+            // never chose. Rejected here, where the argument that caused it is still in hand.
+            if (!(correction > 0.0 && correction <= 1.0))
+                throw std::invalid_argument("multiPassCutoffCorrection: passes is too large for a "
+                                            "correction below 1 to be representable, got passes="
+                                            + std::to_string(passes) + ", order=" + std::to_string(order));
+            return correction;
+        }
+
+        inline double butterworthDcGroupDelay(std::size_t order, double cutoffHz) {
+            detail::validateOrder("butterworthDcGroupDelay", order);
+            if (!(cutoffHz > 0.0) || !std::isfinite(cutoffHz))
+                throw std::invalid_argument("butterworthDcGroupDelay: cutoffHz must be finite and positive, "
+                                            "got cutoffHz=" + detail::designerText(cutoffHz));
+            double sections = static_cast<double>(order % 2);
+            for (double dampingRatio : butterworthDampingRatios(order))
+                sections += 2.0 * dampingRatio;
+            return sections / (2.0 * std::numbers::pi * cutoffHz);
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> butterworthZeroLagLowPass(std::size_t order, double cutoffHz, double sampleRateHz) {
+            detail::validateOrder("butterworthZeroLagLowPass", order);
+            detail::validateSampleRate("butterworthZeroLagLowPass", sampleRateHz);
+            detail::validateCutoff("butterworthZeroLagLowPass", cutoffHz, sampleRateHz);
+            // Two passes, because that is what forward-and-backward is. The general correction
+            // takes the count so that a caller applying the design four times can widen it itself.
+            const double correctedCutoffHz = cutoffHz / multiPassCutoffCorrection(order, 2);
+            // Checked here rather than left to butterworthLowPass, so that the message names BOTH
+            // the cutoff the caller asked for and the wider one the correction produced: a 200 Hz
+            // zero-lag design at 1000 Hz is legal as a single-pass cutoff and is not legal here.
+            if (!(correctedCutoffHz < 0.5 * sampleRateHz))
+                throw std::invalid_argument(
+                    "butterworthZeroLagLowPass: the two-pass correction widens the design past "
+                    "sampleRateHz/2, got cutoffHz=" + detail::designerText(cutoffHz)
+                    + ", correctedCutoffHz=" + detail::designerText(correctedCutoffHz)
+                    + ", sampleRateHz=" + detail::designerText(sampleRateHz));
+            return butterworthLowPass<T>(order, correctedCutoffHz, sampleRateHz);
         }
 
         template <std::floating_point T>

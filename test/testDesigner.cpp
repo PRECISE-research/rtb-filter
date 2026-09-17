@@ -858,6 +858,152 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runMultiPassCorrection() {
+        bool failed{ false };
+        // The identity the correction exists for: a design made at cutoffHz/C and applied `passes`
+        // times is 3.0103 dB down at cutoffHz. Asserted on the combined response |H|^passes, which
+        // is what forward-backward filtering produces for two passes, and the oracle is the
+        // -3.0103 dB level itself and not a golden.
+        //
+        // 6 Hz at 1000 Hz is fc/fs = 0.006. The band is 0.01 dB against a worst measured 0.0028 dB
+        // there. It cannot be tightened by improving the code: the correction is an ANALOG
+        // identity, and what is left is the bilinear warping, which at fc/fs = 0.02 is already
+        // 0.031 dB and at 0.05 is 0.196 dB. Those two ratios are measured below rather than
+        // asserted, so the case says where the formula stops being usable.
+        const double sampleRateHz = 1000.0;
+        const double cutoffHz = 6.0;
+        for (std::size_t passes : { std::size_t{ 2 }, std::size_t{ 4 } }) {
+            for (std::size_t order = 1; order <= 6; ++order) {
+                const double correction = multiPassCutoffCorrection(order, passes);
+                const SosParameters<double> design(
+                    butterworthLowPass<double>(order, cutoffHz / correction, sampleRateHz));
+                const std::string label = " at order " + std::to_string(order) + " over "
+                                        + std::to_string(passes) + " passes";
+                failed |= check(correction > 0.0 && correction < 1.0,
+                                "the correction is between 0 and 1, so the design is widened" + label);
+                failed |= checkClose(static_cast<double>(passes) * gainDbAt(design, cutoffHz),
+                                     goldens::minusThreeDecibels, 0.01,
+                                     "and the combined gain at the cutoff is -3.0103 dB" + label);
+            }
+        }
+        // One pass must leave the cutoff alone, or a caller that applies the correction
+        // unconditionally moves a filter that was already right.
+        for (std::size_t order = 1; order <= 6; ++order) {
+            failed |= checkClose(multiPassCutoffCorrection(order, 1), 1.0, 0.0,
+                                 "one pass corrects by exactly 1 at order " + std::to_string(order));
+        }
+        // Printed, not asserted: how far the analog identity is from the digital filter as the
+        // cutoff climbs towards Nyquist.
+        for (double ratio : { 0.006, 0.02, 0.05 }) {
+            const double fastCutoffHz = ratio * sampleRateHz;
+            const double correction = multiPassCutoffCorrection(1, 4);
+            const SosParameters<double> design(
+                butterworthLowPass<double>(1, fastCutoffHz / correction, sampleRateHz));
+            std::cout << "\tmeasured four-pass first-order gain at fc/fs=" << atFullPrecision(ratio) << ": "
+                      << atFullPrecision(4.0 * gainDbAt(design, fastCutoffHz)) << " dB" << std::endl;
+        }
+        failed |= checkThrows([] { return multiPassCutoffCorrection(0, 2); }, "order=0",
+                              "a zero order is rejected");
+        // A pass count large enough that 2^(1/passes) rounds to 1 would hand the caller a
+        // correction of 0 and an infinite cutoff one line later. The function promises a value
+        // below 1, so it says no instead.
+        failed |= checkThrows([] { return multiPassCutoffCorrection(4, std::size_t{ 1 } << 60); },
+                              "passes=1152921504606846976",
+                              "a pass count too large for a representable correction is rejected");
+        // A million passes is nowhere near that, so the guard is not rejecting anything a caller
+        // would write.
+        failed |= check(multiPassCutoffCorrection(4, 1000000) > 0.0,
+                        "a million passes still returns a usable correction");
+        failed |= checkThrows([] { return multiPassCutoffCorrection(4, 0); }, "passes=0",
+                              "and a zero pass count, named");
+        return failed ? 1 : 0;
+    }
+
+    int runZeroLagDesignHitsMinusThreeDb() {
+        bool failed{ false };
+        // butterworthZeroLagLowPass is the two-pass case packaged, so what it has to satisfy is
+        // that |H|^2 -- forward then backward -- is -3.0103 dB at the cutoff that was ASKED for,
+        // while a single pass through it is deliberately wider.
+        for (double sampleRateHz : { 1000.0, 2000.0 }) {
+            for (std::size_t order = 1; order <= 6; ++order) {
+                const SosParameters<double> design(
+                    butterworthZeroLagLowPass<double>(order, 6.0, sampleRateHz));
+                const std::string label = " at order " + std::to_string(order) + ", "
+                                        + std::to_string(static_cast<int>(sampleRateHz)) + " Hz";
+                failed |= checkClose(2.0 * gainDbAt(design, 6.0), goldens::minusThreeDecibels, 0.01,
+                                     "two passes are -3.0103 dB down at the cutoff" + label);
+                failed |= check(gainDbAt(design, 6.0) > goldens::minusThreeDecibels + 1.0,
+                                "and one pass is much wider than the cutoff, which is the point" + label);
+                failed |= check(isStable(design), "every section is stable" + label);
+                // It IS the corrected low-pass and not some other design: compared at zero
+                // tolerance against butterworthLowPass at the corrected cutoff.
+                const SosParameters<double> byHand(butterworthLowPass<double>(
+                    order, 6.0 / multiPassCutoffCorrection(order, 2), sampleRateHz));
+                for (std::size_t k = 0; k < design.sections.size() && k < byHand.sections.size(); ++k) {
+                    failed |= checkClose(design.sections[k].a1, byHand.sections[k].a1, 0.0,
+                                         "section " + std::to_string(k) + " is the corrected design" + label);
+                }
+            }
+        }
+        // The correction widens the design, so a cutoff that is legal for one pass can be illegal
+        // here, and the message has to name both frequencies.
+        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
+                              "correctedCutoffHz=", "a cutoff the correction pushes past Nyquist is rejected");
+        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
+                              "cutoffHz=490", "and the message names the cutoff that was asked for");
+        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(0, 6.0, 1000.0); }, "order=0",
+                              "a zero order is rejected");
+        return failed ? 1 : 0;
+    }
+
+    int runDcGroupDelayFormula() {
+        bool failed{ false };
+        // The oracle is a numerical derivative of the design's own PHASE, which is a different
+        // quantity from the formula and shares no code with it: tau = -d(arg H)/d(omega). Taken
+        // between fc/1000 and 2*fc/1000, which is deep enough into the flat part of the phase for
+        // the difference to be the DC value and wide enough for the subtraction not to be noise.
+        for (double sampleRateHz : { 1000.0, 10000.0 }) {
+            const double cutoffHz = 6.0;
+            double worst{ 0.0 };
+            double previous{ 0.0 };
+            for (std::size_t order = 1; order <= 8; ++order) {
+                const SosParameters<double> design(
+                    butterworthLowPass<double>(order, cutoffHz, sampleRateHz));
+                const double step = cutoffHz * 1e-3;
+                const double firstPhase =
+                    std::arg(responseAt(design, radiansPerSample(step, sampleRateHz)));
+                const double secondPhase =
+                    std::arg(responseAt(design, radiansPerSample(2.0 * step, sampleRateHz)));
+                const double measured = -(secondPhase - firstPhase) / (2.0 * pi * step);
+                const double formula = butterworthDcGroupDelay(order, cutoffHz);
+                const std::string label = " at order " + std::to_string(order) + ", "
+                                        + std::to_string(static_cast<int>(sampleRateHz)) + " Hz";
+                // 1e-3 relative against a worst measured 1.2e-4 at fc/fs = 0.006 and 3.5e-6 at
+                // 0.0006. What is left is the bilinear warping, not the formula.
+                failed |= checkCloseRel(formula, measured, 1e-3,
+                                        "the DC group delay formula matches the phase derivative" + label);
+                worst = std::max(worst, std::abs(formula - measured) / formula);
+                // The delay grows with the order, which is the trade the number exists to state.
+                // A formula that had dropped the sum over the damping ratios would be constant.
+                failed |= check(formula > previous, "and it grows with the order" + label);
+                previous = formula;
+            }
+            std::cout << "\tworst relative disagreement at " << atFullPrecision(sampleRateHz)
+                      << " Hz: " << atFullPrecision(worst) << std::endl;
+        }
+        // Inversely proportional to the cutoff, exactly: it is the only place fc appears.
+        failed |= checkCloseRel(butterworthDcGroupDelay(4, 12.0), 0.5 * butterworthDcGroupDelay(4, 6.0),
+                                1e-15, "doubling the cutoff halves the delay");
+        // The first-order case is the one that can be checked by hand: tau = 1/(2*pi*fc).
+        failed |= checkCloseRel(butterworthDcGroupDelay(1, 6.0), 1.0 / (2.0 * pi * 6.0), 1e-15,
+                                "and a first-order design is 1/(2*pi*fc)");
+        failed |= checkThrows([] { return butterworthDcGroupDelay(0, 6.0); }, "order=0",
+                              "a zero order is rejected");
+        failed |= checkThrows([] { return butterworthDcGroupDelay(4, 0.0); }, "cutoffHz=0",
+                              "and a zero cutoff, named");
+        return failed ? 1 : 0;
+    }
+
     int runButterIsATrueNthOrderButterworth() {
         bool failed{ false };
         // The commit that made this case pass is the one that changed what butter means. Before it,
@@ -971,6 +1117,9 @@ namespace {
         { "notchMatchesAnalytic", &runNotchMatchesAnalytic },
         { "harmonicNotchBankPreservesDc", &runHarmonicNotchBankPreservesDc },
         { "harmonicNotchBankAcceptsNonIntegerFundamental", &runHarmonicNotchBankAcceptsNonIntegerFundamental },
+        { "multiPassCorrection", &runMultiPassCorrection },
+        { "zeroLagDesignHitsMinusThreeDb", &runZeroLagDesignHitsMinusThreeDb },
+        { "dcGroupDelayFormula", &runDcGroupDelayFormula },
         { "cascadedMatchesLegacyGain", &runCascadedMatchesLegacyGain },
     };
 

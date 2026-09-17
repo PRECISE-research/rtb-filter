@@ -234,6 +234,56 @@ namespace rtb {
         [[nodiscard]] SosParameters<T> harmonicNotchBank(double fundamentalHz, double qualityFactor,
                                                          double sampleRateHz, std::size_t harmonics);
 
+        // The factor a cutoff has to be DIVIDED by when a design is going to be applied more than
+        // once, so that the combined response is still -3.0103 dB at the cutoff that was asked for:
+        //
+        //     C = (2^(1/passes) - 1)^(1/(2*order))
+        //
+        // C is always below 1, so the design is made WIDER than the cutoff and the passes narrow it
+        // back. Without it, a two-pass 4th-order filter asked for 6 Hz turns over at 4.81 Hz, which
+        // is the same arithmetic as the pre-1.0 cascade and the same surprise.
+        //
+        // It comes from |H|^passes = 1/sqrt(2) with |H|^2 = 1/(1 + (f/fc)^(2*order)), which is an
+        // ANALOG identity: the bilinear transform warps the frequency axis, so the digital result
+        // is exact only in the limit of a small cutoff to rate ratio. Measured combined gain at the
+        // cutoff, orders 1 to 6 with 2 and 4 passes: -3.0075 to -3.0097 dB at fc/fs = 0.006 (the
+        // wide end of that interval is the four-pass family; two passes alone stay inside -3.0094
+        // to -3.0097), -3.0102 dB at 0.001, and -2.979 dB at 0.02, where the warping is worth
+        // 0.031 dB.
+        //
+        // passes = 1 gives exactly 1, which is the right answer and makes the correction safe to
+        // apply unconditionally.
+        [[nodiscard]] inline double multiPassCutoffCorrection(std::size_t order, std::size_t passes);
+
+        // A low-pass to be run FORWARDS AND BACKWARDS over a recorded signal, which is the standard
+        // offline biomechanics filter: the two passes cancel the phase exactly, and the magnitude
+        // is applied twice. Designed at cutoffHz / multiPassCutoffCorrection(order, 2), so that the
+        // forward-backward result -- not the single pass -- is 3.0103 dB down at cutoffHz.
+        //
+        // Run through a single pass this design is WIDER than cutoffHz, and deliberately so. Using
+        // it once is a filter with the wrong cutoff.
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> butterworthZeroLagLowPass(std::size_t order, double cutoffHz,
+                                                                 double sampleRateHz);
+
+        // The group delay of a causal Butterworth low-pass at DC, in seconds:
+        //
+        //     tau = [(N mod 2) + 2*sum(zeta_k)] / (2*pi*fc)
+        //
+        // -- the sum of the per-section delays, which for a section of quality factor Q is
+        // 1/(Q*wc) = 2*zeta/wc, plus 1/wc for the first-order section of an odd order. It is what a
+        // real-time caller trades for its roll-off, and the number doc/real-time.md publishes.
+        //
+        // Exact for the analog prototype and therefore approximate for the digital design, by the
+        // usual bilinear warping. Measured against a numerical derivative of the phase, orders 1 to
+        // 8: 1.2e-4 relative at fc/fs = 0.006, 1.6e-5 at 0.002, 5.6e-6 at 0.001. It is a low-
+        // frequency statement, and the error grows with fc/fs as the warping does.
+        //
+        // No sample rate argument, because the analog prototype has none. A design at a given
+        // cutoff has the same DC group delay in seconds whatever rate it is sampled at, to the
+        // accuracy above.
+        [[nodiscard]] inline double butterworthDcGroupDelay(std::size_t order, double cutoffHz);
+
         // scipy's and MATLAB's spelling for a low-pass, and this IS a true Nth-order Butterworth:
         // -3.0103 dB at cutoffHz whatever the order. It is butterworthLowPass under the name most
         // callers already know.
