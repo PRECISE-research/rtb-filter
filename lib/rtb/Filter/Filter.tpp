@@ -13,8 +13,13 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
+#ifndef rtb_Filter_Filter_tpp
+#define rtb_Filter_Filter_tpp
+
 #include <vector>
 #include <iostream>
+
+#include "Filter.h"
 
 namespace rtb {
     namespace Filter {
@@ -126,3 +131,5 @@ namespace rtb {
         }
     }
 }// namespace
+
+#endif

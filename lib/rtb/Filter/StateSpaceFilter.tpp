@@ -14,10 +14,15 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
+#ifndef rtb_Filter_StateSpaceFilter_tpp
+#define rtb_Filter_StateSpaceFilter_tpp
+
 #include <vector>
 #include <iostream>
 #include <limits>
 #include <cmath>
+
+#include "StateSpaceFilter.h"
 
 namespace rtb {
     namespace Filter {
@@ -114,3 +119,5 @@ namespace rtb {
         }
     }
 } // namespace
+
+#endif

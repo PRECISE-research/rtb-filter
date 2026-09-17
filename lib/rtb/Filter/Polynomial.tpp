@@ -13,9 +13,14 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
+#ifndef rtb_Filter_Polynomial_tpp
+#define rtb_Filter_Polynomial_tpp
+
 #include <algorithm>
 #include <cstddef>
 #include <vector>
+
+#include "Polynomial.h"
 
 namespace rtb {
     namespace Filter {
@@ -196,3 +201,5 @@ namespace rtb {
         }
     }
 } // namespace
+
+#endif

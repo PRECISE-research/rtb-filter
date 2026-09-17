@@ -63,5 +63,9 @@ namespace rtb {
         };
     }
 } // namespace
-#include "Polynomial.cpp"
+
+// The definitions. They sit in a .tpp so that this header stays the interface; it is included
+// here, inside the guard, because a class template has no separate translation unit.
+#include "Polynomial.tpp"
+
 #endif

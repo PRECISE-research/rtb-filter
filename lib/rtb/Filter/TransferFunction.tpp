@@ -13,6 +13,11 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
+#ifndef rtb_Filter_TransferFunction_tpp
+#define rtb_Filter_TransferFunction_tpp
+
+#include "TransferFunction.h"
+
 namespace rtb {
     namespace Filter {
 
@@ -77,3 +82,5 @@ namespace rtb {
         }
     }
 } // namespace
+
+#endif

@@ -6,16 +6,17 @@ set(Filter_HEADERS rtb/Filter/Filter.h
                    rtb/Filter/Polynomial.h
                    rtb/Filter/Designer.h)
 
-set(Filter_TEMPLATE_IMPLEMENTATIONS rtb/Filter/Filter.cpp
-                                    rtb/Filter/StateSpaceFilter.cpp
-                                    rtb/Filter/Polynomial.cpp
-                                    rtb/Filter/TransferFunction.cpp
-)
+# Template definitions, included by their own headers. Marked HEADER_FILE_ONLY so that no
+# generator tries to compile them on their own.
+set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Filter.tpp
+                                   rtb/Filter/StateSpaceFilter.tpp
+                                   rtb/Filter/Polynomial.tpp
+                                   rtb/Filter/TransferFunction.tpp)
 
-set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATIONS} PROPERTIES HEADER_FILE_ONLY TRUE)
+set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 source_group("Header files" FILES ${Filter_HEADERS})
-source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATIONS})
+source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATION})
 
 # Target names are global, and "Filter" is too likely to collide once this project is embedded.
 # rtb::Filter is what an installed package exports, so the alias lets add_subdirectory and
@@ -38,10 +39,10 @@ target_include_directories(rtb_filter INTERFACE
 
 # Only so that the headers show up in an IDE; a host project has no use for it.
 if(PROJECT_IS_TOP_LEVEL)
-    add_custom_target(rtb_filter_ide SOURCES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS})
+    add_custom_target(rtb_filter_ide SOURCES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATION})
 endif()
 
 if(FILTER_INSTALL)
-    install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATIONS}
+    install(FILES ${Filter_HEADERS} ${Filter_TEMPLATE_IMPLEMENTATION}
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rtb/Filter)
 endif()
