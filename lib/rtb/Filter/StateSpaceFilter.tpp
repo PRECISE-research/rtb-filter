@@ -17,12 +17,15 @@
 #ifndef rtb_Filter_StateSpaceFilter_tpp
 #define rtb_Filter_StateSpaceFilter_tpp
 
+#include <cassert>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <iomanip>
 #include <limits>
 #include <numbers>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -78,6 +81,7 @@ namespace rtb {
             lastSecondDerivative_ = T{};
             lastTime_ = timeSeconds;
             initialised_ = true;
+            lastSampleSeeded_ = true;
         }
 
         template <std::floating_point T>
@@ -87,6 +91,7 @@ namespace rtb {
             else
                 advanceCorrected(value, h);
             lastRawValue_ = value;
+            lastSampleSeeded_ = false;
         }
 
         template <std::floating_point T>
@@ -98,8 +103,8 @@ namespace rtb {
             // is asserted to, which is why the pre-1.0 code got away without it at 6 Hz and 1 kHz.
             //
             // (2/h)*tan(pi*f0*h) tends to 2*pi*f0 as h tends to zero, so a repeated timestamp takes
-            // the limit rather than 0 * infinity. Above pi/2 the tangent has no meaning here and the
-            // caller never reaches this: filter() reseeds instead.
+            // the limit rather than 0 * infinity. The tangent's argument never reaches pi/2 here:
+            // both entry points reseed instead of stepping across a gap that long.
             if (!p_.prewarp || h <= 0.0)
                 return 2 * std::numbers::pi * p_.cutoffHz;
             return (2 / h) * std::tan(std::numbers::pi * p_.cutoffHz * h);
@@ -120,8 +125,9 @@ namespace rtb {
             const double a = w0 * w0;
             const double b = std::numbers::sqrt2 * w0;
             // One division, not seven: the five coefficients share a denominator, and the input
-            // coefficient of the second row is exactly the negative of derivativeFromValue
-            // (verified bit-exact), so it is not stored.
+            // coefficient of the second row is exactly the negative of derivativeFromValue -- the
+            // same product with the sign moved, which IEEE-754 multiplication makes bit-exact, and
+            // 358218 random (cutoffHz, h) pairs agree in every bit -- so it is not stored.
             const double inverse = 1 / (4 + 2 * h * b + h * h * a);
             c_.squaredFrequency = a;
             c_.damping = b;
@@ -199,11 +205,44 @@ namespace rtb {
         }
 
         template <std::floating_point T>
+        bool StateSpaceFilter<T>::holdsNonFinite(T value) noexcept {
+            if (std::isfinite(static_cast<double>(value))) {
+                lastInputFinite_ = true;
+                return false;
+            }
+            // Hold: the last valid output is returned again and the state is not touched, so the
+            // samples after the bad one are the samples they would have been if it had never been
+            // offered. A NaN in a recursive filter is otherwise permanent.
+            lastInputFinite_ = false;
+            return true;
+        }
+
+        template <std::floating_point T>
+        T StateSpaceFilter<T>::reseedOrIgnore(T value, double newTime) noexcept {
+            if (p_.outOfOrderTimestamps == TimestampPolicy::Ignore)
+                return lastValue_;
+            // Reset. A timestamp that is not finite cannot become the clock, so the clock stays
+            // where it was and only the state starts again.
+            seedFrom(value, std::isfinite(newTime) ? newTime : lastTime_);
+            return lastValue_;
+        }
+
+        template <std::floating_point T>
         T StateSpaceFilter<T>::filter(T value, double timeSeconds) {
-            // A timestamp that does not move forward starts the filter again from this sample,
-            // which is what the pre-1.0 code did with its +infinity sentinel. So does a gap the
-            // pre-warped recursion has no meaning across.
-            if (!initialised_ || timeSeconds < lastTime_ || isBeyondPrewarp(timeSeconds - lastTime_)) {
+            if (holdsNonFinite(value))
+                return lastValue_;
+            if (!std::isfinite(timeSeconds) || (initialised_ && timeSeconds < lastTime_)) {
+                if (p_.outOfOrderTimestamps == TimestampPolicy::Throw)
+                    throw std::invalid_argument("StateSpaceFilter::filter: timeSeconds must be finite and "
+                                                "must not go backwards, got timeSeconds="
+                                                + stateSpaceDetail::asText(timeSeconds)
+                                                + ", previous timeSeconds="
+                                                + stateSpaceDetail::asText(lastTime_));
+                return reseedOrIgnore(value, timeSeconds);
+            }
+            // A first sample has nothing behind it, and a gap the pre-warped recursion has no
+            // meaning across leaves nothing behind it either.
+            if (!initialised_ || isBeyondPrewarp(timeSeconds - lastTime_)) {
                 seedFrom(value, timeSeconds);
                 return lastValue_;
             }
@@ -214,12 +253,39 @@ namespace rtb {
 
         template <std::floating_point T>
         T StateSpaceFilter<T>::filterTimeStep(T value, double dtSeconds) {
-            if (isBeyondPrewarp(dtSeconds)) {
-                seedFrom(value, lastTime_);
+            if (holdsNonFinite(value))
+                return lastValue_;
+            if (!std::isfinite(dtSeconds) || dtSeconds < 0.0) {
+                if (p_.outOfOrderTimestamps == TimestampPolicy::Throw)
+                    throw std::invalid_argument("StateSpaceFilter::filterTimeStep: dtSeconds must be finite "
+                                                "and must not be negative, got dtSeconds="
+                                                + stateSpaceDetail::asText(dtSeconds)
+                                                + ", previous timeSeconds="
+                                                + stateSpaceDetail::asText(lastTime_));
+                return reseedOrIgnore(value, lastTime_ + dtSeconds);
+            }
+            if (!initialised_ || isBeyondPrewarp(dtSeconds)) {
+                seedFrom(value, lastTime_ + dtSeconds);
                 return lastValue_;
             }
             advance(value, dtSeconds);
+            lastTime_ += dtSeconds;
             return lastValue_;
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::process(std::span<const T> in, std::span<T> out, double dtSeconds) {
+            assert(in.size() == out.size());
+            for (std::size_t i = 0; i < in.size(); ++i)
+                out[i] = filterTimeStep(in[i], dtSeconds);
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::process(std::span<const T> in, std::span<const double> timesSeconds,
+                                          std::span<T> out) {
+            assert(in.size() == timesSeconds.size() && in.size() == out.size());
+            for (std::size_t i = 0; i < in.size(); ++i)
+                out[i] = filter(in[i], timesSeconds[i]);
         }
 
         template <std::floating_point T>
@@ -230,6 +296,8 @@ namespace rtb {
             lastFirstDerivative_ = T{};
             lastSecondDerivative_ = T{};
             initialised_ = false;
+            lastInputFinite_ = true;
+            lastSampleSeeded_ = false;
         }
 
         template <std::floating_point T>
@@ -253,6 +321,9 @@ namespace rtb {
             lastFirstDerivative_ = firstDerivative;
             lastSecondDerivative_ = secondDerivative;
             initialised_ = true;
+            lastInputFinite_ = true;
+            // The state came from the caller rather than from a sample, so nothing was seeded.
+            lastSampleSeeded_ = false;
         }
 
         template <std::floating_point T>

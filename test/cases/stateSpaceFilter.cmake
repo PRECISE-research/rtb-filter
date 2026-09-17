@@ -12,4 +12,13 @@ filter_add_test_suite(testStateSpaceFilter
             prewarpMakesCutoffExact
             gapLongerThanHalfACutoffPeriodReseeds
             resetStateHonoursItsArguments
+            filterTimeStepIsAPeerOfFilter
+            outOfOrderResetPolicy
+            outOfOrderIgnorePolicy
+            outOfOrderThrowPolicy
+            nonFiniteInputIsHeld
+            processMatchesTheSampleLoop
+            nonUniformTimestampsAgreeWithUniform
+            cutoffChangeMidStreamIsContinuous
+            epochSizedTimestampsWork
             deprecatedEntryPointsUseTheStoredParameters)

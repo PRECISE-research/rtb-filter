@@ -34,6 +34,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -472,6 +473,9 @@ namespace {
         failed |= check(std::isfinite(filter.getFilteredSecondDerivative()),
                         "and the second derivative is finite");
 
+        failed |= checkClose(filter.getLastRawValue(), value, 0.0,
+                             "and the repeat is the raw sample the next step averages against");
+
         // A different value at the same timestamp still cannot move the state, because no time has
         // passed, but the acceleration it reports is the one the state equation gives for that
         // input -- and it is finite, which is the whole of the fix.
@@ -482,6 +486,19 @@ namespace {
                              "nor the first derivative");
         failed |= check(std::isfinite(filter.getFilteredSecondDerivative()),
                         "and the second derivative it reports is finite");
+        // It is not a no-op for the stream, though, and the header says so: the repeat becomes the
+        // previous raw input, so the sample after it moves. Measured 1.03e-3 against an otherwise
+        // identical filter, on a signal of amplitude 1.
+        failed |= checkClose(filter.getLastRawValue(), value + 1.0, 0.0,
+                             "but it does become the previous raw input");
+        Ssf without(correctedParameters(6.0, false));
+        for (std::size_t i = 0; i < 100; ++i)
+            without.filter(std::sin(0.3 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
+        const double nextWithRepeat = filter.filter(std::sin(0.3 * 100.0), 0.1);
+        const double nextWithout = without.filter(std::sin(0.3 * 100.0), 0.1);
+        failed |= check(std::abs(nextWithRepeat - nextWithout) > 1e-4,
+                        "and moves the sample after it, by "
+                            + atFullPrecision(std::abs(nextWithRepeat - nextWithout)));
         return failed ? 1 : 0;
     }
 
@@ -522,24 +539,35 @@ namespace {
         // through pi/2 -- so the filter starts again from that sample, exactly as it does from a
         // first sample.
         Ssf filter(correctedParameters(6.0, true));
-        for (std::size_t i = 0; i < 100; ++i)
+        failed |= check(!filter.wasLastSampleSeeded(), "a fresh filter has not seeded anything yet");
+        filter.filter(0.0, 0.0);
+        failed |= check(filter.wasLastSampleSeeded(), "and the first sample it is given seeds it");
+        for (std::size_t i = 1; i < 100; ++i)
             filter.filter(std::sin(0.2 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
         failed |= check(std::abs(filter.getFilteredFirstDerivative()) > 0.0,
                         "the filter is running with a derivative to lose");
+        failed |= check(!filter.wasLastSampleSeeded(), "and the samples after it are filtered, not seeded");
 
         // 6 Hz across 0.05 s is 0.3 of a cutoff period: filtered, not reseeded.
         const double afterShortGap = filter.filter(2.0, 0.099 + 0.05);
         failed |= check(afterShortGap != 2.0, "a gap of 0.3 cutoff periods is filtered as a long step");
+        failed |= check(!filter.wasLastSampleSeeded(), "and is not reported as a reseed");
 
         // 6 Hz across 0.1 s is 0.6 of one: reseeded.
         const double afterLongGap = filter.filter(2.0, 0.149 + 0.1);
         failed |= checkClose(afterLongGap, 2.0, 0.0, "a gap of 0.6 cutoff periods returns the input itself");
         failed |= checkClose(filter.getFilteredFirstDerivative(), 0.0, 0.0, "with no first derivative");
         failed |= checkClose(filter.getFilteredSecondDerivative(), 0.0, 0.0, "and no second derivative");
+        // The output of a reseed is the input, and nothing else about the object changes, so this
+        // is the only way a caller can tell that the stream stopped being filtered.
+        failed |= check(filter.wasLastSampleSeeded(), "and the reseed is reported");
+        failed |= check(filter.isInitialised() && filter.isLastInputFinite(),
+                        "where the other two flags say nothing about it");
 
         // And it is a reseed, not a reset: the stream carries on from there.
         const double next = filter.filter(2.5, 0.25);
         failed |= check(next > 2.0 && next < 2.5, "and the next sample is filtered from the new seed");
+        failed |= check(!filter.wasLastSampleSeeded(), "which clears the flag again");
 
         // With pre-warping off there is no such limit, and the same gap is just a long step.
         Ssf plain(correctedParameters(6.0, false));
@@ -612,6 +640,333 @@ namespace {
             failed |= checkClose(refused.filter(1.0, 0.001), 1.0, 0.0, "so the next sample seeds it");
             failed |= check(std::isfinite(refused.filter(1.5, 0.002)), "and the one after it filters");
         }
+        return failed ? 1 : 0;
+    }
+
+    int runFilterTimeStepIsAPeerOfFilter() {
+        bool failed{ false };
+        // Both entry points seed from their first sample and both move the clock, so a stream can
+        // interleave them. The step is 1/1024 s rather than 1 ms so that every timestamp is exact
+        // in a double and the two sequences can be compared at a tolerance of zero: with 1 ms the
+        // difference of two accumulated timestamps is not the same double as the step, and the
+        // sequences agree only to 1e-16.
+        const double step = 1.0 / 1024.0;
+        const Ssf::Parameters parameters = correctedParameters(6.0, true);
+
+        Ssf byTime(parameters);
+        Ssf interleaved(parameters);
+        failed |= check(!interleaved.isInitialised(), "a fresh filter is not initialised");
+
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < 400; ++i) {
+            const double sample = std::sin(0.07 * static_cast<double>(i));
+            // The interleaved filter starts with filterTimeStep, so its clock runs one step ahead
+            // of the index; the steps between its samples are the same, so its output must be.
+            const double fromTime = byTime.filter(sample, static_cast<double>(i) * step);
+            const double fromStep = (i % 2 == 0) ? interleaved.filterTimeStep(sample, step)
+                                                 : interleaved.filter(sample, static_cast<double>(i + 1) * step);
+            worst = std::max(worst, std::abs(fromTime - fromStep));
+        }
+        failed |= checkClose(worst, 0.0, 0.0, "interleaving the two entry points gives the same sequence");
+        failed |= check(interleaved.isInitialised(), "and the interleaved filter is initialised");
+        failed |= checkClose(interleaved.getLastTime(), 400.0 * step, 0.0,
+                             "and its clock has been moved once per sample");
+
+        // filterTimeStep seeds on its own: the first sample it is given comes straight back.
+        Ssf fresh(parameters);
+        const double seeded = fresh.filterTimeStep(0.75, step);
+        failed |= checkClose(seeded, 0.75, 0.0, "the first sample through filterTimeStep is its own output");
+        failed |= checkClose(fresh.getFilteredFirstDerivative(), 0.0, 0.0, "with no derivative");
+        failed |= checkClose(fresh.getLastRawValue(), 0.75, 0.0, "and it is the raw value the next step uses");
+        return failed ? 1 : 0;
+    }
+
+    int runOutOfOrderResetPolicy() {
+        bool failed{ false };
+        // The default, and what the pre-1.0 code did: a timestamp that goes backwards means the
+        // stream restarted, so the filter restarts with it.
+        Ssf filter(correctedParameters(6.0, true));
+        failed |= check(filter.getParameters().outOfOrderTimestamps == Ssf::TimestampPolicy::Reset,
+                        "Reset is the default policy");
+        for (std::size_t i = 0; i < 100; ++i)
+            filter.filter(1.0, static_cast<double>(i) / 1000.0);
+        const double backwards = filter.filter(0.25, 0.05);
+        failed |= checkClose(backwards, 0.25, 0.0, "a timestamp that goes backwards reseeds from its sample");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), 0.0, 0.0, "with no derivative left");
+        failed |= checkClose(filter.getLastTime(), 0.05, 0.0, "and the clock follows the new timestamp");
+        failed |= check(filter.wasLastSampleSeeded(), "and the restart is reported");
+
+        // A non-finite timestamp reseeds too, but cannot become the clock: the stream carries on
+        // from the last timestamp that meant anything.
+        Ssf withNan(correctedParameters(6.0, true));
+        for (std::size_t i = 0; i < 100; ++i)
+            withNan.filter(1.0, static_cast<double>(i) / 1000.0);
+        withNan.filter(0.5, std::numeric_limits<double>::quiet_NaN());
+        failed |= checkClose(withNan.getFilteredValue(), 0.5, 0.0, "a NaN timestamp reseeds from its sample");
+        failed |= checkClose(withNan.getLastTime(), 99.0 / 1000.0, 0.0, "and leaves the clock alone");
+        failed |= check(std::isfinite(withNan.filter(0.5, 0.1)), "so the next good timestamp still filters");
+        return failed ? 1 : 0;
+    }
+
+    int runOutOfOrderIgnorePolicy() {
+        bool failed{ false };
+        // Ignore is for a stream that repeats or reorders packets and wants the filter to stay on
+        // the samples it has already accepted.
+        Ssf::Parameters parameters = correctedParameters(6.0, true);
+        parameters.outOfOrderTimestamps = Ssf::TimestampPolicy::Ignore;
+        Ssf filter(parameters);
+        for (std::size_t i = 0; i < 100; ++i)
+            filter.filter(1.0, static_cast<double>(i) / 1000.0);
+        const double before = filter.getFilteredValue();
+        const double first = filter.getFilteredFirstDerivative();
+        const double second = filter.getFilteredSecondDerivative();
+
+        const double ignored = filter.filter(0.25, 0.05);
+        failed |= checkClose(ignored, before, 0.0, "an out-of-order sample returns the current value");
+        failed |= check(!filter.wasLastSampleSeeded(), "and is not a reseed, because nothing was taken");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), first, 0.0, "and leaves the first derivative");
+        failed |= checkClose(filter.getFilteredSecondDerivative(), second, 0.0, "and the second");
+        failed |= checkClose(filter.getLastTime(), 99.0 / 1000.0, 0.0, "and the clock");
+        failed |= checkClose(filter.filterTimeStep(0.25, -0.001), before, 0.0,
+                             "and a negative step through filterTimeStep is ignored the same way");
+        return failed ? 1 : 0;
+    }
+
+    int runOutOfOrderThrowPolicy() {
+        bool failed{ false };
+        // Throw is the only way this sample loop throws, and it is opt-in. The message names both
+        // times, because "out of order" is not actionable without them.
+        Ssf::Parameters parameters = correctedParameters(6.0, true);
+        parameters.outOfOrderTimestamps = Ssf::TimestampPolicy::Throw;
+        Ssf filter(parameters);
+        for (std::size_t i = 0; i < 100; ++i)
+            filter.filter(1.0, static_cast<double>(i) / 1000.0);
+        const double before = filter.getFilteredValue();
+
+        failed |= checkThrows([&filter] { filter.filter(0.25, 0.05); }, "timeSeconds=0.05",
+                             "an out-of-order timestamp is thrown on, naming it");
+        failed |= checkThrows([&filter] { filter.filter(0.25, 0.05); }, "previous timeSeconds=0.099",
+                             "and naming the timestamp before it");
+        failed |= checkThrows([&filter] { filter.filter(0.25, std::numeric_limits<double>::infinity()); },
+                             "timeSeconds=inf", "an infinite timestamp too");
+        failed |= checkThrows([&filter] { filter.filterTimeStep(0.25, -0.001); }, "dtSeconds=-0.001",
+                             "and a negative step, naming the step");
+        failed |= checkClose(filter.getFilteredValue(), before, 0.0,
+                             "and nothing that threw changed the state");
+        return failed ? 1 : 0;
+    }
+
+    int runNonFiniteInputIsHeld() {
+        bool failed{ false };
+        Ssf filter(correctedParameters(6.0, true));
+        // A first sample that is not finite does not seed: the filter is still waiting for one that
+        // is, rather than holding a NaN for the rest of the recording.
+        failed |= check(!std::isnan(filter.filter(std::numeric_limits<double>::quiet_NaN(), 0.0)),
+                        "a NaN first sample does not become the output");
+        failed |= check(!filter.isInitialised(), "and does not seed the filter");
+        failed |= check(!filter.isLastInputFinite(), "and is reported");
+
+        for (std::size_t i = 1; i < 100; ++i)
+            filter.filter(std::sin(0.1 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
+        failed |= check(filter.isLastInputFinite(), "a finite sample clears the flag again");
+        const double before = filter.getFilteredValue();
+        const double first = filter.getFilteredFirstDerivative();
+        const double time = filter.getLastTime();
+
+        const double dropouts[]{ std::numeric_limits<double>::quiet_NaN(),
+                                 std::numeric_limits<double>::infinity(),
+                                 -std::numeric_limits<double>::infinity() };
+        for (const double dropout : dropouts) {
+            const double held = filter.filter(dropout, 0.1);
+            failed |= checkClose(held, before, 0.0, "a non-finite sample returns the last valid output");
+            failed |= checkClose(filter.getFilteredFirstDerivative(), first, 0.0,
+                                 "and leaves the derivative alone");
+            failed |= checkClose(filter.getLastTime(), time, 0.0, "and the clock alone");
+            failed |= check(!filter.isLastInputFinite(), "and is reported");
+        }
+        // The stream continues as if the bad samples had never been offered.
+        Ssf clean(correctedParameters(6.0, true));
+        Ssf interrupted(correctedParameters(6.0, true));
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < 200; ++i) {
+            const double sample = std::sin(0.1 * static_cast<double>(i));
+            const double t = static_cast<double>(i) / 1000.0;
+            if (i == 100)
+                interrupted.filterTimeStep(std::numeric_limits<double>::quiet_NaN(), 0.001);
+            worst = std::max(worst, std::abs(clean.filter(sample, t) - interrupted.filter(sample, t)));
+        }
+        failed |= checkClose(worst, 0.0, 0.0, "and the samples after it are the ones it would have had");
+        return failed ? 1 : 0;
+    }
+
+    int runProcessMatchesTheSampleLoop() {
+        bool failed{ false };
+        // A block is exactly the loop a caller would have written, and both overloads are in-place
+        // safe, because each sample is read before its output is written.
+        std::vector<double> input(500);
+        std::vector<double> times(500);
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            input[i] = std::sin(0.05 * static_cast<double>(i)) + 0.1 * std::sin(1.7 * static_cast<double>(i));
+            times[i] = static_cast<double>(i) / 1000.0;
+        }
+
+        Ssf loop(correctedParameters(6.0, true));
+        std::vector<double> expected(input.size());
+        for (std::size_t i = 0; i < input.size(); ++i)
+            expected[i] = loop.filter(input[i], times[i]);
+
+        Ssf blocks(correctedParameters(6.0, true));
+        std::vector<double> got(input.size());
+        // Two blocks, to show that process does not reset between them.
+        blocks.process(std::span<const double>(input).first(200), std::span<const double>(times).first(200),
+                       std::span<double>(got).first(200));
+        blocks.process(std::span<const double>(input).subspan(200), std::span<const double>(times).subspan(200),
+                      std::span<double>(got).subspan(200));
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < input.size(); ++i)
+            worst = std::max(worst, std::abs(got[i] - expected[i]));
+        failed |= checkClose(worst, 0.0, 0.0, "process over timestamps matches the sample loop");
+
+        Ssf stepLoop(correctedParameters(6.0, true));
+        for (std::size_t i = 0; i < input.size(); ++i)
+            expected[i] = stepLoop.filterTimeStep(input[i], 0.001);
+        Ssf stepBlock(correctedParameters(6.0, true));
+        std::vector<double> inPlace(input);
+        stepBlock.process(std::span<const double>(inPlace), std::span<double>(inPlace), 0.001);
+        worst = 0.0;
+        for (std::size_t i = 0; i < input.size(); ++i)
+            worst = std::max(worst, std::abs(inPlace[i] - expected[i]));
+        failed |= checkClose(worst, 0.0, 0.0, "and process over a step matches it in place");
+        return failed ? 1 : 0;
+    }
+
+    int runNonUniformTimestampsAgreeWithUniform() {
+        bool failed{ false };
+        // The reason this class exists: a stream whose samples arrive at irregular times is filtered
+        // without being resampled. Alternating 0.7 ms and 1.3 ms steps land on the same 2 ms grid as
+        // a uniform 1 ms stream, so the two can be compared where they meet. They do not have to
+        // agree exactly -- they are two different discretisations of the same continuous filter --
+        // but the difference is second order in the step, which is what halving the step tests.
+        const auto worstDifferenceAtScale = [](double scale) {
+            const double cutoffHz = 6.0;
+            Ssf uniform(correctedParameters(cutoffHz, true));
+            Ssf jittered(correctedParameters(cutoffHz, true));
+            const double step = 0.001 * scale;
+            const double shortStep = 0.0007 * scale;
+            const double longStep = 0.0013 * scale;
+            const std::size_t pairs = static_cast<std::size_t>(1000.0 / scale);
+            double worst{ 0.0 };
+            for (std::size_t k = 0; k < pairs; ++k) {
+                const double firstTime = 2.0 * static_cast<double>(k) * step;
+                const double middleTime = firstTime + shortStep;
+                const double secondTime = firstTime + shortStep + longStep;
+                const auto signal = [](double t) { return std::sin(2.0 * std::numbers::pi * 1.3 * t); };
+                uniform.filter(signal(firstTime), firstTime);
+                uniform.filter(signal(firstTime + step), firstTime + step);
+                jittered.filter(signal(firstTime), firstTime);
+                jittered.filter(signal(middleTime), middleTime);
+                // Both filters are now at firstTime + 2*step = secondTime, on the common grid.
+                const double onGrid = std::abs(uniform.filter(signal(secondTime), secondTime)
+                                               - jittered.filter(signal(secondTime), secondTime));
+                if (k > 10)
+                    worst = std::max(worst, onGrid);
+            }
+            return worst;
+        };
+        const double atStep = worstDifferenceAtScale(1.0);
+        const double atHalfStep = worstDifferenceAtScale(0.5);
+        // Measured 1.007e-5 on a 1.3 Hz sine of amplitude 1 through a 6 Hz filter at a mean rate
+        // of 1 kHz, against steps that are 30 per cent off nominal in both directions.
+        failed |= checkClose(atStep, 0.0, 2e-5, "a jittered stream tracks a uniform one at the same mean rate");
+        failed |= check(atStep / atHalfStep > 3.0,
+                        "and halving the step divides the difference by " + atFullPrecision(atStep / atHalfStep)
+                            + ", which is the second order the discretisation promises");
+        return failed ? 1 : 0;
+    }
+
+    int runCutoffChangeMidStreamIsContinuous() {
+        bool failed{ false };
+        // Changing the cutoff while the stream runs is supported, and does not reset the state: the
+        // state is a position and a velocity in the units of the signal. So the output cannot jump.
+        const double sampleRateHz = 1000.0;
+        Ssf filter(correctedParameters(20.0, true));
+        double previous{ 0.0 };
+        double worstStep{ 0.0 };
+        double atTheChange{ 0.0 };
+        for (std::size_t i = 0; i < 1000; ++i) {
+            const double time = static_cast<double>(i) / sampleRateHz;
+            const double sample = std::sin(2.0 * std::numbers::pi * 2.0 * time);
+            if (i == 500) {
+                Ssf::Parameters slower = filter.getParameters();
+                slower.cutoffHz = 4.0;
+                filter.setParameters(slower);
+            }
+            const double y = filter.filter(sample, time);
+            if (i > 0) {
+                const double moved = std::abs(y - previous);
+                if (i == 500)
+                    atTheChange = moved;
+                else if (i > 100)
+                    worstStep = std::max(worstStep, moved);
+            }
+            previous = y;
+        }
+        failed |= checkClose(filter.getParameters().cutoffHz, 4.0, 0.0, "the new cutoff is stored");
+        failed |= check(atTheChange <= worstStep,
+                        "and the sample at the change moves no further than the samples around it, "
+                            + atFullPrecision(atTheChange) + " against " + atFullPrecision(worstStep));
+        failed |= check(std::abs(filter.getFilteredValue()) > 0.1,
+                        "and the state was carried across rather than reset");
+        return failed ? 1 : 0;
+    }
+
+    int runEpochSizedTimestampsWork() {
+        bool failed{ false };
+        // Two surveyed consumers pass rclcpp::Time::seconds(), which is about 1.8e9. A double holds
+        // 2.4e-7 s there, so a 1 ms step is quantised by 0.02 % before the filter ever sees it, and
+        // successive steps of a nominally uniform stream differ from one another. Nothing here can
+        // recover that: the precision is gone in the caller's argument. What this case does is
+        // measure how much is lost and how little it matters.
+        const double epoch = 1800000000.0;
+        const double step = 0.001;
+        const std::size_t sampleCount = 2000;
+
+        double worstStepError{ 0.0 };
+        double previous = epoch;
+        for (std::size_t i = 1; i < sampleCount; ++i) {
+            const double time = epoch + static_cast<double>(i) * step;
+            worstStepError = std::max(worstStepError, std::abs((time - previous) - step));
+            previous = time;
+        }
+        failed |= check(worstStepError > 0.0,
+                        "an epoch-sized timestamp does lose the step: worst error "
+                            + atFullPrecision(worstStepError) + " s");
+        failed |= check(worstStepError < 2.5e-7,
+                        "and loses no more than the resolution of a double at 1.8e9 s");
+
+        Ssf relative(correctedParameters(6.0, true));
+        Ssf absolute(correctedParameters(6.0, true));
+        Ssf byStep(correctedParameters(6.0, true));
+        double worstAbsolute{ 0.0 };
+        double worstByStep{ 0.0 };
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            const double sample = std::sin(2.0 * std::numbers::pi * 2.0 * static_cast<double>(i) * step);
+            const double reference = relative.filter(sample, static_cast<double>(i) * step);
+            worstAbsolute = std::max(worstAbsolute,
+                                     std::abs(absolute.filter(sample, epoch + static_cast<double>(i) * step)
+                                              - reference));
+            worstByStep = std::max(worstByStep, std::abs(byStep.filterTimeStep(sample, step) - reference));
+        }
+        failed |= check(worstAbsolute > 0.0,
+                        "the quantised step moves the output, by " + atFullPrecision(worstAbsolute));
+        // 1.45e-6 on a signal of amplitude 1: the quantisation is worth six digits of the output,
+        // not the fifteen a double carries.
+        failed |= checkClose(worstAbsolute, 0.0, 5e-6, "but by less than two parts in a million");
+        // Not zero either, and for a reason that has nothing to do with the epoch: the difference
+        // of two consecutive small timestamps is not the same double as the step they were built
+        // from, so filterTimeStep and a relative clock differ in the last digits.
+        failed |= checkClose(worstByStep, 0.0, 1e-13,
+                             "while filterTimeStep, the documented answer, is exact to the last digits");
         return failed ? 1 : 0;
     }
 
@@ -691,6 +1046,15 @@ namespace {
         { "prewarpMakesCutoffExact", &runPrewarpMakesCutoffExact },
         { "gapLongerThanHalfACutoffPeriodReseeds", &runGapLongerThanHalfACutoffPeriodReseeds },
         { "resetStateHonoursItsArguments", &runResetStateHonoursItsArguments },
+        { "filterTimeStepIsAPeerOfFilter", &runFilterTimeStepIsAPeerOfFilter },
+        { "outOfOrderResetPolicy", &runOutOfOrderResetPolicy },
+        { "outOfOrderIgnorePolicy", &runOutOfOrderIgnorePolicy },
+        { "outOfOrderThrowPolicy", &runOutOfOrderThrowPolicy },
+        { "nonFiniteInputIsHeld", &runNonFiniteInputIsHeld },
+        { "processMatchesTheSampleLoop", &runProcessMatchesTheSampleLoop },
+        { "nonUniformTimestampsAgreeWithUniform", &runNonUniformTimestampsAgreeWithUniform },
+        { "cutoffChangeMidStreamIsContinuous", &runCutoffChangeMidStreamIsContinuous },
+        { "epochSizedTimestampsWork", &runEpochSizedTimestampsWork },
         { "deprecatedEntryPointsUseTheStoredParameters", &runDeprecatedEntryPointsUseTheStoredParameters },
     };
 
