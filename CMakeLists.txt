@@ -8,7 +8,9 @@ project(Filter
 include(GNUInstallDirs)
 
 # Off when this project is pulled in through add_subdirectory or FetchContent, so that embedding
-# a header-only library does not build its examples or add install rules to the host project.
+# a header-only library does not build its tests or examples, or add install rules to the host
+# project.
+option(FILTER_BUILD_TESTING "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
 
@@ -18,6 +20,13 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 add_subdirectory(lib)
+
+if(FILTER_BUILD_TESTING)
+    # Here and not inside test/, because CTest only picks up tests registered from the directory
+    # enable_testing() was called in or below it.
+    enable_testing()
+    add_subdirectory(test)
+endif()
 
 if(FILTER_BUILD_EXAMPLES)
     add_subdirectory(examples)
