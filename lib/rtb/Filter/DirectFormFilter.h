@@ -19,6 +19,7 @@
 #include <concepts>
 #include <cstddef>
 #include <ostream>
+#include <span>
 #include <vector>
 
 #include "DeprecatedNamespace.h"
@@ -119,6 +120,15 @@ namespace rtb {
 
             // The sample loop. noexcept and allocation-free.
             T filter(T x) noexcept;
+
+            // Block forms. They do NOT reset the state, so filtering a long signal in blocks is the
+            // same as filtering it in one call, and they are correct when out and in are the same
+            // memory. A size mismatch is a programming error and not a run-time condition: assert in
+            // debug, undefined otherwise, because the sample loop is noexcept and no data a user can
+            // supply makes two spans the caller sized disagree. Each sample goes through filter(),
+            // so the non-finite hold applies per sample.
+            void process(std::span<const T> in, std::span<T> out) noexcept;
+            void process(std::span<T> samples) noexcept;
 
             void resetState() noexcept;
 

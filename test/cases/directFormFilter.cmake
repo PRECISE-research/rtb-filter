@@ -9,6 +9,9 @@ filter_add_test_suite(testDirectFormFilter
             rejectsComplexCoefficients
             rejectsNonFiniteCoefficients
             rejectsDegenerateTransferFunction
+            processDoesNotResetState
+            processIsInPlaceSafe
+            chunkedProcessEqualsOnePass
             linearityAndTimeInvariance
             holdsLastOutputOnNonFiniteInput
             floatAgreesWithDouble

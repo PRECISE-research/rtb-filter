@@ -232,6 +232,23 @@ namespace {
     static_assert(noexcept(std::declval<const SosFilter<double>&>().isLastInputFinite()));
     static_assert(!noexcept(std::declval<SosFilter<double>&>().setParameters(
         std::declval<const SosParameters<double>&>())));
+    // DirectFormFilter has its own set, because it is a separate class with its own sample loop and
+    // nothing in the cascade's assertions above says anything about it. The block forms are here
+    // for the same reason as the counting case below: they are what a caller reaches for in a
+    // callback, and a process() that stopped being noexcept would still pass every numeric case.
+    static_assert(noexcept(std::declval<DirectFormFilter<double>&>().filter(1.0)));
+    static_assert(noexcept(std::declval<DirectFormFilter<double>&>().process(std::span<const double>(),
+                                                                            std::span<double>())));
+    static_assert(noexcept(std::declval<DirectFormFilter<double>&>().process(std::span<double>())));
+    static_assert(noexcept(std::declval<DirectFormFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getOrder()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getState()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getNumeratorCoefficients()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getDenominatorCoefficients()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getTransferFunction()));
+    static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().isLastInputFinite()));
+    static_assert(!noexcept(std::declval<DirectFormFilter<double>&>().setTransferFunction(
+        std::declval<const TransferFunction<double>&>())));
     static_assert(std::is_trivially_copyable_v<Biquad<double>> && std::is_trivially_copyable_v<Biquad<float>>);
     static_assert(sizeof(Biquad<double>) == 56 && sizeof(Biquad<float>) == 28);
 
@@ -340,6 +357,13 @@ namespace {
         }
         warmUp("three DirectFormFilter<double> designs");
 
+        // The block forms go through the same counter as the sample loop: they are what a caller
+        // reaches for in an audio or control callback, and a std::vector added inside one of them
+        // would be invisible to a case that only called filter().
+        constexpr std::size_t directFormBlockSize = 64;
+        std::vector<double> block(directFormBlockSize, 0.0);
+        std::vector<double> blockOut(directFormBlockSize, 0.0);
+
         const std::size_t allocationsBefore = allocationCount;
         const std::size_t deallocationsBefore = deallocationCount;
         double sum{ 0.0 };
@@ -348,6 +372,10 @@ namespace {
             sum += secondOrder.filter(x);
             sum += sixthOrder.filter(x);
             sum += fir.filter(x);
+            block[i % directFormBlockSize] = x;
+            secondOrder.process(std::span<const double>(block), std::span<double>(blockOut));
+            sixthOrder.process(std::span<double>(block));
+            sum += blockOut[0] + block[0];
         }
         const std::size_t allocations = allocationCount - allocationsBefore;
         const std::size_t deallocations = deallocationCount - deallocationsBefore;
@@ -355,11 +383,12 @@ namespace {
         // sum is printed so that the calls cannot be optimised away as dead: without a use of the
         // result, a compiler that can see through filter() is free to delete the loop, and the
         // test would then measure nothing and pass.
-        std::cout << "\t" << 3 * callCount << " DirectFormFilter<double>::filter calls, checksum "
-                  << atFullPrecision(sum) << std::endl;
+        std::cout << "\t" << 3 * callCount << " DirectFormFilter<double>::filter calls and "
+                  << 2 * callCount << " process calls over " << directFormBlockSize
+                  << "-sample blocks, checksum " << atFullPrecision(sum) << std::endl;
         failed |= check(allocations == 0,
-                        "DirectFormFilter<double>::filter allocates nothing across " + std::to_string(3 * callCount)
-                            + " calls, measured " + std::to_string(allocations));
+                        "DirectFormFilter<double>::filter and both process overloads allocate nothing across "
+                            + std::to_string(5 * callCount) + " calls, measured " + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and frees nothing either, measured " + std::to_string(deallocations));
         return failed ? 1 : 0;

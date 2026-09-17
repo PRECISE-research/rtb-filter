@@ -17,6 +17,7 @@
 #define rtb_Filter_DirectFormFilter_tpp
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -24,6 +25,7 @@
 #include <iomanip>
 #include <limits>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -189,6 +191,20 @@ namespace rtb {
             s_[n - 1] = b_[n] * x - a_[n] * y;
             lastOutput_ = y;
             return y;
+        }
+
+        template <std::floating_point T>
+        void DirectFormFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept {
+            assert(in.size() == out.size());
+            // Sample i is read before sample i is written and no other sample is touched, which is
+            // what makes this correct when the two spans are the same memory.
+            for (std::size_t i = 0; i < in.size(); ++i)
+                out[i] = filter(in[i]);
+        }
+
+        template <std::floating_point T>
+        void DirectFormFilter<T>::process(std::span<T> samples) noexcept {
+            process(std::span<const T>(samples), samples);
         }
 
         template <std::floating_point T>

@@ -28,6 +28,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -379,6 +380,155 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The order-4 low-pass at 6 Hz and 1000 Hz: four state words, so a block form that lost or
+    // reordered one shows, and narrow enough that the state is far from the output.
+    [[nodiscard]] TransferFunction<double> fourStateDesign() {
+        return designFromGolden<double>(goldens::transferFunctionCases[1]);
+    }
+
+    [[nodiscard]] std::vector<double> sampleBySample(const TransferFunction<double>& design,
+                                                     const std::vector<double>& input) {
+        DirectFormFilter<double> filter(design);
+        std::vector<double> output(input.size());
+        for (std::size_t i = 0; i < input.size(); ++i)
+            output[i] = filter.filter(input[i]);
+        return output;
+    }
+
+    int runProcessDoesNotResetState() {
+        bool failed{ false };
+        const TransferFunction<double> design(fourStateDesign());
+        const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
+        const std::vector<double> reference(sampleBySample(design, input));
+
+        // Three blocks of unequal length, which is what a real acquisition looks like.
+        DirectFormFilter<double> filter(design);
+        std::vector<double> blockA(input.begin(), input.begin() + 37);
+        std::vector<double> blockB(input.begin() + 37, input.begin() + 200);
+        std::vector<double> blockC(input.begin() + 200, input.end());
+        std::vector<double> outA(blockA.size()), outB(blockB.size()), outC(blockC.size());
+        filter.process(std::span<const double>(blockA), std::span<double>(outA));
+        filter.process(std::span<const double>(blockB), std::span<double>(outB));
+        filter.process(std::span<const double>(blockC), std::span<double>(outC));
+
+        std::vector<double> joined;
+        joined.insert(joined.end(), outA.begin(), outA.end());
+        joined.insert(joined.end(), outB.begin(), outB.end());
+        joined.insert(joined.end(), outC.begin(), outC.end());
+
+        std::size_t differences{ 0 };
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            if (joined[i] != reference[i])
+                ++differences;
+        }
+        failed |= check(joined.size() == reference.size(), "three blocks give one sample per input sample");
+        failed |= check(differences == 0,
+                        "and are bit-for-bit the sample loop's answer, so process does not reset, differing "
+                        "samples " + std::to_string(differences));
+
+        // The seam is where a reset would show, and it would show as a transient and not as a last
+        // bit: sample 37 of a fresh filter is nowhere near sample 37 of a running one.
+        DirectFormFilter<double> restarted(design);
+        std::vector<double> restartedOut(blockB.size());
+        restarted.process(std::span<const double>(blockB), std::span<double>(restartedOut));
+        failed |= check(std::abs(restartedOut[0] - reference[37]) > 1e-6,
+                        "while a filter that HAD been reset gives a different sample 37, difference "
+                            + atFullPrecision(std::abs(restartedOut[0] - reference[37])));
+        return failed ? 1 : 0;
+    }
+
+    int runProcessIsInPlaceSafe() {
+        bool failed{ false };
+        const TransferFunction<double> design(fourStateDesign());
+        const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
+        const std::vector<double> reference(sampleBySample(design, input));
+
+        DirectFormFilter<double> twoSpans(design);
+        std::vector<double> samples(input);
+        twoSpans.process(std::span<const double>(samples), std::span<double>(samples));
+        std::size_t differences{ 0 };
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            if (samples[i] != reference[i])
+                ++differences;
+        }
+        failed |= check(differences == 0,
+                        "process(in, out) with in and out the same memory matches the sample loop, differing "
+                        "samples " + std::to_string(differences));
+
+        // The single-span overload is driven in two unequal blocks rather than in one call, so that
+        // the case states BOTH halves of the contract for it: in-place correctness, and that it does
+        // not reset. Over one call on a freshly constructed filter a reset is a no-op, and an added
+        // resetState() there would leave the assertion above green.
+        DirectFormFilter<double> oneSpan(design);
+        std::vector<double> firstBlock(input.begin(), input.begin() + 37);
+        std::vector<double> secondBlock(input.begin() + 37, input.end());
+        oneSpan.process(std::span<double>(firstBlock));
+        oneSpan.process(std::span<double>(secondBlock));
+        std::vector<double> alsoSamples(firstBlock);
+        alsoSamples.insert(alsoSamples.end(), secondBlock.begin(), secondBlock.end());
+        differences = 0;
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            if (alsoSamples[i] != reference[i])
+                ++differences;
+        }
+        failed |= check(alsoSamples.size() == reference.size(),
+                        "the single-span overload gives one sample per input sample");
+        failed |= check(differences == 0,
+                        "and two blocks of it are bit-for-bit the sample loop, so it is in-place safe and does "
+                        "not reset, differing samples " + std::to_string(differences));
+
+        DirectFormFilter<double> restarted(design);
+        std::vector<double> restartedSecond(input.begin() + 37, input.end());
+        restarted.process(std::span<double>(restartedSecond));
+        failed |= check(std::abs(restartedSecond[0] - reference[37]) > 1e-6,
+                        "while a filter that HAD been reset gives a different sample 37, difference "
+                            + atFullPrecision(std::abs(restartedSecond[0] - reference[37])));
+        return failed ? 1 : 0;
+    }
+
+    int runChunkedProcessEqualsOnePass() {
+        bool failed{ false };
+        // The statement a caller actually relies on: how a signal is cut into buffers does not change
+        // the answer. Every chunk size from 1 to 64 over all five golden designs, against pass() over
+        // the whole signal in one call -- pass() resets first, and a filter constructed for the
+        // chunked run starts at rest, so the two begin from the same state.
+        std::size_t compared{ 0 };
+        std::size_t differingSamples{ 0 };
+        double worst{ 0.0 };
+        const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
+        for (std::size_t index = 0; index < goldens::transferFunctionCaseCount; ++index) {
+            const TransferFunction<double> design(
+                designFromGolden<double>(goldens::transferFunctionCases[index]));
+            DirectFormFilter<double> whole(design);
+            const std::vector<double> oneCall(whole.pass(input));
+            for (std::size_t chunk = 1; chunk <= 64; ++chunk) {
+                DirectFormFilter<double> chunked(design);
+                std::vector<double> output(input.size());
+                for (std::size_t start = 0; start < input.size(); start += chunk) {
+                    const std::size_t length = std::min(chunk, input.size() - start);
+                    chunked.process(std::span<const double>(input.data() + start, length),
+                                    std::span<double>(output.data() + start, length));
+                }
+                ++compared;
+                for (std::size_t i = 0; i < input.size(); ++i) {
+                    if (output[i] != oneCall[i]) {
+                        ++differingSamples;
+                        worst = std::max(worst, std::abs(output[i] - oneCall[i]));
+                    }
+                }
+            }
+        }
+        std::cout << "\t" << compared << " chunkings compared, worst difference "
+                  << atFullPrecision(worst) << std::endl;
+        failed |= check(compared == 5 * 64,
+                        "every chunk size from 1 to 64 was run on all five designs, measured "
+                            + std::to_string(compared));
+        failed |= check(differingSamples == 0,
+                        "and every chunking is bit-for-bit one long pass, differing samples "
+                            + std::to_string(differingSamples));
+        return failed ? 1 : 0;
+    }
+
     int runLinearityAndTimeInvariance() {
         bool failed{ false };
         // Two identities that hold for every linear time-invariant filter and for no filter with a
@@ -587,6 +737,9 @@ namespace {
         { "rejectsComplexCoefficients", &runRejectsComplexCoefficients },
         { "rejectsNonFiniteCoefficients", &runRejectsNonFiniteCoefficients },
         { "rejectsDegenerateTransferFunction", &runRejectsDegenerateTransferFunction },
+        { "processDoesNotResetState", &runProcessDoesNotResetState },
+        { "processIsInPlaceSafe", &runProcessIsInPlaceSafe },
+        { "chunkedProcessEqualsOnePass", &runChunkedProcessEqualsOnePass },
         { "linearityAndTimeInvariance", &runLinearityAndTimeInvariance },
         { "holdsLastOutputOnNonFiniteInput", &runHoldsLastOutputOnNonFiniteInput },
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
