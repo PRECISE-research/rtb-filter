@@ -17,10 +17,15 @@
 #ifndef rtb_Filter_StateSpaceFilter_tpp
 #define rtb_Filter_StateSpaceFilter_tpp
 
+#include <cmath>
 #include <concepts>
+#include <iomanip>
 #include <limits>
 #include <numbers>
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "StateSpaceFilter.h"
@@ -28,82 +33,136 @@
 namespace rtb {
     namespace filter {
 
-        template <std::floating_point T>
-        StateSpaceFilter<T>::StateSpaceFilter() :
-            lastTime_(std::numeric_limits<double>::infinity()),
-            lastValue_(0.0),
-            lastFirstDerivative_(0.0),
-            lastSecondDerivative_(0.0)
-        { }
+        // Named for this header rather than shared: a second definition of a name like asText in
+        // rtb::filter::detail, with a different body, would be an ODR violation in any translation
+        // unit that included both headers.
+        namespace stateSpaceDetail {
 
+            // Diagnostics print at max_digits10 so that the value named in the message is the value
+            // the caller passed and not a six-digit rounding of it.
+            [[nodiscard]] inline std::string asText(double value) {
+                std::ostringstream stream;
+                stream << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
+                return stream.str();
+            }
+        }// namespace stateSpaceDetail
 
         template <std::floating_point T>
-        T StateSpaceFilter<T>::filterTimeStep(T value, double dt, double f0) {
-            double h = dt;
-            double a = (2 * std::numbers::pi * f0) * (2 * std::numbers::pi * f0);
-            double b = std::numbers::sqrt2 * 2 * std::numbers::pi * f0;
-            double denom = 4 + 2 * h * b + h * h * a;
-            double A = (4 + 2 * h * b - h * h * a) / denom;
-            double B = 4 * h / denom;
-            double C = -4 * h * a / denom;
-            double D = (4 - 2 * h * b - h * h * a) / denom;
-            double E = 2 * h * h * a / denom;
-            double F = 4 * h * a / denom;
-            double y = A * lastValue_ + B * lastFirstDerivative_ + E * (value + lastValue_) / 2;
-            double yd = C * lastValue_ + D * lastFirstDerivative_ + F * (value + lastValue_) / 2;
+        StateSpaceFilter<T>::StateSpaceFilter(const Parameters& parameters) {
+            setParameters(parameters);
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::setParameters(const Parameters& parameters) {
+            if (!std::isfinite(parameters.cutoffHz) || parameters.cutoffHz <= 0.0)
+                throw std::invalid_argument("StateSpaceFilter::setParameters: cutoffHz must be finite and "
+                                            "positive, got cutoffHz="
+                                            + stateSpaceDetail::asText(parameters.cutoffHz));
+            // Mode::Legacy exists to reproduce the pre-1.0 numbers exactly, and those were produced
+            // without pre-warping. Silently ignoring prewarp there would make getParameters()
+            // describe a filter that is not running.
+            if (parameters.mode == Mode::Legacy && parameters.prewarp)
+                throw std::invalid_argument("StateSpaceFilter::setParameters: Mode::Legacy reproduces the "
+                                            "pre-1.0 numbers exactly and those had no pre-warping, got "
+                                            "prewarp=true");
+            p_ = parameters;
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::seedFrom(T value, double timeSeconds) noexcept {
+            lastValue_ = value;
+            lastFirstDerivative_ = T{};
+            lastSecondDerivative_ = T{};
+            lastTime_ = timeSeconds;
+            initialised_ = true;
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::advance(T value, double h) noexcept {
+            // The pre-1.0 recursion, kept operation for operation because Mode::Legacy is only
+            // worth anything if it is bit-exact: same order of the products, same division by the
+            // denominator rather than a multiplication by its inverse, same backward-difference
+            // acceleration.
+            const double cutoff = p_.cutoffHz;
+            const double a = (2 * std::numbers::pi * cutoff) * (2 * std::numbers::pi * cutoff);
+            const double b = std::numbers::sqrt2 * 2 * std::numbers::pi * cutoff;
+            const double denom = 4 + 2 * h * b + h * h * a;
+            const double A = (4 + 2 * h * b - h * h * a) / denom;
+            const double B = 4 * h / denom;
+            const double C = -4 * h * a / denom;
+            const double D = (4 - 2 * h * b - h * h * a) / denom;
+            const double E = 2 * h * h * a / denom;
+            const double F = 4 * h * a / denom;
+            const double y = A * lastValue_ + B * lastFirstDerivative_ + E * (value + lastValue_) / 2;
+            const double yd = C * lastValue_ + D * lastFirstDerivative_ + F * (value + lastValue_) / 2;
             // The recursion runs in double whatever T is, so a float filter keeps double-precision
             // state through the step and rounds once on the way out. The three conversions are
             // written out because an implicit one is a warning the compiler is right to give: at
             // T = float these lines do lose digits, and the loss should be somebody's decision
             // rather than a silent consequence of the state being narrower than the arithmetic.
             lastSecondDerivative_ = static_cast<T>((yd - lastFirstDerivative_) / h);
-
             lastValue_ = static_cast<T>(y);
             lastFirstDerivative_ = static_cast<T>(yd);
+        }
+
+        template <std::floating_point T>
+        T StateSpaceFilter<T>::filter(T value, double timeSeconds) {
+            // A timestamp that does not move forward starts the filter again from this sample,
+            // which is what the pre-1.0 code did with its +infinity sentinel.
+            if (!initialised_ || timeSeconds < lastTime_) {
+                seedFrom(value, timeSeconds);
+                return lastValue_;
+            }
+            advance(value, timeSeconds - lastTime_);
+            lastTime_ = timeSeconds;
             return lastValue_;
         }
 
         template <std::floating_point T>
-        T StateSpaceFilter<T>::filter(T value, double time, double f0) {
-
-            if (time < lastTime_)
-            {
-                lastValue_ = value;
-                lastFirstDerivative_ = 0.0;
-                lastSecondDerivative_ = 0.0;
-            }
-            else
-            {
-                filterTimeStep(value, time - lastTime_, f0);
-            }
-            lastTime_ = time;
+        T StateSpaceFilter<T>::filterTimeStep(T value, double dtSeconds) {
+            advance(value, dtSeconds);
             return lastValue_;
         }
 
         template <std::floating_point T>
-        void StateSpaceFilter<T>::resetState() {
-            lastTime_ = std::numeric_limits<double>::infinity();
-            lastValue_ = 0.0;
-            lastFirstDerivative_ = 0.0;
-            lastSecondDerivative_ = 0.0;
+        void StateSpaceFilter<T>::resetState() noexcept {
+            lastTime_ = 0.0;
+            lastValue_ = T{};
+            lastFirstDerivative_ = T{};
+            lastSecondDerivative_ = T{};
+            initialised_ = false;
+        }
+
+        // Every argument is ignored and the filter goes back to rest.
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::resetState(double timeSeconds, T value, T firstDerivative,
+                                             T secondDerivative) noexcept {
+            resetState();
         }
 
         template <std::floating_point T>
-        void StateSpaceFilter<T>::resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative) {
-            lastTime_ = std::numeric_limits<double>::infinity();
-            lastValue_ = 0.0;
-            lastFirstDerivative_ = 0.0;
-            lastSecondDerivative_ = 0.0;
+        T StateSpaceFilter<T>::filter(T value, double timeSeconds, double newCutoffHz) {
+            if (newCutoffHz != p_.cutoffHz) {
+                Parameters updated(p_);
+                updated.cutoffHz = newCutoffHz;
+                setParameters(updated);
+            }
+            return filter(value, timeSeconds);
         }
 
         template <std::floating_point T>
-        std::vector<T> StateSpaceFilter<T>::pass(const std::vector<T>& values, double f0) {
-
+        std::vector<T> StateSpaceFilter<T>::pass(const std::vector<T>& values, double newCutoffHz) {
+            if (newCutoffHz != p_.cutoffHz) {
+                Parameters updated(p_);
+                updated.cutoffHz = newCutoffHz;
+                setParameters(updated);
+            }
             resetState();
             std::vector<T> filteredValues;
+            filteredValues.reserve(values.size());
             double time(0.), timeDelta(0.001);
             for (auto val : values) {
-                filteredValues.push_back(filter(val, time, f0));
+                filteredValues.push_back(filter(val, time));
                 time += timeDelta;
             }
             return filteredValues;

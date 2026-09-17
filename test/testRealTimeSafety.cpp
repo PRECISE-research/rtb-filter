@@ -257,6 +257,13 @@ namespace {
     static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().isLastInputFinite()));
     static_assert(!noexcept(std::declval<DirectFormFilter<double>&>().setTransferFunction(
         std::declval<const TransferFunction<double>&>())));
+    static_assert(noexcept(std::declval<StateSpaceFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<StateSpaceFilter<double>&>().resetState(1.0, 1.0, 1.0, 1.0)));
+    static_assert(noexcept(std::declval<const StateSpaceFilter<double>&>().getFilteredSecondDerivative()));
+    static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().setParameters(
+        std::declval<const StateSpaceFilter<double>::Parameters&>())));
+    static_assert(std::is_trivially_copyable_v<StateSpaceFilter<double>>
+                  && std::is_trivially_copyable_v<StateSpaceFilter<float>>);
     static_assert(std::is_trivially_copyable_v<Biquad<double>> && std::is_trivially_copyable_v<Biquad<float>>);
     static_assert(sizeof(Biquad<double>) == 56 && sizeof(Biquad<float>) == 28);
 
@@ -402,43 +409,71 @@ namespace {
         return failed ? 1 : 0;
     }
 
+// The deprecated per-sample-cutoff overload is counted here too, so the diagnostic is off for this
+// case and turned back on straight afterwards.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
     int runStateSpaceFilterDoesNotAllocate() {
         bool failed{ false };
 
-        StateSpaceFilter<double> filter;
-        StateSpaceFilter<double> byTimeStep;
-        const std::vector<double> input(makeInput());
         const double sampleRateHz = 1000.0;
         const double cutoffHz = 6.0;
+        const StateSpaceFilter<double>::Parameters parameters{ .cutoffHz = cutoffHz };
+        StateSpaceFilter<double> filter(parameters);
+        StateSpaceFilter<double> byTimeStep(parameters);
+        // filter(value, time, cutoff) is what the surveyed consumers call, once per sample, and a
+        // cutoff that differs from the stored one sends it through setParameters. That path is
+        // counted rather than assumed: it is the one hot path in this class that reaches code which
+        // builds a std::string when it rejects its argument.
+        StateSpaceFilter<double> perSampleCutoff(parameters);
+        const std::vector<double> input(makeInput());
 
         for (std::size_t i = 0; i < 16; ++i) {
-            filter.filter(input[i], static_cast<double>(i) / sampleRateHz, cutoffHz);
-            byTimeStep.filterTimeStep(input[i], 1.0 / sampleRateHz, cutoffHz);
+            filter.filter(input[i], static_cast<double>(i) / sampleRateHz);
+            byTimeStep.filterTimeStep(input[i], 1.0 / sampleRateHz);
+            perSampleCutoff.filter(input[i], static_cast<double>(i) / sampleRateHz, cutoffHz);
         }
-        warmUp("two StateSpaceFilter<double> instances");
+        warmUp("three StateSpaceFilter<double> instances");
 
         const std::size_t allocationsBefore = allocationCount;
         const std::size_t deallocationsBefore = deallocationCount;
         double sum{ 0.0 };
         for (std::size_t i = 0; i < callCount; ++i) {
             const double x = input[i % inputPeriod];
-            sum += filter.filter(x, static_cast<double>(16 + i) / sampleRateHz, cutoffHz);
-            sum += byTimeStep.filterTimeStep(x, 1.0 / sampleRateHz, cutoffHz);
+            sum += filter.filter(x, static_cast<double>(16 + i) / sampleRateHz);
+            sum += byTimeStep.filterTimeStep(x, 1.0 / sampleRateHz);
+            // A cutoff that moves every fourth sample, so that the setParameters branch is taken
+            // over and over rather than once.
+            sum += perSampleCutoff.filter(x, static_cast<double>(16 + i) / sampleRateHz,
+                                          cutoffHz + static_cast<double>(i % 4));
             sum += filter.getFilteredFirstDerivative() + filter.getFilteredSecondDerivative();
         }
         const std::size_t allocations = allocationCount - allocationsBefore;
         const std::size_t deallocations = deallocationCount - deallocationsBefore;
 
-        std::cout << "\t" << 2 * callCount << " StateSpaceFilter<double> calls, checksum "
+        std::cout << "\t" << 3 * callCount << " StateSpaceFilter<double> calls, checksum "
                   << atFullPrecision(sum) << std::endl;
         failed |= check(allocations == 0,
-                        "StateSpaceFilter<double>::filter and filterTimeStep allocate nothing across "
-                            + std::to_string(2 * callCount) + " calls, measured "
+                        "StateSpaceFilter<double>::filter, filterTimeStep and the per-sample-cutoff "
+                        "overload allocate nothing across "
+                            + std::to_string(3 * callCount) + " calls, measured "
                             + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and free nothing either, measured " + std::to_string(deallocations));
         return failed ? 1 : 0;
     }
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
     int runSetupDoesAllocate() {
         bool failed{ false };

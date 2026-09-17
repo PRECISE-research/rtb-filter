@@ -120,12 +120,20 @@ namespace {
         return 0.5 * (low + high);
     }
 
+    // The pre-1.0 recursion is Mode::Legacy now, and every state-space measurement in this file is
+    // a measurement of that recursion.
+    [[nodiscard]] StateSpaceFilter<double>::Parameters legacyStateSpaceParameters(double cutoffHz) {
+        return StateSpaceFilter<double>::Parameters{ .cutoffHz = cutoffHz,
+                                                     .mode = StateSpaceFilter<double>::Mode::Legacy,
+                                                     .prewarp = false };
+    }
+
     // Drives the filter with a sine and fits the steady-state tail against sin and cos. The full
     // two-by-two normal equations, not two separate projections: the tail is not an exact number of
     // periods, sin and cos are not orthogonal over it, and ignoring the cross term costs three
     // digits -- enough to make the -3 dB point come out 2.7030 instead of 2.7051.
     [[nodiscard]] double stateSpaceMagnitude(double cutoffHz, double sampleRateHz, double probeHz) {
-        StateSpaceFilter<double> filter;
+        StateSpaceFilter<double> filter(legacyStateSpaceParameters(cutoffHz));
         const int settleSamples = 20000;
         const int samplesPerCycle = static_cast<int>(std::floor(sampleRateHz / probeHz));
         const int sampleCount = settleSamples + 400 * samplesPerCycle;
@@ -133,7 +141,7 @@ namespace {
         for (int i = 0; i < sampleCount; ++i) {
             const double time = i / sampleRateHz;
             const double phase = 2.0 * pi * probeHz * time;
-            const double y = filter.filter(std::sin(phase), time, cutoffHz);
+            const double y = filter.filter(std::sin(phase), time);
             if (i >= settleSamples) {
                 const double s = std::sin(phase);
                 const double c = std::cos(phase);
@@ -288,12 +296,12 @@ namespace {
                 failed |= check(false, std::string("a signal exists for ") + sequence.signalName);
                 continue;
             }
-            StateSpaceFilter<double> filter;
+            StateSpaceFilter<double> filter(legacyStateSpaceParameters(sequence.cutoffHz));
             double worstValue{ 0.0 };
             double worstFirst{ 0.0 };
             double worstSecond{ 0.0 };
             for (std::size_t i = 0; i < signal->sampleCount; ++i) {
-                const double y = filter.filter(signal->values[i], signal->times[i], sequence.cutoffHz);
+                const double y = filter.filter(signal->values[i], signal->times[i]);
                 worstValue = std::max(worstValue, std::abs(y - sequence.value[i]));
                 worstFirst = std::max(worstFirst,
                                       std::abs(filter.getFilteredFirstDerivative() - sequence.firstDerivative[i]));
@@ -320,10 +328,10 @@ namespace {
                              "300 Hz at 1 kHz turns over at 97.44 Hz");
 
         // DC is the one thing it does get right, and the corrected filter must keep it.
-        StateSpaceFilter<double> constantFilter;
+        StateSpaceFilter<double> constantFilter(legacyStateSpaceParameters(6.0));
         double dcOutput{ 0.0 };
         for (int i = 0; i < 20000; ++i)
-            dcOutput = constantFilter.filter(1.0, i / 1000.0, 6.0);
+            dcOutput = constantFilter.filter(1.0, i / 1000.0);
         failed |= checkClose(dcOutput, 1.0, 1e-9, "a constant passes through at unit gain");
         return failed ? 1 : 0;
     }

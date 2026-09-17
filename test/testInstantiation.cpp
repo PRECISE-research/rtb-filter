@@ -117,6 +117,27 @@ namespace {
 
     constexpr double pi = 3.14159265358979323846;
 
+    // StateSpaceFilter::pass is deprecated and is still a member template that only compiles when
+    // somebody calls it, which is what this file is for. The diagnostic is off around the call and
+    // nowhere else.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    template <typename T>
+    [[nodiscard]] std::vector<T> callDeprecatedPass(StateSpaceFilter<T>& filter, const std::vector<T>& values,
+                                                    double cutoffHz) {
+        return filter.pass(values, cutoffHz);
+    }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
     // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff.
     constexpr double minusThreeDecibels = -3.0102999566398120;
 
@@ -306,17 +327,17 @@ namespace {
         // overloads. The four-argument one ignores its arguments today; this only asserts that it
         // compiles and leaves a defined state behind, because pinning what it does would be
         // asserting the defect.
-        StateSpaceFilter<T> stateSpace;
         const double stateSpaceCutoffHz = 6.0;
+        StateSpaceFilter<T> stateSpace(typename StateSpaceFilter<T>::Parameters{ .cutoffHz = stateSpaceCutoffHz });
         for (std::size_t i = 0; i < 4000; ++i)
-            stateSpace.filter(static_cast<T>(700), static_cast<double>(i) / sampleRateHz, stateSpaceCutoffHz);
+            stateSpace.filter(static_cast<T>(700), static_cast<double>(i) / sampleRateHz);
         failed |= checkCloseRel(static_cast<double>(stateSpace.getFilteredValue()), 700.0, dcTolerance,
                                 "the state-space filter settles on a constant input" + suffix);
         failed |= checkClose(static_cast<double>(stateSpace.getFilteredFirstDerivative()), 0.0, 1e-3,
                              "with no velocity left" + suffix);
         failed |= checkClose(static_cast<double>(stateSpace.getFilteredSecondDerivative()), 0.0, 1e-3,
                              "and no acceleration" + suffix);
-        stateSpace.filterTimeStep(static_cast<T>(700), 1.0 / sampleRateHz, stateSpaceCutoffHz);
+        stateSpace.filterTimeStep(static_cast<T>(700), 1.0 / sampleRateHz);
         failed |= checkCloseRel(static_cast<double>(stateSpace.getFilteredValue()), 700.0, dcTolerance,
                                 "filterTimeStep keeps it there" + suffix);
         stateSpace.resetState();
@@ -325,7 +346,7 @@ namespace {
         stateSpace.resetState(1.0, 2.0, 3.0, 4.0);
         failed |= check(std::isfinite(static_cast<double>(stateSpace.getFilteredValue())),
                         "the four-argument resetState leaves a finite value behind" + suffix);
-        const std::vector<T> passed(stateSpace.pass(constantInput, stateSpaceCutoffHz));
+        const std::vector<T> passed(callDeprecatedPass(stateSpace, constantInput, stateSpaceCutoffHz));
         failed |= check(passed.size() == constantInput.size(),
                         "state-space pass returns one sample per sample" + suffix);
 
@@ -378,7 +399,7 @@ namespace {
         // filter, so lastValue_ is exactly 0.5 here: if operator<< printed some other member, or
         // failed to print the value at all, this is the assertion that says so.
         StateSpaceFilter<double> stateSpace;
-        stateSpace.filter(0.5, 0.0, 6.0);
+        stateSpace.filter(0.5, 0.0);
         std::ostringstream stateSpaceStream;
         stateSpaceStream << stateSpace;
         const std::string stateSpaceText(stateSpaceStream.str());
@@ -423,7 +444,7 @@ namespace {
         DirectFormFilter<float> floatFilter(floatDesign);
         floatFilter.filter(1.0f);
         StateSpaceFilter<float> floatStateSpace;
-        floatStateSpace.filter(0.5f, 0.0, 6.0);
+        floatStateSpace.filter(0.5f, 0.0);
         BiquadCoefficients<float> floatSection{ 0.5f, 0.25f, 0.125f, -0.5f, 0.25f };
         SosParameters<float> floatCascadeParameters;
         floatCascadeParameters.sampleRateHz = 1000.0;

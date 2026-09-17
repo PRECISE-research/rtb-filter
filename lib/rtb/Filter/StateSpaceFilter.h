@@ -26,30 +26,131 @@
 namespace rtb {
     namespace filter {
 
+        // A second-order Butterworth low-pass that carries its own derivatives and accepts a
+        // timestep that changes from sample to sample, after van den Bogert et al., Med Biol Eng
+        // Comput 51:1069-1077 (2013).
+        //
+        // THE STATE EQUATIONS. The filter is a mass-spring-damper driven by the input u:
+        //
+        //     y'  = yd
+        //     yd' = a*(u - y) - b*yd,      a = w0^2,  b = sqrt(2)*w0,  w0 = 2*pi*cutoffHz
+        //
+        // The damping ratio is b/(2*sqrt(a)) = 1/sqrt(2), which is what makes the continuous filter
+        // a second-order Butterworth rather than a critically damped one. y is the filtered value,
+        // yd the filtered first derivative, and the second derivative comes from the right-hand
+        // side of the second equation. The derivatives are the reason to reach for this class at
+        // all: they are derivatives of the FILTERED signal, produced inside the filter, not a
+        // difference taken afterwards of an output that has already been smoothed.
+        //
+        // THE DISCRETISATION. One trapezoidal (Tustin) step of length h. Writing uMid for the input
+        // averaged over the step and solving the two implicit equations together:
+        //
+        //     den   = 4 + 2*h*b + h*h*a
+        //     y [n] = [ (4 + 2*h*b - h*h*a)*y[n-1] + 4*h*yd[n-1] + 2*h*h*a*uMid ] / den
+        //     yd[n] = [ -4*h*a*y[n-1] + (4 - 2*h*b - h*h*a)*yd[n-1] + 4*h*a*uMid ] / den
+        //
+        // h is whatever the caller's timestamps say it is, so a stream whose samples arrive at
+        // irregular times is filtered without being resampled first. That is the whole point of the
+        // class, and the price is that the coefficients are recomputed whenever h changes.
+        //
+        // GROUP DELAY. A second-order Butterworth delays the passband by 0.2251/cutoffHz seconds
+        // (37.5 ms at 6 Hz). It is a causal filter; nothing here removes that lag, and a caller who
+        // needs a zero-lag result offline wants a forward-backward pass instead.
+        //
+        // ANGLES MUST BE UNWRAPPED BEFORE FILTERING. This is a linear filter on a scalar. Feeding it
+        // a joint angle that jumps from +pi to -pi filters the jump, and the output swings through
+        // the whole range on its way across. Unwrap the sequence first.
+        //
+        // SET-UP THROWS, THE SAMPLE LOOP DOES NOT. The constructor and setParameters validate and
+        // throw std::invalid_argument naming the value that is wrong. filter, filterTimeStep,
+        // resetState and the observers allocate nothing.
+        //
+        // Distinct objects are safe to use from different threads. One object is not.
         template <std::floating_point T = double>
         class StateSpaceFilter {
 
         public:
-            StateSpaceFilter();
-            void resetState();
-            void resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative);
-            // `f0` cutoff frequency. Neither of these is [[nodiscard]]: both advance the state, and
+            // Corrected is the filter described above. Legacy reproduces the pre-1.0 recursion
+            // exactly, numbers included, for a caller reproducing results published against it.
+            enum class Mode { Corrected, Legacy };
+
+            // What a timestamp that does not move forward does: Reset starts the filter again from
+            // that sample, which is what the pre-1.0 code did; Ignore returns the current value and
+            // leaves the state alone; Throw reports it. Reset is the default because a restarted
+            // stream is the common cause, and because it is the one policy under which the sample
+            // loop cannot throw at all.
+            enum class TimestampPolicy { Reset, Ignore, Throw };
+
+            struct Parameters {
+                double cutoffHz{ 6.0 };
+                Mode mode{ Mode::Corrected };
+                bool prewarp{ true };
+                TimestampPolicy outOfOrderTimestamps{ TimestampPolicy::Reset };
+            };
+
+            StateSpaceFilter() = default;
+            explicit StateSpaceFilter(const Parameters& parameters);
+
+            // Set-up. Validates and throws; never call it from a sample loop -- with one exception,
+            // which is a cutoff that changes while the stream runs. That is supported and does NOT
+            // reset the state: the state is a position and a velocity in the units of the signal
+            // and stays meaningful under a new cutoff, unlike the internal state of a biquad, which
+            // belongs to its coefficients.
+            void setParameters(const Parameters& parameters);
+            [[nodiscard]] const Parameters& getParameters() const noexcept { return p_; }
+
+            // The sample loop. filter() takes an absolute timestamp, works out the step itself and
+            // seeds itself from its first sample; filterTimeStep() is handed the step and neither
+            // seeds nor keeps the clock. Neither is [[nodiscard]]: both advance the state, and
             // reading the value back through the observers afterwards is how rtosim uses them.
-            T filter(T value, double time, double f0);
-            // Was filter_dt. It has never been in a release -- it was split out of filter() on this
-            // branch -- so there is no old name to forward from.
-            T filterTimeStep(T value, double dt, double f0);
+            T filter(T value, double timeSeconds);
+            T filterTimeStep(T value, double dtSeconds);
+
+            // Back to rest: no value, no derivatives, and the next sample seeds the filter again.
+            void resetState() noexcept;
+
+            // Every argument is ignored; this resets to rest exactly like the overload above.
+            void resetState(double timeSeconds, T value, T firstDerivative, T secondDerivative) noexcept;
+
             [[nodiscard]] T getFilteredValue() const noexcept { return lastValue_; }
             [[nodiscard]] T getFilteredFirstDerivative() const noexcept { return lastFirstDerivative_; }
             [[nodiscard]] T getFilteredSecondDerivative() const noexcept { return lastSecondDerivative_; }
-            std::vector<T> pass(const std::vector<T>& values, double f0);
+
+            // --- deprecated, removed in 2.0 ---
+
+            // The pre-1.0 entry point, which took the cutoff on every call. It sets the cutoff when
+            // it differs from the stored one and then filters, so a caller that changes the cutoff
+            // per sample keeps working; every other parameter is the object's. The argument is not
+            // called cutoffHz because MSVC /W4 reports a parameter that hides a caller's own global
+            // of that name (C4459), and this one is instantiated inside the caller's translation
+            // unit.
+            [[deprecated("set the cutoff with setParameters and call filter(value, timeSeconds)")]]
+            T filter(T value, double timeSeconds, double newCutoffHz);
+
+            // Offline convenience with a HARD-CODED 1 ms step: the pre-1.0 signature has nowhere to
+            // say what the sample rate is. It filters in the object's own mode.
+            [[deprecated("pass() assumes a 1 ms time step; set the cutoff with setParameters and "
+                         "call filter or filterTimeStep once per sample")]]
+            std::vector<T> pass(const std::vector<T>& values, double newCutoffHz);
+
             template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const StateSpaceFilter<U>& tf);
+
         private:
-            double lastTime_;
-            T lastValue_;
-            T lastFirstDerivative_;
-            T lastSecondDerivative_;
+            // A first sample is filtered by being taken as the filter's own state: there is nothing
+            // behind it to filter it against.
+            void seedFrom(T value, double timeSeconds) noexcept;
+            // One step of the recursion, h > 0.
+            void advance(T value, double h) noexcept;
+
+            Parameters p_{};
+            double lastTime_{ 0.0 };
+            T lastValue_{};
+            T lastFirstDerivative_{};
+            T lastSecondDerivative_{};
+            // Replaces the pre-1.0 sentinel of +infinity in lastTime_, which could not tell a fresh
+            // filter from one whose caller genuinely works in absolute time.
+            bool initialised_{ false };
         };
     }// namespace filter
 
