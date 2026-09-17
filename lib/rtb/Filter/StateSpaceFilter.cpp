@@ -30,6 +30,28 @@ namespace rtb {
             lastSecondDerivative_(0.0)
         { }
 
+
+        template<typename T>
+        T StateSpaceFilter<T>::filter_dt(T value, double dt, double f0) {
+            double h = dt;
+            double a = (2 * M_PI * f0) * (2 * M_PI * f0);
+            double b = sqrt(2) * 2 * M_PI * f0;
+            double denom = 4 + 2 * h * b + h * h * a;
+            double A = (4 + 2 * h * b - h * h * a) / denom;
+            double B = 4 * h / denom;
+            double C = -4 * h * a / denom;
+            double D = (4 - 2 * h * b - h * h * a) / denom;
+            double E = 2 * h * h * a / denom;
+            double F = 4 * h * a / denom;
+            double y = A * lastValue_ + B * lastFirstDerivative_ + E * (value + lastValue_) / 2;
+            double yd = C * lastValue_ + D * lastFirstDerivative_ + F * (value + lastValue_) / 2;
+            lastSecondDerivative_ = (yd - lastFirstDerivative_) / h;
+
+            lastValue_ = y;
+            lastFirstDerivative_ = yd;
+            return lastValue_;
+        }
+
         template<typename T>
         T StateSpaceFilter<T>::filter(T value, double time, double f0) {
 
@@ -41,22 +63,7 @@ namespace rtb {
             }
             else
             {
-                double h = time - lastTime_;
-                double a = (2 * M_PI * f0) * (2 * M_PI * f0);
-                double b = sqrt(2) * 2 * M_PI * f0;
-                double denom = 4 + 2 * h * b + h * h * a;
-                double A = (4 + 2 * h*b - h * h * a) / denom;
-                double B = 4 * h / denom;
-                double C = -4 * h*a / denom;
-                double D = (4 - 2 * h * b - h * h * a) / denom;
-                double E = 2 * h * h * a / denom;
-                double F = 4 * h*a / denom;
-                double y = A*lastValue_ + B*lastFirstDerivative_ + E*(value + lastValue_) / 2;
-                double yd = C*lastValue_ + D*lastFirstDerivative_ + F*(value + lastValue_) / 2;
-                lastSecondDerivative_ = (yd - lastFirstDerivative_) / h;
-
-                lastValue_ = y;
-                lastFirstDerivative_ = yd;
+                filter_dt(value, time - lastTime_, f0);
             }
             lastTime_ = time;
             return lastValue_;

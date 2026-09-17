@@ -32,8 +32,9 @@ namespace rtb {
             StateSpaceFilter();
             void resetState();
             void resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative);
-
+            // `f0` cutoff frequency
             T filter(T value, double time, double f0);
+            T filter_dt(T value, double dt, double f0);
             T getFilteredValue() {
                 return lastValue_;
             };
