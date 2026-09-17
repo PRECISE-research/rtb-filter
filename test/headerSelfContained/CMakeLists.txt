@@ -29,3 +29,20 @@ if(MSVC)
 else()
     target_compile_options(testHeaderSelfContained PRIVATE -Wall)
 endif()
+
+# The same translation units again, compiled without _USE_MATH_DEFINES: the library's own constants
+# come from <numbers>, and this is what says so. It does not link rtb::Filter, because that target
+# carries the definition as an INTERFACE property while FILTER_DEFINE_USE_MATH_DEFINES is on, so it
+# borrows the include directories and undefines the macro on the command line as well.
+add_library(testHeaderSelfContainedNoMathDefines OBJECT ${filterSelfContainedSources})
+target_include_directories(testHeaderSelfContainedNoMathDefines PRIVATE
+                           $<TARGET_PROPERTY:rtb_filter,INTERFACE_INCLUDE_DIRECTORIES>)
+set_target_properties(testHeaderSelfContainedNoMathDefines PROPERTIES
+                      CXX_STANDARD 20
+                      CXX_STANDARD_REQUIRED ON
+                      CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(testHeaderSelfContainedNoMathDefines PRIVATE /W4 /U_USE_MATH_DEFINES)
+else()
+    target_compile_options(testHeaderSelfContainedNoMathDefines PRIVATE -Wall -U_USE_MATH_DEFINES)
+endif()

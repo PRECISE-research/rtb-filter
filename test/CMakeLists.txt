@@ -25,8 +25,8 @@ function(filter_add_test_suite target)
     target_link_libraries(${target} PRIVATE rtb::Filter)
     # So that a test writes #include "support/Check.h" whichever directory its source sits in.
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    # The library itself is still C++11 and stays there until its own headers move; the tests are
-    # C++20, which is what the library becomes.
+    # Stated here as well as on the library, so that a test is compiled the same way whether or
+    # not it links the target.
     set_target_properties(${target} PROPERTIES
                           CXX_STANDARD 20
                           CXX_STANDARD_REQUIRED ON

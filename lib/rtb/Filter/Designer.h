@@ -17,6 +17,7 @@
 #define rtb_Filter_Designer_h
 
 #include <cmath>
+#include <numbers>
 
 #include "Polynomial.h"
 #include "TransferFunction.h"
@@ -27,7 +28,7 @@ namespace rtb {
 
         template<typename T>
         TransferFunction<T> butter2ndOrder(double wc) {
-            double const k1{ M_SQRT2*wc };
+            double const k1{ std::numbers::sqrt2*wc };
             double const k2{ wc*wc };
             double const b0{ k2 / (1 + k1 + k2) };
             double const b1{ 2 * b0 };
@@ -48,7 +49,7 @@ namespace rtb {
         template<typename T>
         TransferFunction<T> butter2ndOrder(double fc, double fs) {
 
-            double const wc{ tan((M_PI*fc) / fs) };
+            double const wc{ std::tan((std::numbers::pi*fc) / fs) };
             TransferFunction<T> tf(butter2ndOrder<T>(wc));
             tf.setSamplingFrequency(fs);
             return tf;

@@ -34,8 +34,11 @@ endif()
 set_target_properties(rtb_filter PROPERTIES EXPORT_NAME Filter)
 
 # A floor, not a cap, and unlike a flag in CMAKE_CXX_FLAGS it reaches whoever links the target.
-target_compile_features(rtb_filter INTERFACE cxx_std_11)
-target_compile_definitions(rtb_filter INTERFACE "_USE_MATH_DEFINES")
+# C++20 is the floor because the headers use <numbers>.
+target_compile_features(rtb_filter INTERFACE cxx_std_20)
+if(FILTER_DEFINE_USE_MATH_DEFINES)
+    target_compile_definitions(rtb_filter INTERFACE "_USE_MATH_DEFINES")
+endif()
 
 target_include_directories(rtb_filter INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>

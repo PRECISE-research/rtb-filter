@@ -17,8 +17,8 @@
 #ifndef rtb_Filter_StateSpaceFilter_tpp
 #define rtb_Filter_StateSpaceFilter_tpp
 
-#include <cmath>
 #include <limits>
+#include <numbers>
 #include <ostream>
 #include <vector>
 
@@ -39,8 +39,8 @@ namespace rtb {
         template<typename T>
         T StateSpaceFilter<T>::filter_dt(T value, double dt, double f0) {
             double h = dt;
-            double a = (2 * M_PI * f0) * (2 * M_PI * f0);
-            double b = sqrt(2) * 2 * M_PI * f0;
+            double a = (2 * std::numbers::pi * f0) * (2 * std::numbers::pi * f0);
+            double b = std::numbers::sqrt2 * 2 * std::numbers::pi * f0;
             double denom = 4 + 2 * h * b + h * h * a;
             double A = (4 + 2 * h * b - h * h * a) / denom;
             double B = 4 * h / denom;

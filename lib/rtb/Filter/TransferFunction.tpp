@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <complex>
+#include <numbers>
 #include <ostream>
 #include <vector>
 
@@ -54,7 +55,7 @@ namespace rtb {
         template<typename T>
         double TransferFunction<T>::getGainAt(double w) const {
 
-            return 20 * log10(std::abs(getResponseAt(w)));
+            return 20 * std::log10(std::abs(getResponseAt(w)));
         }
 
         template<typename T>
@@ -70,8 +71,8 @@ namespace rtb {
             gain.clear();
             phase.clear();
 
-            for (unsigned i{ 1 }; i < static_cast<unsigned>(ceil(samplingFrequency_ / 2.)); ++i) {
-                double w{ 2 * M_PI / samplingFrequency_ * i };
+            for (unsigned i{ 1 }; i < static_cast<unsigned>(std::ceil(samplingFrequency_ / 2.)); ++i) {
+                double w{ 2 * std::numbers::pi / samplingFrequency_ * i };
                 xValues.push_back(i);
                 gain.push_back(getGainAt(w));
                 phase.push_back(getPhaseAt(w));

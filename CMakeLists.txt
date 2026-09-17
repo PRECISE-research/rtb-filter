@@ -14,6 +14,12 @@ option(FILTER_BUILD_TESTING "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
 
+# The headers take their constants from <numbers> and no longer need _USE_MATH_DEFINES. It stays
+# on because a consumer translation unit may be reading M_PI out of the <cmath> we pull in for it,
+# and losing that is a compile error in code that never asked us for anything. The option is how a
+# consumer stops inheriting it; 1.x defaults it on.
+option(FILTER_DEFINE_USE_MATH_DEFINES "Keep defining _USE_MATH_DEFINES for consumers" ON)
+
 if(PROJECT_IS_TOP_LEVEL)
     # The compile database clang-tidy and clangd read.
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
