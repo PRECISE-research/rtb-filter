@@ -43,7 +43,8 @@ namespace rtb {
         // difference taken afterwards of an output that has already been smoothed.
         //
         // THE DISCRETISATION. One trapezoidal (Tustin) step of length h. Writing uMid for the input
-        // averaged over the step and solving the two implicit equations together:
+        // averaged over the step -- the new sample and the previous RAW sample, half each -- and
+        // solving the two implicit equations together:
         //
         //     den   = 4 + 2*h*b + h*h*a
         //     y [n] = [ (4 + 2*h*b - h*h*a)*y[n-1] + 4*h*yd[n-1] + 2*h*h*a*uMid ] / den
@@ -52,6 +53,13 @@ namespace rtb {
         // h is whatever the caller's timestamps say it is, so a stream whose samples arrive at
         // irregular times is filtered without being resampled first. That is the whole point of the
         // class, and the price is that the coefficients are recomputed whenever h changes.
+        //
+        // THE INPUT TERM IS THE INPUT. The pre-1.0 recursion averaged the new sample with the
+        // previous filtered OUTPUT instead of the previous raw input, which is a different filter
+        // altogether: critically damped at cutoffHz/sqrt(2) rather than Butterworth at cutoffHz.
+        // Measured on a 6 Hz design at 1 kHz, it was 9.59 dB down at the cutoff it had been asked
+        // for, turned over at 2.705 Hz = 0.4508*cutoffHz, and had twice the group delay below.
+        // Mode::Legacy is that recursion, kept for callers reproducing results published against it.
         //
         // GROUP DELAY. A second-order Butterworth delays the passband by 0.2251/cutoffHz seconds
         // (37.5 ms at 6 Hz). It is a causal filter; nothing here removes that lag, and a caller who
@@ -140,14 +148,20 @@ namespace rtb {
             // A first sample is filtered by being taken as the filter's own state: there is nothing
             // behind it to filter it against.
             void seedFrom(T value, double timeSeconds) noexcept;
-            // One step of the recursion, h > 0.
+            // One step of the recursion, h > 0, in whichever mode is set.
             void advance(T value, double h) noexcept;
+            void advanceCorrected(T value, double h) noexcept;
+            void advanceLegacy(T value, double h) noexcept;
 
             Parameters p_{};
             double lastTime_{ 0.0 };
             T lastValue_{};
             T lastFirstDerivative_{};
             T lastSecondDerivative_{};
+            // The previous RAW sample, which is the other half of the input trapezoid. Seeded from
+            // the first sample and reset with the state, so that a fresh filter does not average
+            // against a zero that was never an input.
+            T lastRawValue_{};
             // Replaces the pre-1.0 sentinel of +infinity in lastTime_, which could not tell a fresh
             // filter from one whose caller genuinely works in absolute time.
             bool initialised_{ false };

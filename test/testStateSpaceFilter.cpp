@@ -48,8 +48,109 @@ namespace {
 
     using Ssf = StateSpaceFilter<double>;
 
+    // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff.
+    constexpr double minusThreeDecibels = -3.0102999566398120;
+
     [[nodiscard]] Ssf::Parameters legacyParameters(double cutoffHz) {
         return Ssf::Parameters{ .cutoffHz = cutoffHz, .mode = Ssf::Mode::Legacy, .prewarp = false };
+    }
+
+    [[nodiscard]] Ssf::Parameters correctedParameters(double cutoffHz, bool prewarp) {
+        return Ssf::Parameters{ .cutoffHz = cutoffHz, .mode = Ssf::Mode::Corrected, .prewarp = prewarp };
+    }
+
+    [[nodiscard]] const goldens::StateSpaceResponse& findResponse(const char* mode, double cutoffHz,
+                                                                  double sampleRateHz) {
+        for (const goldens::StateSpaceResponse& row : goldens::stateSpaceResponses) {
+            if (std::strcmp(row.mode, mode) == 0 && row.cutoffHz == cutoffHz
+                && row.sampleRateHz == sampleRateHz)
+                return row;
+        }
+        std::cerr << "no golden state-space response for " << mode << " at " << cutoffHz << " Hz\n";
+        std::abort();
+    }
+
+    struct Fit {
+        double magnitude{ 0.0 };
+        double phaseRad{ 0.0 };
+    };
+
+    // What the filter does to a sine, measured on the filter itself: drive it, throw the transient
+    // away and fit the tail against sin and cos. The full two-by-two normal equations, not two
+    // separate projections -- the tail is not a whole number of periods, sin and cos are not
+    // orthogonal over it, and dropping the cross term costs three digits.
+    //
+    // 20000 settling samples is at least twenty time constants for every design measured here: the
+    // slowest is 2 Hz at 2 kHz, whose transient is below 1e-15 after 5200 samples.
+    [[nodiscard]] Fit fitResponse(const Ssf::Parameters& parameters, double sampleRateHz, double probeHz,
+                                  int cycles) {
+        Ssf filter(parameters);
+        const int settleSamples = 20000;
+        const int samplesPerCycle = static_cast<int>(std::floor(sampleRateHz / probeHz));
+        const int sampleCount = settleSamples + cycles * samplesPerCycle;
+        double sinSin{ 0.0 }, cosCos{ 0.0 }, sinCos{ 0.0 }, outSin{ 0.0 }, outCos{ 0.0 };
+        for (int i = 0; i < sampleCount; ++i) {
+            const double time = i / sampleRateHz;
+            const double phase = 2.0 * std::numbers::pi * probeHz * time;
+            const double y = filter.filter(std::sin(phase), time);
+            if (i >= settleSamples) {
+                const double sine = std::sin(phase);
+                const double cosine = std::cos(phase);
+                sinSin += sine * sine;
+                cosCos += cosine * cosine;
+                sinCos += sine * cosine;
+                outSin += y * sine;
+                outCos += y * cosine;
+            }
+        }
+        const double determinant = sinSin * cosCos - sinCos * sinCos;
+        const double alpha = (outSin * cosCos - outCos * sinCos) / determinant;
+        const double beta = (outCos * sinSin - outSin * sinCos) / determinant;
+        return Fit{ std::hypot(alpha, beta), std::atan2(beta, alpha) };
+    }
+
+    [[nodiscard]] double gainDbAt(const Ssf::Parameters& parameters, double sampleRateHz, double probeHz) {
+        return 20.0 * std::log10(fitResponse(parameters, sampleRateHz, probeHz, 400).magnitude);
+    }
+
+    // The damping ratio of the two discrete poles, recovered from the filter's own impulse response.
+    // Once the impulse has left the input term, a second-order filter satisfies
+    // y[n] = -a1*y[n-1] - a2*y[n-2] exactly, so a least-squares solve over the tail returns (a1, a2)
+    // and the roots of z^2 + a1*z + a2 are the poles. s = log(z)/h maps them back to the plane the
+    // damping ratio is defined in. Nothing here reads a coefficient out of the library.
+    //
+    // Only for cutoffHz/sampleRateHz <= 0.02. The bilinear transform is not the exponential map, so
+    // log(z)/h is the analog pole only in the limit of a small step: at 300 Hz and 1 kHz the same
+    // measurement returns 0.509 for a filter that is designed correctly.
+    [[nodiscard]] double dampingRatioFromImpulseResponse(const Ssf::Parameters& parameters,
+                                                         double sampleRateHz) {
+        Ssf filter(parameters);
+        const std::size_t sampleCount = 400;
+        std::vector<double> response(sampleCount);
+        for (std::size_t n = 0; n < sampleCount; ++n) {
+            const double sample = (n == 1) ? 1.0 : 0.0;
+            response[n] = filter.filter(sample, static_cast<double>(n) / sampleRateHz);
+        }
+        double s11{ 0.0 }, s12{ 0.0 }, s22{ 0.0 }, r1{ 0.0 }, r2{ 0.0 };
+        // From n = 4. The scalar recursion is homogeneous only once the input term is zero at n
+        // AND at n-1, and the trapezoid still carries the impulse at n = 2 through the previous raw
+        // sample. Starting one sample early returns 0.443 instead of 0.707.
+        for (std::size_t n = 4; n < sampleCount; ++n) {
+            const double first = response[n - 1];
+            const double second = response[n - 2];
+            s11 += first * first;
+            s12 += first * second;
+            s22 += second * second;
+            r1 -= response[n] * first;
+            r2 -= response[n] * second;
+        }
+        const double determinant = s11 * s22 - s12 * s12;
+        const double a1 = (r1 * s22 - r2 * s12) / determinant;
+        const double a2 = (r2 * s11 - r1 * s12) / determinant;
+        const std::complex<double> root(std::sqrt(std::complex<double>(a1 * a1 - 4.0 * a2, 0.0)));
+        const std::complex<double> pole(0.5 * (-a1 + root));
+        const std::complex<double> exponent(std::log(pole) * sampleRateHz);
+        return -exponent.real() / std::abs(exponent);
     }
 
     [[nodiscard]] const goldens::StateSpaceSignal& findSignal(const char* name) {
@@ -154,6 +255,108 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runCorrectedModeMatchesTheReplica() {
+        bool failed{ false };
+        // The replica in tools/goldens/stateSpace.py is the same recursion written out from the
+        // state equations in Python, so this compares the library against an independent
+        // implementation rather than against itself. Tolerance zero for the same reason as the
+        // legacy pin: +, -, * and / on doubles, all exactly specified by IEEE-754.
+        std::size_t sequencesChecked{ 0 };
+        for (const goldens::StateSpaceSequence& sequence : goldens::stateSpaceSequences) {
+            if (std::strcmp(sequence.mode, "corrected") != 0)
+                continue;
+            ++sequencesChecked;
+            const WorstDifference worst =
+                runAgainstSequence(sequence, correctedParameters(sequence.cutoffHz, false));
+            const std::string label = std::string(" on ") + sequence.signalName;
+            failed |= checkClose(worst.value, 0.0, 0.0, "the corrected value matches the replica" + label);
+            failed |= checkClose(worst.firstDerivative, 0.0, 0.0, "and its first derivative" + label);
+        }
+        failed |= check(sequencesChecked == 3, "all three golden corrected sequences were driven, ran "
+                                                   + std::to_string(sequencesChecked));
+        return failed ? 1 : 0;
+    }
+
+    int runCutoffIsMinusThreeDbAtF0() {
+        bool failed{ false };
+        // Measured on the filter, not derived: a sine at the cutoff, fitted. -3.0103 dB is
+        // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff by definition, and the
+        // pre-1.0 recursion is 9.59 dB down there.
+        //
+        // Without pre-warping the bilinear transform moves the cutoff by O((cutoffHz/fs)^2), so the
+        // -3.0103 dB assertion is made where that is smaller than the tolerance, and the whole grid
+        // is held to the response the same recursion has in Python.
+        double worstAgainstGolden{ 0.0 };
+        std::size_t pairsChecked{ 0 };
+        std::size_t pairsAtMinusThreeDb{ 0 };
+        for (const goldens::StateSpaceResponse& row : goldens::stateSpaceResponses) {
+            if (std::strcmp(row.mode, "corrected") != 0)
+                continue;
+            ++pairsChecked;
+            const double measured = gainDbAt(correctedParameters(row.cutoffHz, false), row.sampleRateHz,
+                                             row.cutoffHz);
+            worstAgainstGolden = std::max(worstAgainstGolden, std::abs(measured - row.gainAtCutoffDb));
+            if (row.cutoffHz / row.sampleRateHz <= 0.01) {
+                ++pairsAtMinusThreeDb;
+                failed |= checkClose(measured, minusThreeDecibels, 0.005,
+                                     "gain at the cutoff, " + atFullPrecision(row.cutoffHz) + " Hz at "
+                                         + atFullPrecision(row.sampleRateHz) + " Hz");
+            }
+        }
+        failed |= checkClose(worstAgainstGolden, 0.0, 1e-7,
+                             "and every pair on the golden grid agrees with the replica response");
+        failed |= check(pairsChecked == 21 && pairsAtMinusThreeDb == 8,
+                        "the grid was walked: " + std::to_string(pairsChecked) + " pairs, "
+                            + std::to_string(pairsAtMinusThreeDb) + " of them below f0/fs = 0.01");
+        return failed ? 1 : 0;
+    }
+
+    int runPolesAreButterworth() {
+        bool failed{ false };
+        // A second-order Butterworth is the one whose poles sit at a damping ratio of 1/sqrt(2).
+        // The pre-1.0 recursion has two REAL poles -- it is critically damped, ratio 1.0 -- which is
+        // the same defect stated as a pole position instead of as a gain.
+        struct Grid {
+            double cutoffHz;
+            double sampleRateHz;
+        };
+        constexpr Grid grid[]{ { 2.0, 100.0 }, { 2.0, 1000.0 }, { 6.0, 1000.0 },
+                               { 6.0, 2000.0 }, { 10.0, 1000.0 }, { 20.0, 2000.0 } };
+        for (const Grid& point : grid) {
+            const double zeta = dampingRatioFromImpulseResponse(correctedParameters(point.cutoffHz, false),
+                                                                point.sampleRateHz);
+            failed |= checkClose(zeta, 1.0 / std::numbers::sqrt2, 0.01,
+                                 "damping ratio at " + atFullPrecision(point.cutoffHz) + " Hz, "
+                                     + atFullPrecision(point.sampleRateHz) + " Hz");
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runDcGroupDelayMatchesPublishedValue() {
+        bool failed{ false };
+        // 0.2251/cutoffHz is the published passband delay of this filter (van den Bogert et al.
+        // 2013). It is measured here from the phase of a sine twenty times below the cutoff, where
+        // the delay is still within a quarter of a per cent of its value at DC. The pre-1.0
+        // recursion delays by exactly twice as much, so this fails by a factor of two rather than by
+        // a rounding.
+        std::size_t pairsChecked{ 0 };
+        for (const goldens::StateSpaceResponse& row : goldens::stateSpaceResponses) {
+            if (std::strcmp(row.mode, "corrected") != 0 || row.cutoffHz / row.sampleRateHz > 0.05)
+                continue;
+            ++pairsChecked;
+            const double probeHz = row.cutoffHz / 20.0;
+            const Fit fit = fitResponse(correctedParameters(row.cutoffHz, false), row.sampleRateHz,
+                                        probeHz, 40);
+            const double delaySeconds = -fit.phaseRad / (2.0 * std::numbers::pi * probeHz);
+            failed |= checkCloseRel(delaySeconds, 0.2251 / row.cutoffHz, 0.02,
+                                    "passband group delay at " + atFullPrecision(row.cutoffHz) + " Hz, "
+                                        + atFullPrecision(row.sampleRateHz) + " Hz");
+        }
+        failed |= check(pairsChecked == 14, "the grid below f0/fs = 0.05 was walked, "
+                                                + std::to_string(pairsChecked) + " pairs");
+        return failed ? 1 : 0;
+    }
+
 // The deprecated entry points are the subject of the case below, so the diagnostic is off for it
 // and turned back on straight afterwards.
 #if defined(_MSC_VER)
@@ -221,6 +424,10 @@ namespace {
         { "legacyModeReproducesPreOneZero", &runLegacyModeReproducesPreOneZero },
         { "legacyModeRejectsPrewarp", &runLegacyModeRejectsPrewarp },
         { "rejectsBadCutoff", &runRejectsBadCutoff },
+        { "correctedModeMatchesTheReplica", &runCorrectedModeMatchesTheReplica },
+        { "cutoffIsMinusThreeDbAtF0", &runCutoffIsMinusThreeDbAtF0 },
+        { "polesAreButterworth", &runPolesAreButterworth },
+        { "dcGroupDelayMatchesPublishedValue", &runDcGroupDelayMatchesPublishedValue },
         { "deprecatedEntryPointsUseTheStoredParameters", &runDeprecatedEntryPointsUseTheStoredParameters },
     };
 

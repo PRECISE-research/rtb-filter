@@ -71,6 +71,7 @@ namespace rtb {
         template <std::floating_point T>
         void StateSpaceFilter<T>::seedFrom(T value, double timeSeconds) noexcept {
             lastValue_ = value;
+            lastRawValue_ = value;
             lastFirstDerivative_ = T{};
             lastSecondDerivative_ = T{};
             lastTime_ = timeSeconds;
@@ -79,10 +80,41 @@ namespace rtb {
 
         template <std::floating_point T>
         void StateSpaceFilter<T>::advance(T value, double h) noexcept {
+            if (p_.mode == Mode::Legacy)
+                advanceLegacy(value, h);
+            else
+                advanceCorrected(value, h);
+            lastRawValue_ = value;
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::advanceCorrected(T value, double h) noexcept {
+            const double w0 = 2 * std::numbers::pi * p_.cutoffHz;
+            const double a = w0 * w0;
+            const double b = std::numbers::sqrt2 * w0;
+            // One division, not seven: the five coefficients share a denominator, and the input
+            // coefficient of the second row is exactly -C (verified bit-exact), so F is not needed.
+            const double inverse = 1 / (4 + 2 * h * b + h * h * a);
+            const double A = (4 + 2 * h * b - h * h * a) * inverse;
+            const double B = 4 * h * inverse;
+            const double C = -4 * h * a * inverse;
+            const double D = (4 - 2 * h * b - h * h * a) * inverse;
+            const double E = 2 * h * h * a * inverse;
+            // The trapezoid over the INPUT: the new sample averaged with the previous raw sample.
+            const double middle = 0.5 * (static_cast<double>(value) + static_cast<double>(lastRawValue_));
+            const double y = A * lastValue_ + B * lastFirstDerivative_ + E * middle;
+            const double yd = C * lastValue_ + D * lastFirstDerivative_ - C * middle;
+            lastSecondDerivative_ = static_cast<T>((yd - lastFirstDerivative_) / h);
+            lastValue_ = static_cast<T>(y);
+            lastFirstDerivative_ = static_cast<T>(yd);
+        }
+
+        template <std::floating_point T>
+        void StateSpaceFilter<T>::advanceLegacy(T value, double h) noexcept {
             // The pre-1.0 recursion, kept operation for operation because Mode::Legacy is only
             // worth anything if it is bit-exact: same order of the products, same division by the
             // denominator rather than a multiplication by its inverse, same backward-difference
-            // acceleration.
+            // acceleration, and the input term taken against the previous filtered OUTPUT.
             const double cutoff = p_.cutoffHz;
             const double a = (2 * std::numbers::pi * cutoff) * (2 * std::numbers::pi * cutoff);
             const double b = std::numbers::sqrt2 * 2 * std::numbers::pi * cutoff;
@@ -128,6 +160,7 @@ namespace rtb {
         void StateSpaceFilter<T>::resetState() noexcept {
             lastTime_ = 0.0;
             lastValue_ = T{};
+            lastRawValue_ = T{};
             lastFirstDerivative_ = T{};
             lastSecondDerivative_ = T{};
             initialised_ = false;

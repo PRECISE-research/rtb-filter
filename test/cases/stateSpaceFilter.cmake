@@ -3,4 +3,8 @@ filter_add_test_suite(testStateSpaceFilter
     CASES   legacyModeReproducesPreOneZero
             legacyModeRejectsPrewarp
             rejectsBadCutoff
+            correctedModeMatchesTheReplica
+            cutoffIsMinusThreeDbAtF0
+            polesAreButterworth
+            dcGroupDelayMatchesPublishedValue
             deprecatedEntryPointsUseTheStoredParameters)
