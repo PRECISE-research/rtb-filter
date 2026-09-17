@@ -14,6 +14,7 @@
  * -------------------------------------------------------------------------- */
 
 #include <algorithm>
+#include <cstddef>
 #include <vector>
 
 namespace rtb {
@@ -159,12 +160,21 @@ namespace rtb {
                 c /= value;
         }
 
+        // Horner's rule, from the highest power down: one complex multiply and one complex add per
+        // coefficient, and no power is ever formed. The previous form summed coefficient*pow(value, i),
+        // which cost accuracy and portability for nothing. Measured on {3, -2, 5} at z = i, where the
+        // exact answer is (-2, -2): the power sum gives an imaginary part of -1.9999999999999993 on
+        // both MSVC 14.44 and GCC 11.4, Horner gives -2 exactly. At z = 0 the power sum has to evaluate
+        // pow(0, 0), which libstdc++ computes as exp(0*log(0)) and returns NaN, so every polynomial
+        // evaluated at the origin came back NaN on GCC while MSVC returned the right answer. It is also
+        // what lets Polynomial<float> evaluate at all: std::pow promotes a complex<float> base to
+        // complex<double>, and complex<float> has no operator* taking one.
         template <typename T>
         typename Polynomial<T>::Complex Polynomial<T>::solveFor(Complex value) const {
 
             Complex r{ 0 };
-            for (unsigned i{ 0 }; i < size_; ++i)
-                r += coefficients_.at(i)*std::pow(value, i);
+            for (std::size_t i{ size_ }; i > 0; --i)
+                r = r*value + coefficients_.at(i - 1);
             return r;
         }
 

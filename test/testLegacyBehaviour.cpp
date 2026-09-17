@@ -169,19 +169,27 @@ namespace {
         // asking for order 4 gives -6.02 dB and order 6 gives -9.03 dB.
         //
         // The tolerance has to widen with the section count, and that is the second defect rather
-        // than a weak test: the sections are multiplied out into one polynomial of order 2n and then
-        // summed term by term at e^{jw}, which cancels away digits. Measured |gain - n*(-3.0103)|:
+        // than a weak test: the sections are multiplied out into one polynomial of order 2n, and
+        // evaluating that polynomial at e^{jw} cancels away digits, the more of them the higher the
+        // order. Measured here, |gain - n*(-3.0103)| for butter(order, 6, 1000):
         //
-        //   sections  MSVC 14.44      GCC 11.4
-        //   1         5.6e-14         9.8e-14
-        //   2         1.7e-09         7.2e-10
-        //   3         2.3e-07         4.2e-07
-        //   4         3.9e-03         1.0e-02
+        //   sections  MSVC 14.44      GCC 11.4        clang-cl 19.1.5
+        //   1         1.776357e-14    1.820766e-14    1.776357e-14
+        //   2         7.283729e-10    7.283738e-10    7.283729e-10
+        //   3         1.720036e-08    1.720036e-08    1.720036e-08
+        //   4         6.176072e-04    6.176072e-04    6.176072e-04
         //
-        // At four sections the two compilers disagree in the third decimal of a decibel, so that row
-        // is a band. The same design at 6 Hz/2 kHz is worse still: -13.20 dB on MSVC against -12.38
-        // on GCC, which is why nothing above four sections is pinned here at all.
-        const double tolerance[]{ 1e-12, 1e-8, 1e-5, 5e-2 };
+        // The three toolchains give the same double at three and four sections and differ only in
+        // its last digit at one and two, so the band is wide because the quantity is ill
+        // conditioned, not because the compilers disagree about it. Each tolerance below is the
+        // worst of the three measurements with a margin: 55x at one section, 14x at two, 5.8x at
+        // three, 1.6x at four. The last is deliberately close -- those three toolchains produce that
+        // number bit for bit, and a looser band would stop describing this design at all.
+        //
+        // The same cascade at 6 Hz/2 kHz is worse again, -11.411790132337901 dB where four sections
+        // would be -12.0412, an error of 0.63 dB. That configuration is characterised by the golden
+        // replica rather than pinned here, which is why this case stops at four sections.
+        const double tolerance[]{ 1e-12, 1e-8, 1e-7, 1e-3 };
         for (unsigned order = 1; order <= 8; ++order) {
             const goldens::LegacyCascade& golden = findCascade(order, 6.0, 1000.0);
             TransferFunction<double> tf(butter<double>(order, 6.0, 1000.0));
