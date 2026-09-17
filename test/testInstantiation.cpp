@@ -116,7 +116,7 @@ namespace {
         failed |= check(polynomial.getOrder() == 2, "and order 2" + suffix);
         failed |= checkCloseRel(static_cast<double>(polynomial.getCoefficient(2).real()), 3.0,
                                 coefficientTolerance, "and keeps its leading coefficient" + suffix);
-        failed |= checkCloseRel(static_cast<double>(polynomial.solveFor(std::complex<T>(2, 0)).real()), 17.0,
+        failed |= checkCloseRel(static_cast<double>(polynomial.evaluateAt(std::complex<T>(2, 0)).real()), 17.0,
                                 coefficientTolerance, "1 + 2z + 3z^2 is 17 at z = 2" + suffix);
 
         const std::vector<T> asVector{ static_cast<T>(1), static_cast<T>(1) };
@@ -172,10 +172,10 @@ namespace {
         // that is asserted too, and it is the assertion a perturbed coefficient trips.
         failed |= checkClose(design.getGainAt(2.0 * pi * cutoffHz / sampleRateHz), minusThreeDecibels,
                              gainTolerance, "and it is 3.0103 dB down at its own cutoff" + suffix);
-        failed |= checkClose(static_cast<double>(design.a(0).real()), 1.0, coefficientTolerance,
+        failed |= checkClose(static_cast<double>(design.getDenominatorCoefficient(0).real()), 1.0, coefficientTolerance,
                              "the denominator is normalised to a0 = 1" + suffix);
-        failed |= checkCloseRel(static_cast<double>(design.b(2).real()),
-                                static_cast<double>(design.b(0).real()), coefficientTolerance,
+        failed |= checkCloseRel(static_cast<double>(design.getNumeratorCoefficient(2).real()),
+                                static_cast<double>(design.getNumeratorCoefficient(0).real()), coefficientTolerance,
                                 "and the numerator is symmetric, b2 = b0" + suffix);
 
         TransferFunction<T> multiplied(design * design);
@@ -223,9 +223,9 @@ namespace {
                              "with no velocity left" + suffix);
         failed |= checkClose(static_cast<double>(stateSpace.getFilteredSecondDerivative()), 0.0, 1e-3,
                              "and no acceleration" + suffix);
-        stateSpace.filter_dt(static_cast<T>(700), 1.0 / sampleRateHz, stateSpaceCutoffHz);
+        stateSpace.filterTimeStep(static_cast<T>(700), 1.0 / sampleRateHz, stateSpaceCutoffHz);
         failed |= checkCloseRel(static_cast<double>(stateSpace.getFilteredValue()), 700.0, dcTolerance,
-                                "filter_dt keeps it there" + suffix);
+                                "filterTimeStep keeps it there" + suffix);
         stateSpace.resetState();
         failed |= checkClose(static_cast<double>(stateSpace.getFilteredValue()), 0.0, 0.0,
                              "resetState clears the value" + suffix);

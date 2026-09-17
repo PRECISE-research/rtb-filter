@@ -237,6 +237,53 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The members that were renamed rather than moved. Each old name is asserted against the new one
+    // at zero tolerance, because a forwarder that computed something slightly different would be a
+    // silent numerical change in code that never asked to be changed.
+    int runDeprecatedMembersStillForward() {
+        bool failed{ false };
+
+        rtb::filter::Polynomial<double> polynomial({ 3.0, -2.0, 5.0 });
+        const std::complex<double> point(0.0, 1.0);
+        const std::complex<double> fromOldName{ polynomial.solveFor(point) };
+        const std::complex<double> fromNewName{ polynomial.evaluateAt(point) };
+        failed |= checkClose(fromOldName.real(), fromNewName.real(), 0.0,
+                             "Polynomial::solveFor forwards to evaluateAt, real part");
+        failed |= checkClose(fromOldName.imag(), fromNewName.imag(), 0.0,
+                             "and imaginary part");
+
+        rtb::filter::TransferFunction<> design(rtb::filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
+        for (unsigned i{ 0 }; i < 3; ++i) {
+            const std::string index{ std::to_string(i) };
+            failed |= checkClose(design.b(i).real(), design.getNumeratorCoefficient(i).real(), 0.0,
+                                 "TransferFunction::b(" + index + ") forwards to getNumeratorCoefficient");
+            failed |= checkClose(design.a(i).real(), design.getDenominatorCoefficient(i).real(), 0.0,
+                                 "TransferFunction::a(" + index + ") forwards to getDenominatorCoefficient");
+        }
+
+        // getOrder, getSize, getCoefficient, getSamplingFrequency and the getFiltered* observers
+        // gained const and [[nodiscard]] and kept their names, so a const object must be able to
+        // answer all of them. A non-const accessor would not compile here.
+        const rtb::filter::Polynomial<double> constantPolynomial(polynomial);
+        const rtb::filter::TransferFunction<> constantDesign(design);
+        failed |= check(constantPolynomial.getOrder() == 2 && constantPolynomial.getSize() == 3,
+                        "a const Polynomial still reports its order and size");
+        failed |= checkClose(constantPolynomial.getCoefficient(0).real(), 3.0, 0.0,
+                             "and its coefficients");
+        failed |= check(constantDesign.getNumeratorSize() == 3 && constantDesign.getDenominatorSize() == 3,
+                        "a const TransferFunction still reports its polynomial sizes");
+        failed |= checkClose(constantDesign.getSamplingFrequency(), sampleRateHz, 0.0,
+                             "and its sampling frequency");
+
+        rtb::filter::StateSpaceFilter<double> stateSpace;
+        stateSpace.filter(0.0, 0.0, 8.0);
+        stateSpace.filter(1.0, 0.01, 8.0);
+        const rtb::filter::StateSpaceFilter<double>& constantStateSpace{ stateSpace };
+        failed |= checkClose(constantStateSpace.getFilteredValue(), stateSpace.getFilteredValue(), 0.0,
+                             "and a const StateSpaceFilter still reports its filtered value");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -248,6 +295,7 @@ namespace {
         { "oldFreeFunctionsStillResolve", &runOldFreeFunctionsStillResolve },
         { "oldSpellingsGiveTheSameNumbers", &runOldSpellingsGiveTheSameNumbers },
         { "oldClassAliasStillResolves", &runOldClassAliasStillResolves },
+        { "deprecatedMembersStillForward", &runDeprecatedMembersStillForward },
     };
 
     int usage(const char* program) {

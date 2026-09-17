@@ -33,20 +33,15 @@ namespace rtb {
             StateSpaceFilter();
             void resetState();
             void resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative);
-            // `f0` cutoff frequency
+            // `f0` cutoff frequency. Neither of these is [[nodiscard]]: both advance the state, and
+            // reading the value back through the observers afterwards is how rtosim uses them.
             T filter(T value, double time, double f0);
-            T filter_dt(T value, double dt, double f0);
-            T getFilteredValue() {
-                return lastValue_;
-            };
-            T getFilteredFirstDerivative()
-            {
-                return lastFirstDerivative_;
-            };
-            T getFilteredSecondDerivative()
-            {
-                return lastSecondDerivative_;
-            };
+            // Was filter_dt. It has never been in a release -- it was split out of filter() on this
+            // branch -- so there is no old name to forward from.
+            T filterTimeStep(T value, double dt, double f0);
+            [[nodiscard]] T getFilteredValue() const noexcept { return lastValue_; }
+            [[nodiscard]] T getFilteredFirstDerivative() const noexcept { return lastFirstDerivative_; }
+            [[nodiscard]] T getFilteredSecondDerivative() const noexcept { return lastSecondDerivative_; }
             std::vector<T> pass(const std::vector<T>& values, double f0);
             template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const StateSpaceFilter<U>& tf);

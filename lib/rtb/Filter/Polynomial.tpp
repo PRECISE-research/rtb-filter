@@ -105,13 +105,13 @@ namespace rtb {
             coefficients_(order + 1, .0), order_(order), size_(order + 1) { }
 
         template <std::floating_point T>
-        size_t Polynomial<T>::getOrder() const {
+        std::size_t Polynomial<T>::getOrder() const noexcept {
 
             return order_;
         }
 
         template <std::floating_point T>
-        size_t Polynomial<T>::getSize() const {
+        std::size_t Polynomial<T>::getSize() const noexcept {
 
             return size_;
         }
@@ -178,7 +178,7 @@ namespace rtb {
         // what lets Polynomial<float> evaluate at all: std::pow promotes a complex<float> base to
         // complex<double>, and complex<float> has no operator* taking one.
         template <std::floating_point T>
-        typename Polynomial<T>::Complex Polynomial<T>::solveFor(Complex value) const {
+        typename Polynomial<T>::Complex Polynomial<T>::evaluateAt(Complex value) const {
 
             Complex r{ 0 };
             for (std::size_t i{ size_ }; i > 0; --i)

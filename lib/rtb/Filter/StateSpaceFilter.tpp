@@ -38,7 +38,7 @@ namespace rtb {
 
 
         template <std::floating_point T>
-        T StateSpaceFilter<T>::filter_dt(T value, double dt, double f0) {
+        T StateSpaceFilter<T>::filterTimeStep(T value, double dt, double f0) {
             double h = dt;
             double a = (2 * std::numbers::pi * f0) * (2 * std::numbers::pi * f0);
             double b = std::numbers::sqrt2 * 2 * std::numbers::pi * f0;
@@ -74,7 +74,7 @@ namespace rtb {
             }
             else
             {
-                filter_dt(value, time - lastTime_, f0);
+                filterTimeStep(value, time - lastTime_, f0);
             }
             lastTime_ = time;
             return lastValue_;

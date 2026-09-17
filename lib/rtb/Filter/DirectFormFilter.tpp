@@ -68,7 +68,7 @@ namespace rtb {
 
             Complex result{ 0 };
             for (unsigned k{ 0 }; k < m_; ++k)
-                result += x_.at((m_ - k + count_) % m_)*tf_.b(k);
+                result += x_.at((m_ - k + count_) % m_)*tf_.getNumeratorCoefficient(k);
             return result;
         }
 
@@ -77,7 +77,7 @@ namespace rtb {
 
             Complex result{ 0 };
             for (unsigned k{ 1 }; k < n_; ++k)
-                result += y_.at((n_ - k + count_) % n_)*tf_.a(k);
+                result += y_.at((n_ - k + count_) % n_)*tf_.getDenominatorCoefficient(k);
             return -result;
         }
 

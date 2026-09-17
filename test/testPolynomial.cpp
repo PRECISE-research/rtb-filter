@@ -68,9 +68,9 @@ namespace {
         return (scale > 0.0) ? std::abs(got - want) / scale : std::abs(got - want);
     }
 
-    // What solveFor did before Horner's rule landed: one std::pow per term. It lives here as a
+    // What evaluateAt did before Horner's rule landed: one std::pow per term. It lives here as a
     // second, independent implementation, so that the comparison measures a disagreement between
-    // two ways of computing the same sum rather than only that solveFor still returns yesterday's
+    // two ways of computing the same sum rather than only that evaluateAt still returns yesterday's
     // number. It is deliberately never called at the origin, where it returns NaN on libstdc++.
     [[nodiscard]] Complex naivePowerSum(const std::vector<Complex>& coefficients, Complex point) {
         Complex sum{ 0 };
@@ -95,10 +95,10 @@ namespace {
             // If it were, the polynomial being evaluated is not the one numpy was given.
             failed |= check(polynomial.getSize() == golden.coefficientCount,
                             label + ": every coefficient survived construction");
-            const Complex got = polynomial.solveFor(Complex(golden.pointReal, golden.pointImaginary));
+            const Complex got = polynomial.evaluateAt(Complex(golden.pointReal, golden.pointImaginary));
             const Complex want(golden.valueReal, golden.valueImaginary);
             failed |= checkClose(relativeDistance(got, want), 0.0, 1e-14,
-                                 label + ": solveFor agrees with numpy.polyval, relative distance");
+                                 label + ": evaluateAt agrees with numpy.polyval, relative distance");
         }
         return failed ? 1 : 0;
     }
@@ -115,7 +115,7 @@ namespace {
             const std::vector<Complex> coefficients(fromInterleaved(golden.coefficients, golden.coefficientCount));
             Polynomial<double> polynomial(coefficients);
             const Complex point(golden.pointReal, golden.pointImaginary);
-            failed |= checkClose(relativeDistance(polynomial.solveFor(point), naivePowerSum(coefficients, point)),
+            failed |= checkClose(relativeDistance(polynomial.evaluateAt(point), naivePowerSum(coefficients, point)),
                                  0.0, 1e-13,
                                  "case " + std::to_string(c) + ": Horner and the power sum agree, relative distance");
         }
@@ -129,7 +129,7 @@ namespace {
         // this library.
         const std::vector<Complex> small{ Complex(3.0, 0.0), Complex(-2.0, 0.0), Complex(5.0, 0.0) };
         Polynomial<double> smallPolynomial(small);
-        const Complex atI = smallPolynomial.solveFor(Complex(0.0, 1.0));
+        const Complex atI = smallPolynomial.evaluateAt(Complex(0.0, 1.0));
         failed |= checkClose(atI.real(), -2.0, 0.0, "3 - 2z + 5z^2 at z = i has real part exactly -2");
         failed |= checkClose(atI.imag(), -2.0, 0.0, "and imaginary part exactly -2");
         std::cout << "\tthe power sum at the same point: "
@@ -149,14 +149,14 @@ namespace {
         const Complex points[]{ Complex(0.0, 0.0), Complex(1.0, 0.0), Complex(-3.25, 0.0),
                                 Complex(0.0, 2.0), Complex(1e8, -1e8) };
         for (const Complex& point : points) {
-            const Complex got = constant.solveFor(point);
+            const Complex got = constant.evaluateAt(point);
             failed |= checkClose(got.real(), 5.0, 0.0, "the constant 5 evaluates to 5 at " + describe(point));
             failed |= checkClose(got.imag(), 0.0, 0.0, "and stays real at " + describe(point));
         }
 
         // A complex constant, so the case cannot pass by returning only a real part.
         Polynomial<double> complexConstant(std::vector<Complex>{ Complex(-0.75, 1.5) });
-        const Complex gotComplex = complexConstant.solveFor(Complex(4.0, -9.0));
+        const Complex gotComplex = complexConstant.evaluateAt(Complex(4.0, -9.0));
         failed |= checkClose(gotComplex.real(), -0.75, 0.0, "the constant (-0.75, 1.5) keeps its real part");
         failed |= checkClose(gotComplex.imag(), 1.5, 0.0, "and its imaginary part");
         return failed ? 1 : 0;
@@ -174,7 +174,7 @@ namespace {
             const goldens::EvaluationCase& golden = goldens::evaluationCases[c];
             const std::vector<Complex> coefficients(fromInterleaved(golden.coefficients, golden.coefficientCount));
             Polynomial<double> polynomial(coefficients);
-            const Complex got = polynomial.solveFor(Complex(0.0, 0.0));
+            const Complex got = polynomial.evaluateAt(Complex(0.0, 0.0));
             const std::string label = "case " + std::to_string(c);
             failed |= check(std::isfinite(got.real()) && std::isfinite(got.imag()),
                             label + ": the value at the origin is finite");

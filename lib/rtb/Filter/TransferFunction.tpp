@@ -31,7 +31,7 @@ namespace rtb {
         template <std::floating_point T>
         void  TransferFunction<T>::normalize() {
 
-            Complex const normalFactor(a(0));
+            Complex const normalFactor(getDenominatorCoefficient(0));
             if (std::abs(normalFactor) != 0) {
                 numerator_.divideByScalar(normalFactor);
                 denominator_.divideByScalar(normalFactor);
@@ -49,8 +49,8 @@ namespace rtb {
 
             // w is an angle in radians per sample and is always a double; the point it is turned
             // into is a std::complex<T>. Spelling that conversion out is what lets T be float.
-            return numerator_.solveFor(std::exp(Complex(0, static_cast<T>(w))))
-                 / denominator_.solveFor(std::exp(Complex(0, static_cast<T>(w))));
+            return numerator_.evaluateAt(std::exp(Complex(0, static_cast<T>(w))))
+                 / denominator_.evaluateAt(std::exp(Complex(0, static_cast<T>(w))));
         }
 
         template <std::floating_point T>

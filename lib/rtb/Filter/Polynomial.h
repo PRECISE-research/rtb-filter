@@ -42,10 +42,18 @@ namespace rtb {
             Polynomial<T>& operator=(const Polynomial<T>& rhs);
 
             Polynomial(size_t order);
-            Complex solveFor(Complex value) const;
-            size_t getOrder() const;
-            size_t getSize() const;
-            Complex getCoefficient(unsigned i) const { return coefficients_.at(i); }
+            [[nodiscard]] Complex evaluateAt(Complex value) const;
+            // The old name for evaluateAt. It evaluated the polynomial at a point and never solved
+            // anything, which is the only reason it is being renamed; the body is unchanged, so the
+            // forwarder costs one inlined call and returns the same bits.
+            [[deprecated("use evaluateAt")]] Complex solveFor(Complex value) const { return evaluateAt(value); }
+            // getOrder, getSize and getCoefficient keep their names: get* already reads as a
+            // non-modifying accessor, so there is nothing to migrate away from.
+            [[nodiscard]] std::size_t getOrder() const noexcept;
+            [[nodiscard]] std::size_t getSize() const noexcept;
+            // Not noexcept: at() is what makes an out-of-range index a throw rather than undefined
+            // behaviour, and that is worth keeping until the bounds are part of the type.
+            [[nodiscard]] Complex getCoefficient(std::size_t i) const { return coefficients_.at(i); }
             void divideByScalar(Complex value);
 
             template <std::floating_point U>

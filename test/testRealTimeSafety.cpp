@@ -248,7 +248,7 @@ namespace {
 
         for (std::size_t i = 0; i < 16; ++i) {
             filter.filter(input[i], static_cast<double>(i) / sampleRateHz, cutoffHz);
-            byTimeStep.filter_dt(input[i], 1.0 / sampleRateHz, cutoffHz);
+            byTimeStep.filterTimeStep(input[i], 1.0 / sampleRateHz, cutoffHz);
         }
         warmUp("two StateSpaceFilter<double> instances");
 
@@ -258,7 +258,7 @@ namespace {
         for (std::size_t i = 0; i < callCount; ++i) {
             const double x = input[i % inputPeriod];
             sum += filter.filter(x, static_cast<double>(16 + i) / sampleRateHz, cutoffHz);
-            sum += byTimeStep.filter_dt(x, 1.0 / sampleRateHz, cutoffHz);
+            sum += byTimeStep.filterTimeStep(x, 1.0 / sampleRateHz, cutoffHz);
             sum += filter.getFilteredFirstDerivative() + filter.getFilteredSecondDerivative();
         }
         const std::size_t allocations = allocationCount - allocationsBefore;
@@ -267,7 +267,7 @@ namespace {
         std::cout << "\t" << 2 * callCount << " StateSpaceFilter<double> calls, checksum "
                   << atFullPrecision(sum) << std::endl;
         failed |= check(allocations == 0,
-                        "StateSpaceFilter<double>::filter and filter_dt allocate nothing across "
+                        "StateSpaceFilter<double>::filter and filterTimeStep allocate nothing across "
                             + std::to_string(2 * callCount) + " calls, measured "
                             + std::to_string(allocations));
         failed |= check(deallocations == 0,

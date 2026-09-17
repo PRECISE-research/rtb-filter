@@ -48,16 +48,22 @@ namespace rtb {
             }
 
             TransferFunction operator* (const TransferFunction<T>& tf) const;
-            Complex a(unsigned i) const { return denominator_.getCoefficient(i); }
-            Complex b(unsigned i) const { return numerator_.getCoefficient(i); }
-            double getGainAt(double w) const;
-            double getPhaseAt(double w) const;
+            [[nodiscard]] Complex getNumeratorCoefficient(std::size_t i) const { return numerator_.getCoefficient(i); }
+            [[nodiscard]] Complex getDenominatorCoefficient(std::size_t i) const { return denominator_.getCoefficient(i); }
+            // The old names. One letter each, in a public header, for the two things a reader most
+            // needs to tell apart -- b is the numerator, a is the denominator, and neither says so.
+            // They keep their unsigned parameter so that no call site changes meaning.
+            [[deprecated("use getDenominatorCoefficient")]] Complex a(unsigned i) const { return getDenominatorCoefficient(i); }
+            [[deprecated("use getNumeratorCoefficient")]] Complex b(unsigned i) const { return getNumeratorCoefficient(i); }
+            // Not noexcept: both evaluate the polynomials through at().
+            [[nodiscard]] double getGainAt(double w) const;
+            [[nodiscard]] double getPhaseAt(double w) const;
             void getBode(std::vector<double>& xValues, std::vector<double>& gain, std::vector<double>& phase) const;
-            double getSamplingFrequency() const { return samplingFrequency_; }
-            void setSamplingFrequency(double samplingFrequency) { samplingFrequency_ = samplingFrequency; }
+            [[nodiscard]] double getSamplingFrequency() const noexcept { return samplingFrequency_; }
+            void setSamplingFrequency(double samplingFrequency) noexcept { samplingFrequency_ = samplingFrequency; }
 
-            size_t getNumeratorSize() { return numerator_.getSize(); }
-            size_t getDenominatorSize() { return denominator_.getSize(); }
+            [[nodiscard]] std::size_t getNumeratorSize() const noexcept { return numerator_.getSize(); }
+            [[nodiscard]] std::size_t getDenominatorSize() const noexcept { return denominator_.getSize(); }
 
             template <std::floating_point U>
             friend std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf);

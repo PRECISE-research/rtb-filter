@@ -228,14 +228,14 @@ namespace {
             const std::string label = " at " + std::to_string(static_cast<int>(golden.cutoffHz)) + " Hz, "
                                     + std::to_string(static_cast<int>(golden.sampleRateHz)) + " Hz";
             for (unsigned i = 0; i < 3; ++i) {
-                failed |= checkCloseRel(tf.b(i).real(), golden.numerator[i], 1e-15,
+                failed |= checkCloseRel(tf.getNumeratorCoefficient(i).real(), golden.numerator[i], 1e-15,
                                         "b[" + std::to_string(i) + "] matches scipy" + label);
-                failed |= checkCloseRel(tf.a(i).real(), golden.denominator[i], 1e-15,
+                failed |= checkCloseRel(tf.getDenominatorCoefficient(i).real(), golden.denominator[i], 1e-15,
                                         "a[" + std::to_string(i) + "] matches scipy" + label);
                 // Real coefficients that happen to be carried in a complex vector. If an imaginary
                 // part ever appears here the design has stopped being a real filter.
-                failed |= checkClose(tf.b(i).imag(), 0.0, 0.0, "b[" + std::to_string(i) + "] is real" + label);
-                failed |= checkClose(tf.a(i).imag(), 0.0, 0.0, "a[" + std::to_string(i) + "] is real" + label);
+                failed |= checkClose(tf.getNumeratorCoefficient(i).imag(), 0.0, 0.0, "b[" + std::to_string(i) + "] is real" + label);
+                failed |= checkClose(tf.getDenominatorCoefficient(i).imag(), 0.0, 0.0, "a[" + std::to_string(i) + "] is real" + label);
             }
         }
         return failed ? 1 : 0;

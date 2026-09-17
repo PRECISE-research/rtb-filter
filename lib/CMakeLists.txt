@@ -1,18 +1,19 @@
 #Author: Elena Ceseracciu
 
+# One entry per line, alphabetically, so that two people adding a header land on different lines.
 set(Filter_HEADERS rtb/Filter/DeprecatedNamespace.h
+                   rtb/Filter/Designer.h
                    rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
-                   rtb/Filter/StateSpaceFilter.h
-                   rtb/Filter/TransferFunction.h
                    rtb/Filter/Polynomial.h
-                   rtb/Filter/Designer.h)
+                   rtb/Filter/StateSpaceFilter.h
+                   rtb/Filter/TransferFunction.h)
 
 # Template definitions, included by their own headers. Marked HEADER_FILE_ONLY so that no
 # generator tries to compile them on their own.
 set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/DirectFormFilter.tpp
-                                   rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/Polynomial.tpp
+                                   rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/TransferFunction.tpp)
 
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
