@@ -67,9 +67,10 @@ namespace rtb {
         }
     }// namespace filter
 
-    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h carries the attribute and the
-    // message; this reopening is plain, so including our own headers does not warn.
-    namespace Filter {
+    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h says why the attribute is
+    // repeated here; declaring names inside the namespace is not a use of it, so our own headers do
+    // not warn.
+    namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {
         using filter::Type;
         using filter::butter2ndOrder;
         using filter::butter;

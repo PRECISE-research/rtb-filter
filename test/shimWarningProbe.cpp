@@ -19,9 +19,10 @@
 // an attribute dropped, the reopening moved in front of the definition -- is a red test rather than
 // a silent loss of the migration message.
 //
-// A using-directive rather than a qualified name on purpose: MSVC 19.44 diagnoses both, but GCC
-// 11.4 diagnoses only this form. Do not suppress the warning here; suppressing it is what
-// testCompatibilityShim.cpp does, and this file is the other half of the pair.
+// A using-directive rather than a qualified type name on purpose: MSVC 19.44 and Clang 19.1.5
+// diagnose both, but GCC 11.4 says nothing about a qualified type name. Do not suppress the warning
+// here; suppressing it is what testCompatibilityShim.cpp does, and this file is the other half of
+// the pair.
 
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/TransferFunction.h"

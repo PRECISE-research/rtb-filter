@@ -54,8 +54,9 @@ namespace rtb {
         };
     }// namespace filter
 
-    // The pre-1.0 spelling of the name above. DeprecatedNamespace.h carries the attribute and the
-    // message; this reopening is plain, so including our own headers does not warn.
+    // The pre-1.0 spelling of the name above. DeprecatedNamespace.h says why the attribute is
+    // repeated here; declaring names inside the namespace is not a use of it, so our own headers do
+    // not warn.
     //
     // An alias template rather than a using-declaration, because the class itself was renamed. It
     // carries the same default argument as the class, so rtb::Filter::Filter<> keeps meaning
@@ -67,7 +68,7 @@ namespace rtb {
     // or be the injected-class-name inside its own definition. Everything the survey shows -- a
     // declaration, construction from a TransferFunction, a vector element type, a deduced function
     // parameter -- an alias template does.
-    namespace Filter {
+    namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {
         template <std::floating_point T = double>
         using Filter = filter::DirectFormFilter<T>;
     }// namespace Filter

@@ -43,19 +43,8 @@ endfunction()
 filter_add_warning_probe(shimWarningProbe shimWarningProbe.cpp)
 filter_add_warning_probe(renamedMemberWarningProbe renamedMemberWarningProbe.cpp)
 
-# Clang 19.1.5 accepts [[deprecated]] on a namespace and then never reports a use of it -- measured
-# with clang-cl 19.1.5 at /W4 with -Wdeprecated-declarations, on both the qualified spelling and the
-# using-directive, while the same command line warns about a deprecated function. There is nothing
-# for the probe to find on that compiler, so it is registered only where the diagnostic exists. The
-# shim itself is checked everywhere by testCompatibilityShim.
-if(CMAKE_CXX_COMPILER_ID MATCHES "^(MSVC|GNU)$")
-    filter_add_warning_probe_test(compatibilityShim.oldSpellingWarns shimWarningProbe shimWarningProbe.cpp)
-else()
-    message(STATUS "compatibilityShim.oldSpellingWarns is not registered: "
-                   "${CMAKE_CXX_COMPILER_ID} does not diagnose a deprecated namespace")
-endif()
+filter_add_warning_probe_test(compatibilityShim.oldSpellingWarns shimWarningProbe shimWarningProbe.cpp)
 
-# A deprecated member is diagnosed by all three compilers, so this one is registered everywhere.
 # The probe target is called renamedMemberWarningProbe and not something with "deprecated" in it,
 # because the build tool prints the object path and the pass expression would match that instead of
 # the diagnostic.

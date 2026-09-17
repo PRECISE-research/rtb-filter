@@ -16,24 +16,25 @@
 #ifndef rtb_Filter_DeprecatedNamespace_h
 #define rtb_Filter_DeprecatedNamespace_h
 
+// The migration message, in one place so that every reopening says the same thing.
+#define RTB_FILTER_NAMESPACE_MOVED "rtb::Filter is now rtb::filter; see doc/migration.md"
+
 namespace rtb {
     // The pre-1.0 spelling. Every public header reopens this namespace and re-exports the names it
     // defines in rtb::filter, so code written against the old name keeps compiling; it is removed
     // in 2.0.
     //
-    // The attribute lives here, once, and every reopening elsewhere is plain, so that the migration
-    // message has exactly one place to be right. A namespace ALIAS cannot carry the attribute at
-    // all -- the grammar has no place for it -- which is why this is a real namespace whose members
-    // are using-declarations rather than "namespace Filter = filter;".
+    // A namespace ALIAS cannot carry the attribute at all -- the grammar has no place for it --
+    // which is why this is a real namespace whose members are using-declarations rather than
+    // "namespace Filter = filter;".
     //
-    // What each compiler makes of it, measured against these headers. MSVC 19.44 at /W4 reports
-    // C4996 for a qualified type name, for a qualified function name and for the using-directive.
-    // GCC 11.4 reports -Wdeprecated-declarations for the using-directive and for a qualified
-    // function name, but says nothing about a qualified type name. Clang 19.1.5 accepts the
-    // attribute and never reports any use of it, so on that compiler the old spelling compiles
-    // silently. None of the three warns about a reopening, which is why the reopenings below are
-    // written plainly and need no pragma.
-    namespace [[deprecated("rtb::Filter is now rtb::filter; see doc/migration.md")]] Filter {}
+    // Every reopening repeats the attribute. Clang honours it only when it is on the most recent
+    // declaration of the namespace: with the attribute here alone and the reopenings plain, clang-cl
+    // 19.1.5 compiled every old spelling without a word, while MSVC 19.44 and GCC 11.4 warned. With
+    // it repeated all three warn, and none of them objects to the repetition. GCC 11.4 still says
+    // nothing about a qualified TYPE name; it does report a qualified function name and anything
+    // reached through a using-directive.
+    namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {}
 }// namespace rtb
 
 #endif
