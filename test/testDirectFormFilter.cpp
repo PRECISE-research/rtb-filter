@@ -1,0 +1,612 @@
+/* -------------------------------------------------------------------------- *
+ * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ *                                                                            *
+ * Licensed under the Apache License, Version 2.0 (the "License");            *
+ * you may not use this file except in compliance with the License.           *
+ * You may obtain a copy of the License at:                                   *
+ * http://www.apache.org/licenses/LICENSE-2.0                                 *
+ *                                                                            *
+ * Unless required by applicable law or agreed to in writing, software        *
+ * distributed under the License is distributed on an "AS IS" BASIS,          *
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.   *
+ * See the License for the specific language governing permissions and        *
+ * limitations under the License.                                             *
+ * -------------------------------------------------------------------------- */
+
+// The general (b, a) path.
+//
+// The oracle is scipy.signal.lfilter on the five golden coefficient sets -- two Butterworth
+// low-passes, a 20-tap moving average, a single tap and the 6th-order 50 Hz notch at 10240 Hz a
+// downstream package designs in MATLAB -- and NOT the direct form I this replaces. Gating the
+// rewrite on the old implementation would have pinned its round-off; the old form already loses
+// about seven digits at order 8, which is measured in testLegacyBehaviour.
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "rtb/Filter/DirectFormFilter.h"
+#include "rtb/Filter/Polynomial.h"
+#include "rtb/Filter/TransferFunction.h"
+#include "support/Check.h"
+#include "support/Signals.h"
+#include "support/goldens/Filtering.h"
+
+using namespace rtb::filter;
+using namespace rtb::test;
+
+namespace {
+
+    // Written as a function returning the object rather than spelled out at each call site:
+    // "TransferFunction<double> d(Polynomial<double>(b), Polynomial<double>(a));" declares a
+    // FUNCTION, not an object, and the error the compiler then reports is about the member access
+    // three lines later and says nothing about parsing. In a return statement there is nothing to
+    // disambiguate. One template serves both coefficient types, which are distinct and never
+    // ambiguous.
+    template <typename Coefficient>
+    [[nodiscard]] TransferFunction<double> designFrom(const std::vector<Coefficient>& numerator,
+                                                     const std::vector<Coefficient>& denominator) {
+        return TransferFunction<double>(Polynomial<double>(numerator), Polynomial<double>(denominator));
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] TransferFunction<T> designFromGolden(const goldens::TransferFunctionCase& golden) {
+        return TransferFunction<T>(Polynomial<T>(fromGolden<T>(golden.numerator, golden.numeratorSize)),
+                                   Polynomial<T>(fromGolden<T>(golden.denominator, golden.denominatorSize)));
+    }
+
+    // Per case, because the five designs are not equally conditioned and one tolerance for all of
+    // them would either pass a broken notch or fail a correct Butterworth. Measured worst absolute
+    // difference from scipy.signal.lfilter over the impulse, step and noise signals:
+    //
+    //   case                                          MSVC 14.44      GCC 11.4
+    //   butterworth order 2, 6 Hz at 1000 Hz          0               0
+    //   butterworth order 4, 6 Hz at 1000 Hz          0               0
+    //   20-tap moving average                         1.110223e-16    1.110223e-16
+    //   single-tap fir, gain 0.7                      0               0
+    //   6th-order 50 Hz notch at 10240 Hz             0               0
+    //
+    // Four of the five are bit-for-bit on both compilers: this class runs the same transposed
+    // recursion in the same accumulation order scipy does. The moving average is one ulp out because scipy takes a
+    // separate code path when the denominator has a single tap.
+    //
+    // The tolerances are NOT those measurements. They are set to where a difference stops being
+    // round-off and starts being a defect, which is a property of the case and not of the compiler:
+    // 1e-12 for the three well-conditioned designs, and 1e-5 for the notch, whose coefficients span
+    // enough magnitude that the same recursion in a different accumulation order moves it by 5.4e-6
+    // and a fused multiply-add is free to do the same. A wrong sign, a dropped tap or an off-by-one
+    // in the state moves every one of these cases by a number of order the signal itself.
+    constexpr double caseTolerance[]{ 1e-12, 1e-12, 1e-12, 1e-12, 1e-5 };
+    static_assert(std::size(caseTolerance) == goldens::transferFunctionCaseCount);
+
+    int runTimeDomainCase(const char* what, const double* input, std::size_t length,
+                          const double* goldens::TransferFunctionCase::*output) {
+        bool failed{ false };
+        for (std::size_t index = 0; index < goldens::transferFunctionCaseCount; ++index) {
+            const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[index];
+            DirectFormFilter<double> filter(designFromGolden<double>(golden));
+            const double* want = golden.*output;
+            double worst{ 0.0 };
+            for (std::size_t i = 0; i < length; ++i)
+                worst = std::max(worst, std::abs(filter.filter(input[i]) - want[i]));
+            failed |= checkClose(worst, 0.0, caseTolerance[index],
+                                 std::string(what) + " matches scipy.signal.lfilter for " + golden.name);
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runImpulseResponseMatchesScipy() {
+        return runTimeDomainCase("impulse response", goldens::impulseInput, goldens::impulseLength,
+                                 &goldens::TransferFunctionCase::impulseResponse);
+    }
+
+    int runStepResponseMatchesScipy() {
+        return runTimeDomainCase("step response", goldens::stepInput, goldens::stepLength,
+                                 &goldens::TransferFunctionCase::stepResponse);
+    }
+
+    int runNoiseResponseMatchesScipy() {
+        return runTimeDomainCase("noise response", goldens::noiseInput, goldens::noiseLength,
+                                 &goldens::TransferFunctionCase::noiseResponse);
+    }
+
+    int runFirFilterIsExact() {
+        bool failed{ false };
+        // A 20-tap moving average has no feedback at all, so its output is a sum of twenty terms
+        // that a double holds exactly for these inputs; anything that indexes the delay line wrongly
+        // moves it by a twentieth of the signal, not by an ulp.
+        const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[2];
+        DirectFormFilter<double> filter(designFromGolden<double>(golden));
+        failed |= check(filter.getOrder() == 19,
+                        "a 20-tap FIR has 19 state words, measured " + std::to_string(filter.getOrder()));
+        failed |= check(filter.getDenominatorCoefficients().size() == 20,
+                        "and its denominator is zero-padded to the numerator's length, measured "
+                            + std::to_string(filter.getDenominatorCoefficients().size()));
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < goldens::noiseLength; ++i)
+            worst = std::max(worst, std::abs(filter.filter(goldens::noiseInput[i]) - golden.noiseResponse[i]));
+        failed |= checkClose(worst, 0.0, 1e-15, "and it reproduces scipy.signal.lfilter to one ulp");
+
+        // The identity a moving average has and nothing else does: after twenty equal samples the
+        // output is that sample, exactly.
+        filter.resetState();
+        double last{ 0.0 };
+        for (std::size_t i = 0; i < 40; ++i)
+            last = filter.filter(700.0);
+        failed |= checkClose(last, 700.0, 1e-12, "and the mean of twenty 700s is 700");
+        return failed ? 1 : 0;
+    }
+
+    int runSingleTapFir() {
+        bool failed{ false };
+        // A pure gain: numerator of one, denominator of one, no state at all. The sample loop has a
+        // branch for exactly this, and without it the recursion reads past the end of b.
+        const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[3];
+        DirectFormFilter<double> filter(designFromGolden<double>(golden));
+        failed |= check(filter.getOrder() == 0,
+                        "a single tap has no state words, measured " + std::to_string(filter.getOrder()));
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < goldens::noiseLength; ++i)
+            worst = std::max(worst, std::abs(filter.filter(goldens::noiseInput[i]) - golden.noiseResponse[i]));
+        failed |= checkClose(worst, 0.0, 0.0, "and it is scipy.signal.lfilter exactly, sample for sample");
+
+        // The identity: a gain of 0.7 is a gain of 0.7 on the first sample as much as on the
+        // thousandth, because there is nothing to settle. Asserted against 0.7*700 and not against
+        // 490, at zero tolerance: 0.7 is not a binary fraction and the product is 489.99999999999994.
+        filter.resetState();
+        failed |= checkClose(filter.filter(700.0), 0.7 * 700.0, 0.0,
+                             "a gain of 0.7 applied to 700 is 0.7*700 on the first sample");
+
+        // And the degenerate one below it: the default-constructed filter is the identity.
+        DirectFormFilter<double> identity;
+        failed |= check(identity.getOrder() == 0, "a default-constructed filter has no state either");
+        failed |= checkClose(identity.filter(-3.25), -3.25, 0.0, "and passes its input through unchanged");
+        return failed ? 1 : 0;
+    }
+
+    int runAcceptsRealComplexCoefficients() {
+        bool failed{ false };
+        // The live case from cometa_middleware: the coefficient vectors are declared
+        // std::vector<std::complex<double>> and filled with real-valued literals. Those coefficients
+        // ARE real -- their imaginary part is exactly zero -- and rejecting them would break a
+        // shipped consumer. This is the 20 Hz second-order Butterworth high-pass at 2000 Hz from
+        // cometa_yarp.cpp:186-200, with its literals as they are written there.
+        const std::vector<std::complex<double>> numerator{ { 0.9565, 0.0 }, { -1.9131, 0.0 }, { 0.9565, 0.0 } };
+        const std::vector<std::complex<double>> denominator{ { 1.0000, 0.0 }, { -1.9112, 0.0 }, { 0.9150, 0.0 } };
+        DirectFormFilter<double> fromComplex(designFrom(numerator, denominator));
+
+        const std::vector<double> realNumerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<double> realDenominator{ 1.0000, -1.9112, 0.9150 };
+        DirectFormFilter<double> fromReal(designFrom(realNumerator, realDenominator));
+
+        std::size_t differences{ 0 };
+        for (std::size_t i = 0; i < goldens::noiseLength; ++i) {
+            if (fromComplex.filter(goldens::noiseInput[i]) != fromReal.filter(goldens::noiseInput[i]))
+                ++differences;
+        }
+        failed |= check(differences == 0,
+                        "coefficients held as std::complex with a zero imaginary part filter identically to "
+                        "the same numbers held as doubles, differing samples " + std::to_string(differences));
+
+        // What the coefficients say the settled output is: 700 times H(1), which is the ratio of the
+        // two coefficient sums. The literals are rounded to four decimals, so the numerator sum is
+        // -1e-4 rather than the 0 an exact high-pass would have, and the constant is attenuated by a
+        // factor of 38 rather than removed. Asserting the analytic value rather than "about zero" is
+        // what makes this say the coefficients arrived in the right ORDER as well as with the right
+        // values: a filter that had lost a tap, or applied the numerator to the feedback path, would
+        // not land on this number.
+        const double numeratorSum = 0.9565 - 1.9131 + 0.9565;
+        const double denominatorSum = 1.0000 - 1.9112 + 0.9150;
+        fromComplex.resetState();
+        double last{ 0.0 };
+        for (std::size_t i = 0; i < 4000; ++i)
+            last = fromComplex.filter(700.0);
+        failed |= checkCloseRel(last, 700.0 * numeratorSum / denominatorSum, 1e-9,
+                                "and the high-pass they describe settles on 700*H(1)");
+        failed |= check(std::abs(last) < 20.0,
+                        "which is 38 times smaller than the constant that went in, "
+                            + atFullPrecision(last));
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsComplexCoefficients() {
+        bool failed{ false };
+        const std::vector<std::complex<double>> realDenominator{ { 1.0, 0.0 }, { -0.5, 0.0 } };
+
+        // A genuinely complex numerator coefficient, named by index and by value.
+        failed |= checkThrows(
+            [&] {
+                const std::vector<std::complex<double>> numerator{ { 1.0, 0.0 }, { 0.0, 0.5 } };
+                DirectFormFilter<double> filter(designFrom(numerator, realDenominator));
+            },
+            "b[1]", "a complex numerator coefficient is rejected, naming its index");
+
+        failed |= checkThrows(
+            [&] {
+                const std::vector<std::complex<double>> denominator{ { 1.0, 0.0 }, { -0.3, 0.2 } };
+                const std::vector<std::complex<double>> numerator{ { 1.0, 0.0 } };
+                DirectFormFilter<double> filter(designFrom(numerator, denominator));
+            },
+            "a[1]", "and so is a complex denominator coefficient");
+
+        failed |= checkThrows(
+            [&] {
+                const std::vector<std::complex<double>> numerator{ { 1.0, 0.0 }, { 0.0, 0.5 } };
+                DirectFormFilter<double> filter(designFrom(numerator, realDenominator));
+            },
+            "real-valued", "and the message says run-time filtering is real-valued");
+
+        // The boundary. The test is |imag| > 1e-12 * max(1, |real|), so an imaginary part twelve
+        // digits below a coefficient of order one is round-off from a bilinear transform and is
+        // accepted; one digit above it is a coefficient that was meant to be complex.
+        {
+            const std::vector<std::complex<double>> numerator{ { 1.0, 1e-14 }, { 0.5, -1e-14 } };
+            DirectFormFilter<double> tolerated(designFrom(numerator, realDenominator));
+            failed |= checkClose(tolerated.getNumeratorCoefficients()[0], 1.0, 0.0,
+                                 "an imaginary part of 1e-14 on a coefficient of 1 is round-off and is kept");
+        }
+        failed |= checkThrows(
+            [&] {
+                const std::vector<std::complex<double>> numerator{ { 1.0, 1e-10 }, { 0.5, 0.0 } };
+                DirectFormFilter<double> filter(designFrom(numerator, realDenominator));
+            },
+            "b[0]", "while 1e-10 on the same coefficient is not");
+
+        // setTransferFunction must reject what the constructor rejects, and must leave the filter
+        // running the design it already had rather than half of the new one.
+        DirectFormFilter<double> running(
+            designFromGolden<double>(goldens::transferFunctionCases[0]));
+        const double before = running.filter(1.0);
+        failed |= checkThrows(
+            [&] {
+                const std::vector<std::complex<double>> numerator{ { 1.0, 0.0 }, { 0.0, 0.5 } };
+                running.setTransferFunction(designFrom(numerator, realDenominator));
+            },
+            "b[1]", "setTransferFunction rejects it too");
+        failed |= check(running.getNumeratorCoefficients().size() == 3,
+                        "and the filter still holds the design it had, coefficients "
+                            + std::to_string(running.getNumeratorCoefficients().size()));
+        failed |= check(before > 0.0, "the design it had produced a positive first sample, "
+                                          + atFullPrecision(before));
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsNonFiniteCoefficients() {
+        bool failed{ false };
+        const double infinity = std::numeric_limits<double>::infinity();
+        const double notANumber = std::numeric_limits<double>::quiet_NaN();
+        const std::vector<double> realDenominator{ 1.0, -0.5 };
+        const std::vector<double> one{ 1.0 };
+
+        failed |= checkThrows(
+            [&] {
+                const std::vector<double> numerator{ infinity, 1.0 };
+                DirectFormFilter<double> filter(designFrom(numerator, realDenominator));
+            },
+            "numerator coefficient b[0] is not finite",
+            "an infinite numerator coefficient is rejected, naming its index and what is wrong with it");
+        failed |= checkThrows(
+            [&] {
+                const std::vector<double> denominator{ 1.0, notANumber };
+                DirectFormFilter<double> filter(designFrom(one, denominator));
+            },
+            "denominator coefficient a[1] is not finite", "and so is a NaN denominator coefficient");
+
+        // The phrases above are whole messages and not just the index, because the index alone does
+        // not distinguish this from the complex-coefficient message: a NaN coefficient reaches the
+        // test for a real one as "nan + nani" and is refused there too, with a diagnostic that sends
+        // the reader to the wrong paragraph of the header. Asserting only "a[1]" passed with the
+        // finiteness test deleted.
+
+        // The case that made this a defect rather than a tidy-up, and the reason the finiteness test
+        // comes BEFORE the real test. A leading denominator coefficient of 1e-320 is finite and not
+        // zero, so nothing the caller wrote is out of range; TransferFunction then normalises by it
+        // and b[0] overflows. Without the test, MSVC accepted the design and produced a NaN from the
+        // first sample with isLastInputFinite() still reporting true, while GCC refused it with the
+        // message for a complex coefficient -- std::complex propagates the NaN into the imaginary
+        // part on one implementation and not on the other. Both now refuse it as what it is.
+        failed |= checkThrows(
+            [&] {
+                const std::vector<double> denominator{ 1e-320, 1.0 };
+                DirectFormFilter<double> filter(designFrom(one, denominator));
+            },
+            "numerator coefficient b[0] is not finite",
+            "normalising by a subnormal a[0] overflows a coefficient, and that is refused as one");
+
+        // The other side of the boundary, so that "not finite" cannot be read as "large": a
+        // coefficient of 1e300 is a number, and a filter is built from it. What that filter then
+        // does is the caller's business -- it has a pole at z = -1e300 and its output runs away,
+        // which is the header's point about stability.
+        {
+            const std::vector<double> denominator{ 1.0, 1e300 };
+            DirectFormFilter<double> huge(designFrom(one, denominator));
+            failed |= check(huge.getDenominatorCoefficients()[1] == 1e300,
+                            "a coefficient of 1e300 is finite and is kept, got "
+                                + atFullPrecision(huge.getDenominatorCoefficients()[1]));
+        }
+
+        // Rejected on the way in, so a filter that was already running keeps the design it had.
+        DirectFormFilter<double> running(designFromGolden<double>(goldens::transferFunctionCases[0]));
+        failed |= checkThrows(
+            [&] {
+                const std::vector<double> numerator{ 1.0, infinity };
+                running.setTransferFunction(designFrom(numerator, realDenominator));
+            },
+            "numerator coefficient b[1] is not finite", "setTransferFunction rejects it too");
+        failed |= check(running.getNumeratorCoefficients().size() == 3,
+                        "and the filter still holds the design it had, coefficients "
+                            + std::to_string(running.getNumeratorCoefficients().size()));
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsDegenerateTransferFunction() {
+        bool failed{ false };
+        const std::vector<double> one{ 1.0 };
+        const std::vector<double> none;
+
+        // The phrase is the words and not the number, because an empty polynomial is refused in two
+        // places and either is a correct answer: this class refuses it, and Polynomial is gaining a
+        // non-empty invariant of its own. Both messages say "must not be empty".
+        //
+        // There is no companion case for an empty DENOMINATOR, and that is not an oversight: a
+        // TransferFunction cannot be built with one. Its constructor normalises by the leading
+        // denominator coefficient and reads it through at(), so an empty denominator throws
+        // std::out_of_range from there before this class sees it. The check in setTransferFunction
+        // stays all the same -- it is one comparison at set-up, and the invariant belongs to the
+        // class that depends on it rather than to the argument's history.
+        failed |= checkThrows(
+            [&] {
+                DirectFormFilter<double> filter(designFrom(none, one));
+            },
+            "must not be empty", "an empty numerator is rejected");
+
+        // a[0] == 0 divides through by zero. TransferFunction's own normalisation skips the division
+        // when the leading coefficient is zero rather than throwing, so the polynomial arrives here
+        // unnormalised and this is the check that stops it.
+        failed |= checkThrows(
+            [&] {
+                const std::vector<double> zeroLeading{ 0.0, 1.0 };
+                DirectFormFilter<double> filter(designFrom(one, zeroLeading));
+            },
+            "a[0]=0", "a zero leading denominator coefficient is rejected, naming it");
+        return failed ? 1 : 0;
+    }
+
+    int runLinearityAndTimeInvariance() {
+        bool failed{ false };
+        // Two identities that hold for every linear time-invariant filter and for no filter with a
+        // stray sample counter, a state that is not reset, or a term that does not scale.
+        // The order-2 design, because these identities are asserted at round-off and this is where
+        // round-off is still round-off. The same two on the order-4 case hold only to 7.4e-12: that
+        // is the expanded 4th-order polynomial's conditioning, the very effect this header is about,
+        // and banding the tolerance out to cover it would stop the case saying anything.
+        const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[0];
+        const TransferFunction<double> design(designFromGolden<double>(golden));
+        const std::vector<double> first(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
+        const std::vector<double> second(makeSine<double>(goldens::noiseLength, 17.0, 1000.0, 3.0, 0.4));
+
+        DirectFormFilter<double> filter(design);
+        const std::vector<double> firstOut(filter.pass(first));
+        const std::vector<double> secondOut(filter.pass(second));
+        std::vector<double> combined(first.size());
+        for (std::size_t i = 0; i < first.size(); ++i)
+            combined[i] = 2.5 * first[i] - 0.75 * second[i];
+        const std::vector<double> combinedOut(filter.pass(combined));
+
+        double worstLinearity{ 0.0 };
+        for (std::size_t i = 0; i < first.size(); ++i)
+            worstLinearity = std::max(worstLinearity,
+                                      std::abs(combinedOut[i] - (2.5 * firstOut[i] - 0.75 * secondOut[i])));
+        // Measured 3.5e-15 on MSVC 14.44 and 8.1e-15 on GCC 11.4, against outputs of order 0.1, so
+        // the residual is the recursion's round-off amplified by a pole radius of 0.97. 1e-13 is
+        // twelve times the worse of the two; a term that did not scale with its input moves this by
+        // the size of the signal.
+        failed |= checkClose(worstLinearity, 0.0, 1e-13, "the filter is linear in its input");
+
+        // Time invariance: the same signal delayed by 40 samples gives the same output delayed by 40.
+        const std::size_t delay = 40;
+        std::vector<double> delayed(first.size() + delay, 0.0);
+        for (std::size_t i = 0; i < first.size(); ++i)
+            delayed[i + delay] = first[i];
+        const std::vector<double> delayedOut(filter.pass(delayed));
+        double worstShift{ 0.0 };
+        for (std::size_t i = 0; i < first.size(); ++i)
+            worstShift = std::max(worstShift, std::abs(delayedOut[i + delay] - firstOut[i]));
+        // Exactly zero on both compilers: the same samples enter the same recursion in the same
+        // order, so the outputs are the same doubles and not merely close ones.
+        failed |= checkClose(worstShift, 0.0, 1e-14, "and time-invariant under a 40-sample delay");
+
+        // The negative control for both: a filter that was NOT reset between the two passes does not
+        // satisfy either identity. Without it a pass() that quietly stopped resetting would leave
+        // the assertions above green on the first call and wrong on every later one.
+        DirectFormFilter<double> continuing(design);
+        std::vector<double> notReset(first.size());
+        for (std::size_t i = 0; i < first.size(); ++i)
+            continuing.filter(700.0);
+        for (std::size_t i = 0; i < first.size(); ++i)
+            notReset[i] = continuing.filter(first[i]);
+        failed |= check(std::abs(notReset[0] - firstOut[0]) > 1.0,
+                        "while a filter carrying somebody else's state gives a different first sample, "
+                        "difference " + atFullPrecision(std::abs(notReset[0] - firstOut[0])));
+        return failed ? 1 : 0;
+    }
+
+    int runHoldsLastOutputOnNonFiniteInput() {
+        bool failed{ false };
+        const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[1];
+        const TransferFunction<double> design(designFromGolden<double>(golden));
+        const double notANumber = std::numeric_limits<double>::quiet_NaN();
+        const double infinity = std::numeric_limits<double>::infinity();
+
+        // The whole of the policy in one comparison: a stream with dropouts spliced into it produces
+        // exactly the stream without them, for every sample that was good.
+        DirectFormFilter<double> clean(design);
+        DirectFormFilter<double> interrupted(design);
+        const double bad[]{ notANumber, infinity, -infinity };
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < goldens::noiseLength; ++i) {
+            const double want = clean.filter(goldens::noiseInput[i]);
+            const double got = interrupted.filter(goldens::noiseInput[i]);
+            worst = std::max(worst, std::abs(got - want));
+            if (i % 37 == 5) {
+                const double held = interrupted.filter(bad[(i / 37) % 3]);
+                failed |= checkClose(held, want, 0.0,
+                                     "a non-finite sample at index " + std::to_string(i)
+                                         + " returns the last valid output");
+                failed |= check(!interrupted.isLastInputFinite(), "and isLastInputFinite says so");
+            }
+        }
+        failed |= checkClose(worst, 0.0, 0.0,
+                             "and every good sample is bit-for-bit what it would have been without them");
+        failed |= check(interrupted.isLastInputFinite(),
+                        "the flag is true again after the next finite sample");
+
+        // The negative control: a filter with no such guard is destroyed by one NaN. Nothing in this
+        // library does that any more, so the control is built by hand from the same design.
+        const std::vector<double>& b = clean.getNumeratorCoefficients();
+        const std::vector<double>& a = clean.getDenominatorCoefficients();
+        std::vector<double> state(b.size() - 1, 0.0);
+        std::size_t nonFiniteOutputs{ 0 };
+        for (std::size_t i = 0; i < 20; ++i) {
+            const double x = (i == 3) ? notANumber : 1.0;
+            const double y = b[0] * x + state[0];
+            for (std::size_t k = 0; k + 1 < state.size(); ++k)
+                state[k] = b[k + 1] * x + state[k + 1] - a[k + 1] * y;
+            state[state.size() - 1] = b[state.size()] * x - a[state.size()] * y;
+            if (i > 3 && !std::isfinite(y))
+                ++nonFiniteOutputs;
+        }
+        failed |= check(nonFiniteOutputs == 16,
+                        "an unguarded copy of the same recursion is NaN for every one of the 16 samples "
+                        "after the dropout, measured " + std::to_string(nonFiniteOutputs));
+        return failed ? 1 : 0;
+    }
+
+    int runFloatAgreesWithDouble() {
+        bool failed{ false };
+        // float is a supported instantiation and the sample loop is the member most likely to have a
+        // double hard-coded in it. Compared against the DOUBLE run rather than against a golden,
+        // because what is asserted here is that the same arithmetic happens in the narrower type --
+        // and how much accuracy that costs, which for an expanded polynomial is a great deal.
+        //
+        // Measured worst |float - double| relative to the case's own largest output, over the 256
+        // noise samples, on MSVC 14.44 and GCC 11.4:
+        //
+        //   butterworth order 2, 6 Hz at 1000 Hz      1.4e-5
+        //   butterworth order 4, 6 Hz at 1000 Hz      2.0e-2
+        //   20-tap moving average                     1.5e-7
+        //   single-tap fir, gain 0.7                  6.2e-8
+        //   6th-order 50 Hz notch at 10240 Hz         3.0e+6   (diverges; asserted separately below)
+        //
+        // The two FIR cases are at float epsilon, which is what a correct narrow implementation
+        // costs. The IIR cases are not, and the reason is the header's: the expanded polynomial has
+        // to be evaluated in an arithmetic that can hold the differences between its coefficients,
+        // and float cannot from about order 2 upwards. The bands below are those measurements with
+        // a factor of five, and they are a statement about the STRUCTURE, not a tolerance anybody
+        // should design against: a float cascade of second-order sections holds its DC gain to
+        // 4.4e-4 at order 10.
+        //
+        // The notch is exempted from the sweep rather than given a band, and the exemption is a case
+        // of its own: floatDivergesOnTheExpandedNotch, which asserts what it does instead.
+        const double band[]{ 1e-4, 1e-1, 1e-6, 1e-6 };
+        static_assert(std::size(band) + 1 == goldens::transferFunctionCaseCount);
+
+        for (std::size_t index = 0; index + 1 < goldens::transferFunctionCaseCount; ++index) {
+            const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[index];
+            DirectFormFilter<double> wide(designFromGolden<double>(golden));
+            DirectFormFilter<float> narrow(designFromGolden<float>(golden));
+            double worst{ 0.0 };
+            double scale{ 0.0 };
+            for (std::size_t i = 0; i < goldens::noiseLength; ++i) {
+                const double want = wide.filter(goldens::noiseInput[i]);
+                const double got = static_cast<double>(narrow.filter(static_cast<float>(goldens::noiseInput[i])));
+                worst = std::max(worst, std::abs(got - want));
+                scale = std::max(scale, std::abs(want));
+            }
+            failed |= checkClose(worst / scale, 0.0, band[index],
+                                 std::string("float tracks double to the measured band for ") + golden.name);
+        }
+
+        // The FIR half, which is the case float IS good for: a moving average in float is a
+        // moving average, and its DC gain is 1 to six digits.
+        DirectFormFilter<float> movingAverage(designFromGolden<float>(goldens::transferFunctionCases[2]));
+        float settled{ 0.0f };
+        for (std::size_t i = 0; i < 64; ++i)
+            settled = movingAverage.filter(700.0f);
+        failed |= checkCloseRel(static_cast<double>(settled), 700.0, 1e-6,
+                                "while a 20-tap moving average in float still has unit DC gain");
+        return failed ? 1 : 0;
+    }
+
+    int runFloatDivergesOnTheExpandedNotch() {
+        bool failed{ false };
+        // The case floatAgreesWithDouble exempts from its band sweep, and the other half of that
+        // statement, so that the bands there cannot be read as "float is fine". The 6th-order
+        // expanded notch in float does not merely lose digits: the recursion is unstable in that
+        // arithmetic and its output runs away to a million times the double answer. A case that
+        // only widened its tolerance would pass while saying the opposite.
+        const goldens::TransferFunctionCase& notch =
+            goldens::transferFunctionCases[goldens::transferFunctionCaseCount - 1];
+        DirectFormFilter<double> wide(designFromGolden<double>(notch));
+        DirectFormFilter<float> narrow(designFromGolden<float>(notch));
+        double worst{ 0.0 };
+        double scale{ 0.0 };
+        for (std::size_t i = 0; i < goldens::noiseLength; ++i) {
+            const double want = wide.filter(goldens::noiseInput[i]);
+            const double got = static_cast<double>(narrow.filter(static_cast<float>(goldens::noiseInput[i])));
+            worst = std::max(worst, std::abs(got - want));
+            scale = std::max(scale, std::abs(want));
+        }
+        std::cout << "\tthe expanded 6th-order notch in float departs from the double run by "
+                  << atFullPrecision(worst / scale) << " of the double run's own largest output" << std::endl;
+        failed |= check(worst / scale > 1e2,
+                        "the expanded 6th-order notch is not merely inaccurate in float but unstable, which "
+                        "is what sends a design of that order to SosFilter");
+        return failed ? 1 : 0;
+    }
+
+    struct Case {
+        const char* name;
+        int (*run)();
+    };
+
+    constexpr Case cases[]{
+        { "impulseResponseMatchesScipy", &runImpulseResponseMatchesScipy },
+        { "stepResponseMatchesScipy", &runStepResponseMatchesScipy },
+        { "noiseResponseMatchesScipy", &runNoiseResponseMatchesScipy },
+        { "firFilterIsExact", &runFirFilterIsExact },
+        { "singleTapFir", &runSingleTapFir },
+        { "acceptsRealComplexCoefficients", &runAcceptsRealComplexCoefficients },
+        { "rejectsComplexCoefficients", &runRejectsComplexCoefficients },
+        { "rejectsNonFiniteCoefficients", &runRejectsNonFiniteCoefficients },
+        { "rejectsDegenerateTransferFunction", &runRejectsDegenerateTransferFunction },
+        { "linearityAndTimeInvariance", &runLinearityAndTimeInvariance },
+        { "holdsLastOutputOnNonFiniteInput", &runHoldsLastOutputOnNonFiniteInput },
+        { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
+        { "floatDivergesOnTheExpandedNotch", &runFloatDivergesOnTheExpandedNotch },
+    };
+
+    int usage(const char* program) {
+        std::cerr << "usage: " << program << " <case>\ncases:\n";
+        for (const Case& c : cases)
+            std::cerr << "    " << c.name << "\n";
+        return 2;
+    }
+}// namespace
+
+int main(int argc, char* argv[]) {
+    if (argc != 2)
+        return usage(argv[0]);
+    for (const Case& c : cases) {
+        if (std::strcmp(argv[1], c.name) == 0)
+            return c.run();
+    }
+    return usage(argv[0]);
+}

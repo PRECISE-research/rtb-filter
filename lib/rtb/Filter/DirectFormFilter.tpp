@@ -16,9 +16,18 @@
 #ifndef rtb_Filter_DirectFormFilter_tpp
 #define rtb_Filter_DirectFormFilter_tpp
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <concepts>
+#include <cstddef>
+#include <iomanip>
+#include <limits>
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "DirectFormFilter.h"
@@ -26,109 +35,189 @@
 namespace rtb {
     namespace filter {
 
+        namespace detail {
+
+            // The same job as asText in SosFilter.tpp, and deliberately a second definition under a
+            // different name: both headers are compiled into the same translation unit by the tests,
+            // so one shared spelling would have to live in a header that neither of the two owns.
+            // Every number in a diagnostic is printed at max_digits10 so that the value named in the
+            // message is the value the caller passed and not a six-digit rounding of it.
+            template <typename T>
+            [[nodiscard]] inline std::string coefficientText(const std::complex<T>& value) {
+                std::ostringstream stream;
+                stream << std::setprecision(std::numeric_limits<T>::max_digits10)
+                       << value.real() << (value.imag() < T{ 0 } ? " - " : " + ")
+                       << std::abs(value.imag()) << "i";
+                return stream.str();
+            }
+
+            template <typename T>
+            [[nodiscard]] inline std::string realText(T value) {
+                std::ostringstream stream;
+                stream << std::setprecision(std::numeric_limits<T>::max_digits10) << value;
+                return stream.str();
+            }
+
+            // A coefficient is real when its imaginary part is zero to within a relative tolerance,
+            // and the tolerance is relative to the coefficient's own magnitude with a floor of one,
+            // so that it means the same thing for a coefficient of 1e-6 as for one of 1e6. 1e-12
+            // rather than the type's epsilon: a value that survived a bilinear transform and a
+            // polynomial multiplication carries a few ulps of imaginary dirt, and a value that was
+            // MEANT to be complex is never within twelve digits of the real axis by accident.
+            //
+            // The case this exists for is the one that must NOT throw: a consumer that declares its
+            // coefficient vectors as std::vector<std::complex<double>> and fills them with real
+            // literals. Those have an imaginary part of exactly zero and are real.
+            template <typename T>
+            [[nodiscard]] inline bool isRealCoefficient(const std::complex<T>& value) noexcept {
+                const T scale = std::max(T{ 1 }, std::abs(value.real()));
+                return std::abs(value.imag()) <= static_cast<T>(1e-12) * scale;
+            }
+
+            // Both parts, and tested BEFORE the one above, because the two questions overlap in a
+            // way that makes the diagnostic wrong otherwise: an infinite real part divided by a[0]
+            // leaves a NaN in the imaginary part on both compilers here, so an infinity that was
+            // never complex arrives at isRealCoefficient as "inf + nani" and is reported as a
+            // complex coefficient.
+            template <typename T>
+            [[nodiscard]] inline bool isFiniteCoefficient(const std::complex<T>& value) noexcept {
+                return std::isfinite(value.real()) && std::isfinite(value.imag());
+            }
+        }// namespace detail
+
         template <std::floating_point T>
-        DirectFormFilter<T>::DirectFormFilter() :
-            tf_({ 1 }, { 1 }),
-            x_(tf_.getNumeratorSize(), .0),
-            y_(tf_.getDenominatorSize(), .0),
-            count_(0),
-            n_(tf_.getDenominatorSize()),
-            m_(tf_.getNumeratorSize()) { }
+        DirectFormFilter<T>::DirectFormFilter(const TransferFunction<T>& tf) {
+            setTransferFunction(tf);
+        }
 
         template <std::floating_point T>
         void DirectFormFilter<T>::setTransferFunction(const TransferFunction<T>& tf) {
-            tf_ = tf;
-            n_ = tf_.getDenominatorSize();
-            m_ = tf_.getNumeratorSize();
-            y_.resize(n_);
-            x_.resize(m_);
+            const std::size_t numeratorSize = tf.getNumeratorSize();
+            const std::size_t denominatorSize = tf.getDenominatorSize();
+            // An empty polynomial has no leading coefficient to normalise by and no difference
+            // equation to run; Polynomial reports its order as SIZE_MAX for one, which is how it
+            // used to reach the sample loop.
+            if (numeratorSize == 0)
+                throw std::invalid_argument("DirectFormFilter::setTransferFunction: the numerator must not be "
+                                            "empty, got numeratorSize=0");
+            if (denominatorSize == 0)
+                throw std::invalid_argument("DirectFormFilter::setTransferFunction: the denominator must not be "
+                                            "empty, got denominatorSize=0");
+
+            const std::size_t width = std::max(numeratorSize, denominatorSize);
+            std::vector<T> numerator(width, T{});
+            std::vector<T> denominator(width, T{});
+            for (std::size_t i = 0; i < numeratorSize; ++i) {
+                const std::complex<T> value = tf.getNumeratorCoefficient(i);
+                if (!detail::isFiniteCoefficient(value))
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: numerator coefficient b["
+                                                + std::to_string(i) + "] is not finite, got "
+                                                + detail::coefficientText(value));
+                if (!detail::isRealCoefficient(value))
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: run-time filtering is "
+                                                "real-valued, but numerator coefficient b[" + std::to_string(i)
+                                                + "] is not real, got " + detail::coefficientText(value));
+                numerator[i] = value.real();
+            }
+            for (std::size_t i = 0; i < denominatorSize; ++i) {
+                const std::complex<T> value = tf.getDenominatorCoefficient(i);
+                if (!detail::isFiniteCoefficient(value))
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: denominator coefficient "
+                                                "a[" + std::to_string(i) + "] is not finite, got "
+                                                + detail::coefficientText(value));
+                if (!detail::isRealCoefficient(value))
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: run-time filtering is "
+                                                "real-valued, but denominator coefficient a[" + std::to_string(i)
+                                                + "] is not real, got " + detail::coefficientText(value));
+                denominator[i] = value.real();
+            }
+
+            // Dividing through by a[0] is what makes the recursion above a difference equation for
+            // y[n] rather than for a[0]*y[n]. TransferFunction normalises already, so this is
+            // normally a division by exactly 1; it is done anyway so that the invariant a[0] == 1
+            // belongs to this class and not to the argument's history.
+            //
+            // Which is also why the coefficients are tested for finiteness where they are read and
+            // not after this division: a design whose leading coefficient is subnormal has already
+            // been divided through by it before it gets here -- a[0] = 1e-320 under a numerator of
+            // 1 arrives as b[0] = inf -- so the overflow is a coefficient of this transfer function
+            // and is named as one above.
+            //
+            // Zero is all that is left to test here: a non-finite a[0] was refused as a coefficient
+            // by the loop above, and TransferFunction::normalize() skips its division when a[0] is
+            // zero rather than throwing, so a zero one arrives unnormalised and only this stops it.
+            const T leading = denominator[0];
+            if (leading == T{})
+                throw std::invalid_argument("DirectFormFilter::setTransferFunction: the leading denominator "
+                                            "coefficient must not be zero, got a[0]="
+                                            + detail::realText(leading));
+            for (std::size_t i = 0; i < width; ++i) {
+                numerator[i] /= leading;
+                denominator[i] /= leading;
+            }
+            denominator[0] = T{ 1 };
+
+            // Everything is allocated before anything is stored, and the stores are moves, so a
+            // std::bad_alloc leaves the filter describing the design it already had rather than one
+            // its coefficients do not implement.
+            TransferFunction<T> validated = tf;
+            std::vector<T> newState(width - 1, T{});
+
+            tf_ = std::move(validated);
+            b_ = std::move(numerator);
+            a_ = std::move(denominator);
+            s_ = std::move(newState);
             resetState();
         }
 
         template <std::floating_point T>
-        DirectFormFilter<T>::DirectFormFilter(const TransferFunction<T>& tf) :
-            tf_(tf),
-            x_(tf_.getNumeratorSize(), .0),
-            y_(tf_.getDenominatorSize(), .0),
-            count_(0),
-            n_(tf_.getDenominatorSize()),
-            m_(tf_.getNumeratorSize())  { }
-
-        template <std::floating_point T>
-        T DirectFormFilter<T>::filter(T value) {
-
-            pushInput(value);
-            Complex result{ directCoefficientsProduct() + feedbackCoefficientsProduct() };
-            updateOutputState(result);
-            return result.real();
+        T DirectFormFilter<T>::filter(T x) noexcept {
+            if (!std::isfinite(x)) {
+                lastInputFinite_ = false;
+                return lastOutput_;
+            }
+            lastInputFinite_ = true;
+            const std::size_t n = s_.size();
+            if (n == 0) {
+                // A pure gain has no state at all, and the loop below would read b_[1].
+                lastOutput_ = b_[0] * x;
+                return lastOutput_;
+            }
+            const T y = b_[0] * x + s_[0];
+            for (std::size_t k = 0; k + 1 < n; ++k)
+                s_[k] = b_[k + 1] * x + s_[k + 1] - a_[k + 1] * y;
+            s_[n - 1] = b_[n] * x - a_[n] * y;
+            lastOutput_ = y;
+            return y;
         }
 
         template <std::floating_point T>
-        typename DirectFormFilter<T>::Complex DirectFormFilter<T>::directCoefficientsProduct() const {
-
-            Complex result{ 0 };
-            for (unsigned k{ 0 }; k < m_; ++k)
-                result += x_.at((m_ - k + count_) % m_)*tf_.getNumeratorCoefficient(k);
-            return result;
-        }
-
-        template <std::floating_point T>
-        typename DirectFormFilter<T>::Complex DirectFormFilter<T>::feedbackCoefficientsProduct() const {
-
-            Complex result{ 0 };
-            for (unsigned k{ 1 }; k < n_; ++k)
-                result += y_.at((n_ - k + count_) % n_)*tf_.getDenominatorCoefficient(k);
-            return -result;
-        }
-
-        template <std::floating_point T>
-        void DirectFormFilter<T>::pushInput(Complex valueX) {
-
-            ++count_;
-            x_.at(count_ % m_) = valueX;
-            y_.at(count_ % n_) = 0;
-        }
-
-        template <std::floating_point T>
-        void DirectFormFilter<T>::updateOutputState(Complex valueY) {
-
-            y_.at(count_ % n_) = valueY;
-        }
-
-        template <std::floating_point T>
-        void DirectFormFilter<T>::resetState() {
-            for (auto& element : x_)
-                element = 0;
-            for (auto& element : y_)
-                element = 0;
-
-            count_ = 0;
+        void DirectFormFilter<T>::resetState() noexcept {
+            for (T& state : s_)
+                state = T{};
+            lastOutput_ = T{};
+            lastInputFinite_ = true;
         }
 
         template <std::floating_point T>
         std::vector<T> DirectFormFilter<T>::pass(const std::vector<T>& values) {
             resetState();
-            std::vector<T> filteredValues;
-            for (auto val : values)
-                filteredValues.push_back(filter(val));
-            return filteredValues;
+            std::vector<T> filtered;
+            filtered.reserve(values.size());
+            for (T value : values)
+                filtered.push_back(filter(value));
+            return filtered;
         }
 
         template <std::floating_point T>
-        std::ostream & operator<< (std::ostream& os, const DirectFormFilter<T>& filter) {
-            os << filter.tf_ << std::endl;
-
+        std::ostream& operator<<(std::ostream& os, const DirectFormFilter<T>& filter) {
+            os << filter.getTransferFunction();
             os << "State" << std::endl;
-            os << "x: ";
-            for (auto e : filter.x_)
-                os << e << " ";
+            os << "s: ";
+            for (T state : filter.getState())
+                os << state << " ";
             os << std::endl;
-
-            os << "y: ";
-            for (auto e : filter.y_)
-                os << e << " ";
-            os << std::endl;
-
+            os << "lastInputFinite=" << (filter.isLastInputFinite() ? "true" : "false") << std::endl;
             return os;
         }
     }// namespace filter

@@ -371,8 +371,8 @@ namespace {
         const std::string filterText(filterStream.str());
         failed |= check(contains(filterText, "Num: "), "the filter stream includes its transfer function");
         failed |= check(contains(filterText, "State"), "and labels its state");
-        failed |= check(contains(filterText, "x: ") && contains(filterText, "y: "),
-                        "and prints both state buffers");
+        failed |= check(contains(filterText, "s: ") && contains(filterText, "lastInputFinite="),
+                        "and prints its state words and the non-finite flag");
 
         // A value that is exact in binary and distinctive in the output. The first sample seeds the
         // filter, so lastValue_ is exactly 0.5 here: if operator<< printed some other member, or

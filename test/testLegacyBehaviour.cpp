@@ -330,13 +330,19 @@ namespace {
 
     int runExpandedDirectFormLosesDcGain() {
         bool failed{ false };
-        // A BAND, not a pin. The cascade is multiplied out into one polynomial of order 2n and run
-        // in direct form I, and above about order 6 the recursion stops holding its DC gain. The
-        // value it converges to is not a property of the design, it is a property of the order the
-        // additions happen in: the library's own recursion gives 1.2851 at order 8 / 2 kHz after
-        // 4000 samples, scipy.lfilter on the same coefficients gives 1.152, and the library's own
-        // value wanders between 1.19 and 1.29 depending on how many samples you take. So the
-        // assertions are bounds and an ordering, and the commit that fixes this states the numbers.
+        // A BAND, not a pin. The cascade is multiplied out into one polynomial of order 2n, and
+        // above about order 6 the recursion stops holding its DC gain whatever structure runs it.
+        // The value it settles on is a property of the order the additions happen in as much as of
+        // the design, so the assertions are bounds and an ordering rather than numbers.
+        //
+        // Re-measured after DirectFormFilter became a real direct form II transposed. At order 8 and
+        // 2 kHz the step now settles on 1.09480 after 4000 samples, where the pre-1.0 direct form I
+        // with its circular buffers gave 1.2851; scipy.signal.lfilter on the same coefficients gives
+        // 1.09480 too, because DF2T here runs lfilter's recursion in lfilter's accumulation order.
+        // Every bound below still holds, and the margins are printed at the foot of the case: order 6
+        // at 1 kHz is 6.07e-7 against a bound of 1e-5, and order 8 at 2 kHz is 9.48e-2 against a
+        // bound of 5e-2 -- less than a factor of two, and deliberately not widened, because the
+        // quantity the bound is about is exactly this ill conditioned.
         const int sampleCount = 4000;
         const double atOrderFourFastRate = std::abs(directFormStepFinalValue(4, 6.0, 2000.0, sampleCount) - 1.0);
         const double atOrderSixFastRate = std::abs(directFormStepFinalValue(6, 6.0, 2000.0, sampleCount) - 1.0);
@@ -387,6 +393,12 @@ namespace {
         // first 100 samples is 281 N. This is the behaviour a steady-state initialisation changes,
         // and pass()'s default must NOT change with it, because every downstream's first hundred
         // samples would move.
+        //
+        // Re-measured after DirectFormFilter became a real direct form II transposed: the same
+        // numbers. At order 2 the two structures agree to the last digits -- the first sample is
+        // bit-for-bit 0.24222893634737269 and the mean moves by 3.4e-12 of 281 N -- so this
+        // start-up transient is a property of starting from rest and not of how the recursion is
+        // arranged, which is what makes it worth pinning.
         DirectFormFilter<double> filter(butter<double>(2, 6.0, 1000.0));
         const std::vector<double> input(1000, 700.0);
         const std::vector<double> output(filter.pass(input));
