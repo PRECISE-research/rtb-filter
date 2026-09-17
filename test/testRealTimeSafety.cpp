@@ -89,6 +89,17 @@ namespace {
 #endif
     }
 
+// Never inlined, under GCC. Inlined into the replaced operator delete and then into a caller,
+// GCC 11.4 sees std::free applied to a pointer it believes came from operator new and reports
+// -Wmismatched-new-delete. It did come from operator new, and free is the matching call: this file
+// IS the replacement and the memory came from std::malloc in countedAllocate above. The diagnostic
+// models the standard allocation functions rather than the ones linked in, so it cannot know that,
+// and being emitted after inlining it does not honour a "#pragma GCC diagnostic ignored" around
+// this function -- measured, the warning stays. Keeping the call out of line is what silences it.
+// The cost is one call per allocation in a test that counts allocations rather than timing them.
+#if defined(__GNUC__) && !defined(__clang__)
+    __attribute__((noinline))
+#endif
     void countedFree(void* memory) {
         if (memory != nullptr)
             ++deallocationCount;
