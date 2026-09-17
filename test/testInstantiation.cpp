@@ -51,28 +51,6 @@
 #include "rtb/Filter/Types.h"
 #include "support/Check.h"
 
-// The four-argument resetState ignores all four of its arguments and resets to zero instead, which
-// is a defect with a fix and a test of its own still to come. Two compilers report it, in two
-// different places, and the pragma below answers only one of them.
-//
-// MSVC diagnoses the INSTANTIATION, and the explicit instantiation below is the only one in the
-// project, so its four C4100 (measured: four, with the pragma taken out) appear here and nowhere
-// else, and disabling C4100 around that block is what keeps the MSVC build at zero warnings. It is
-// scoped to the block so that nothing else in this file loses C4100.
-//
-// clang-cl diagnoses the DEFINITION: four -Wunused-parameter in StateSpaceFilter.tpp from every
-// translation unit that includes the header and is compiled at /W4, which clang-cl maps to
-// -Wall -Wextra. This pragma silences them in none of those, this one included; only the fix to
-// resetState will. GCC never emits them: -Wunused-parameter is in -Wextra, which the test targets
-// do not turn on, and MSVC's C4100 is what the pragma above answers.
-//
-// Answering any of it by editing the library here would mean fixing an unrelated defect inside a
-// commit whose job is compile coverage.
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4100)
-#endif
-
 namespace rtb {
     namespace filter {
         template class Biquad<double>;
@@ -89,10 +67,6 @@ namespace rtb {
         template class StateSpaceFilter<float>;
     }// namespace filter
 }// namespace rtb
-
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 
 using namespace rtb::filter;
 using namespace rtb::test;
@@ -324,9 +298,8 @@ namespace {
                         "and expanding it gives a fourth-order denominator" + suffix);
 
         // StateSpaceFilter: both filter entry points, the three observers, pass and both resetState
-        // overloads. The four-argument one ignores its arguments today; this only asserts that it
-        // compiles and leaves a defined state behind, because pinning what it does would be
-        // asserting the defect.
+        // overloads. What the four-argument one does with its arguments is testStateSpaceFilter's
+        // subject; here it only has to compile and take for both sample types.
         const double stateSpaceCutoffHz = 6.0;
         StateSpaceFilter<T> stateSpace(typename StateSpaceFilter<T>::Parameters{ .cutoffHz = stateSpaceCutoffHz });
         for (std::size_t i = 0; i < 4000; ++i)
@@ -343,9 +316,9 @@ namespace {
         stateSpace.resetState();
         failed |= checkClose(static_cast<double>(stateSpace.getFilteredValue()), 0.0, 0.0,
                              "resetState clears the value" + suffix);
-        stateSpace.resetState(1.0, 2.0, 3.0, 4.0);
-        failed |= check(std::isfinite(static_cast<double>(stateSpace.getFilteredValue())),
-                        "the four-argument resetState leaves a finite value behind" + suffix);
+        stateSpace.resetState(1.0, static_cast<T>(2), static_cast<T>(3), static_cast<T>(4));
+        failed |= checkClose(static_cast<double>(stateSpace.getFilteredValue()), 2.0, 0.0,
+                             "the four-argument resetState takes the value it is given" + suffix);
         const std::vector<T> passed(callDeprecatedPass(stateSpace, constantInput, stateSpaceCutoffHz));
         failed |= check(passed.size() == constantInput.size(),
                         "state-space pass returns one sample per sample" + suffix);

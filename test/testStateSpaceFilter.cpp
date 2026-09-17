@@ -550,6 +550,71 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runResetStateHonoursItsArguments() {
+        bool failed{ false };
+        // Before 1.0 this overload ignored all four arguments and reset to rest, so a caller that
+        // restored a state got a filter that started again from its next sample.
+        Ssf filter(correctedParameters(6.0, true));
+        filter.resetState(1.5, 0.25, -0.75, 2.5);
+        failed |= checkClose(filter.getFilteredValue(), 0.25, 0.0, "resetState takes the value");
+        failed |= checkClose(filter.getFilteredFirstDerivative(), -0.75, 0.0, "and the first derivative");
+        failed |= checkClose(filter.getFilteredSecondDerivative(), 2.5, 0.0, "and the second derivative");
+
+        // The next sample is FILTERED against that state rather than seeding over it, which is the
+        // whole reason to restore a state at all. A filter that seeded would return 0.25 exactly.
+        const double next = filter.filter(0.25, 1.501);
+        failed |= check(next != 0.25, "and the next sample is filtered from it, not seeded over it");
+
+        // Restoring the state a second sequence has already reached puts the two sequences on the
+        // same numbers from there on: the state is the whole of the filter's memory.
+        Ssf reference(correctedParameters(6.0, true));
+        for (std::size_t i = 0; i < 200; ++i)
+            reference.filter(std::sin(0.05 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
+
+        Ssf restored(correctedParameters(6.0, true));
+        restored.resetState(199.0 / 1000.0, reference.getFilteredValue(),
+                            reference.getFilteredFirstDerivative(),
+                            reference.getFilteredSecondDerivative());
+        // The previous RAW sample is not part of the restored state -- resetState has nowhere to
+        // put it -- so the first step after a restore uses the restored value in its place and the
+        // two sequences start 8.4976e-3 apart on a signal of amplitude 1. That difference is a
+        // transient of the filter itself and decays with its poles, whose magnitude is 0.9737 per
+        // sample at 6 Hz and 1 kHz; measured 650 samples later it is 7.7455e-10. Both numbers are
+        // asserted, because the first is the cost of the restore and the second is the proof that
+        // it is a transient.
+        double worst{ 0.0 };
+        double worstAtTheEnd{ 0.0 };
+        for (std::size_t i = 200; i < 900; ++i) {
+            const double sample = std::sin(0.05 * static_cast<double>(i));
+            const double time = static_cast<double>(i) / 1000.0;
+            const double difference = std::abs(restored.filter(sample, time) - reference.filter(sample, time));
+            worst = std::max(worst, difference);
+            if (i >= 850)
+                worstAtTheEnd = std::max(worstAtTheEnd, difference);
+        }
+        failed |= checkClose(worst, 0.0, 0.01, "a restored state rejoins the sequence it came from");
+        failed |= checkClose(worstAtTheEnd, 0.0, 1e-8, "and is back on it 650 samples later");
+
+        // A state that is not finite is refused, because it could never be left again: it is not
+        // an input, so holding it the way a non-finite sample is held would only move the NaN into
+        // the state that holding exists to protect.
+        const double notANumber = std::numeric_limits<double>::quiet_NaN();
+        const double infinite = std::numeric_limits<double>::infinity();
+        const double bad[][4]{ { notANumber, 1.0, 0.0, 0.0 }, { 0.0, notANumber, 0.0, 0.0 },
+                               { 0.0, 1.0, infinite, 0.0 }, { 0.0, 1.0, 0.0, notANumber } };
+        for (const auto& arguments : bad) {
+            Ssf refused(correctedParameters(6.0, true));
+            refused.resetState(arguments[0], arguments[1], arguments[2], arguments[3]);
+            failed |= checkClose(refused.getFilteredValue(), 0.0, 0.0,
+                                 "a state that is not finite goes back to rest, with nothing left in it");
+            // And the filter still works: the next sample seeds it, rather than every later output
+            // being a NaN the filter can never leave.
+            failed |= checkClose(refused.filter(1.0, 0.001), 1.0, 0.0, "so the next sample seeds it");
+            failed |= check(std::isfinite(refused.filter(1.5, 0.002)), "and the one after it filters");
+        }
+        return failed ? 1 : 0;
+    }
+
 // The deprecated entry points are the subject of the case below, so the diagnostic is off for it
 // and turned back on straight afterwards.
 #if defined(_MSC_VER)
@@ -625,6 +690,7 @@ namespace {
         { "duplicateTimestampIsANoOp", &runDuplicateTimestampIsANoOp },
         { "prewarpMakesCutoffExact", &runPrewarpMakesCutoffExact },
         { "gapLongerThanHalfACutoffPeriodReseeds", &runGapLongerThanHalfACutoffPeriodReseeds },
+        { "resetStateHonoursItsArguments", &runResetStateHonoursItsArguments },
         { "deprecatedEntryPointsUseTheStoredParameters", &runDeprecatedEntryPointsUseTheStoredParameters },
     };
 

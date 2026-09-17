@@ -11,4 +11,5 @@ filter_add_test_suite(testStateSpaceFilter
             duplicateTimestampIsANoOp
             prewarpMakesCutoffExact
             gapLongerThanHalfACutoffPeriodReseeds
+            resetStateHonoursItsArguments
             deprecatedEntryPointsUseTheStoredParameters)

@@ -135,7 +135,17 @@ namespace rtb {
             // Back to rest: no value, no derivatives, and the next sample seeds the filter again.
             void resetState() noexcept;
 
-            // Every argument is ignored; this resets to rest exactly like the overload above.
+            // Start from a state that is known from somewhere else -- a previous run, a model, the
+            // end of the last block. The filter is initialised afterwards, so the next sample is
+            // filtered against this state instead of replacing it.
+            //
+            // Before 1.0 this overload ignored all four of its arguments and reset to rest. Code
+            // that called it and relied on that gets the state it asked for instead.
+            //
+            // An argument that is not finite goes back to rest rather than being stored. This
+            // overload does not throw -- a caller restoring a state has nowhere to handle it -- and
+            // a state that is not finite is permanent: every output after it is NaN, and a NaN
+            // timestamp is never behind the next one, so outOfOrderTimestamps never fires either.
             void resetState(double timeSeconds, T value, T firstDerivative, T secondDerivative) noexcept;
 
             [[nodiscard]] T getFilteredValue() const noexcept { return lastValue_; }

@@ -232,11 +232,27 @@ namespace rtb {
             initialised_ = false;
         }
 
-        // Every argument is ignored and the filter goes back to rest.
         template <std::floating_point T>
         void StateSpaceFilter<T>::resetState(double timeSeconds, T value, T firstDerivative,
                                              T secondDerivative) noexcept {
-            resetState();
+            // A state that is not finite would be permanent, and this overload cannot report it, so
+            // it falls back to rest and lets the next sample seed the filter. Measured before this
+            // check: resetState(NaN, 1, 0, 0) left every later output NaN, with the out-of-order
+            // policy unable to fire because a NaN timestamp is never behind the one after it.
+            if (!std::isfinite(timeSeconds) || !std::isfinite(static_cast<double>(value))
+                || !std::isfinite(static_cast<double>(firstDerivative))
+                || !std::isfinite(static_cast<double>(secondDerivative))) {
+                resetState();
+                return;
+            }
+            lastTime_ = timeSeconds;
+            lastValue_ = value;
+            // The raw value too, so that the next sample is filtered against the state it was given
+            // rather than seeding over it.
+            lastRawValue_ = value;
+            lastFirstDerivative_ = firstDerivative;
+            lastSecondDerivative_ = secondDerivative;
+            initialised_ = true;
         }
 
         template <std::floating_point T>
