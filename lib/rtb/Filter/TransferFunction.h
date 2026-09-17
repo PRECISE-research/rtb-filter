@@ -47,6 +47,36 @@ namespace rtb {
                 normalize();
             }
 
+            // A pair of coefficient vectors, not just a pair of polynomials, because that is how the
+            // coefficients arrive: every surveyed consumer that pastes a MATLAB design writes
+            // TransferFunction<>(b, a) or TransferFunction<>(b, a, fs) with two std::vector<double>,
+            // and one builds its high-pass from std::vector<std::complex<double>>. Polynomial's
+            // vector constructors are explicit, so without these those spellings stop compiling.
+            //
+            // Constrained templates rather than plain std::vector parameters, so that a braced
+            // initialiser list still means a Polynomial and only a Polynomial. "{ 1 }" builds a
+            // Polynomial and a std::vector equally well, so TransferFunction<T>({ 1 }, { 1 }) --
+            // DirectFormFilter's default state -- would otherwise be ambiguous between the two pairs
+            // of constructors. A template parameter is never deduced from a braced list at all,
+            // which takes these overloads out of that contest and leaves exactly one reading.
+            template <std::same_as<std::vector<T>> Coefficients>
+            TransferFunction(const Coefficients& numerator, const Coefficients& denominator) :
+                TransferFunction(Polynomial<T>(numerator), Polynomial<T>(denominator)) { }
+
+            template <std::same_as<std::vector<T>> Coefficients>
+            TransferFunction(const Coefficients& numerator, const Coefficients& denominator,
+                             double samplingFrequency) :
+                TransferFunction(Polynomial<T>(numerator), Polynomial<T>(denominator), samplingFrequency) { }
+
+            template <std::same_as<std::vector<std::complex<T>>> Coefficients>
+            TransferFunction(const Coefficients& numerator, const Coefficients& denominator) :
+                TransferFunction(Polynomial<T>(numerator), Polynomial<T>(denominator)) { }
+
+            template <std::same_as<std::vector<std::complex<T>>> Coefficients>
+            TransferFunction(const Coefficients& numerator, const Coefficients& denominator,
+                             double samplingFrequency) :
+                TransferFunction(Polynomial<T>(numerator), Polynomial<T>(denominator), samplingFrequency) { }
+
             TransferFunction operator* (const TransferFunction<T>& tf) const;
             [[nodiscard]] Complex getNumeratorCoefficient(std::size_t i) const { return numerator_.getCoefficient(i); }
             [[nodiscard]] Complex getDenominatorCoefficient(std::size_t i) const { return denominator_.getCoefficient(i); }

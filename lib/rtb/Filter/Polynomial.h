@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <ostream>
+#include <type_traits>
 #include <vector>
 
 #include "DeprecatedNamespace.h"
@@ -57,14 +58,26 @@ namespace rtb {
         public:
             typedef std::complex<T> Complex;
             Polynomial() = delete;
-            Polynomial(const std::vector<T>& coefficients);
-            Polynomial(const std::vector<Complex>& coefficients);
+            // Explicit: a coefficient vector is not a polynomial until somebody says so, and while
+            // the conversion was implicit any std::vector<double> in scope was a candidate wherever
+            // a Polynomial was expected. The initializer-list constructors stay implicit -- the
+            // conventions exempt them, and the surveyed call sites write multiply<double>(p, { 2 })
+            // and TransferFunction<double>({ { 1, 2 } }, p), which both depend on it.
+            explicit Polynomial(const std::vector<T>& coefficients);
+            // By value and moved from: the coefficients are already the class's own representation,
+            // so a caller with a temporary pays nothing. The std::vector<T> overload above takes a
+            // reference instead, because T is not Complex and it has to build a new vector either
+            // way -- a by-value parameter there would be one copy for nothing.
+            explicit Polynomial(std::vector<Complex> coefficients);
             Polynomial(const std::initializer_list<Complex>& coefficients);
             Polynomial(const std::initializer_list<T>& coefficients);
-            Polynomial(const Polynomial<T>& rhs);
-            Polynomial<T>& operator=(const Polynomial<T>& rhs);
 
-            Polynomial(size_t order);
+            // degree + 1 zero coefficients. It replaces the implicit Polynomial(std::size_t), where
+            // p{ 5 } was the constant 5 and p(5) was six zeros, and where any std::size_t in scope
+            // converted to a Polynomial. This is the one polynomial in the library that carries
+            // trailing zeros on purpose: it is a fixed-length accumulator, and its order is the
+            // degree it was asked for rather than the degree of the zero polynomial.
+            [[nodiscard]] static Polynomial<T> zeros(std::size_t degree);
             [[nodiscard]] Complex evaluateAt(Complex value) const;
             // The old name for evaluateAt. It evaluated the polynomial at a point and never solved
             // anything, which is the only reason it is being renamed; the body is unchanged, so the
@@ -98,8 +111,8 @@ namespace rtb {
             void removeHighOrderZeroCoefficients();
             void updateOrderAndSize();
             std::vector<Complex> coefficients_;
-            size_t order_;
-            size_t size_;
+            std::size_t order_;
+            std::size_t size_;
         };
 
         // Declared at namespace scope as well as befriended above, because a friend declaration may
@@ -109,6 +122,22 @@ namespace rtb {
 
         template <std::floating_point T = double>
         Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2);
+
+        // The rule of zero. The hand-written copy constructor and copy assignment that used to sit
+        // in this class did exactly what the compiler would have written, and declaring them
+        // suppressed the implicit move operations, so every Polynomial returned by value -- every
+        // multiply, every add, every TransferFunction member -- copied its coefficient vector.
+        // Deleting them is only worth something while the moves stay noexcept: a throwing move
+        // sends std::vector back to copying its elements when it grows.
+        //
+        // Below the declarations above and not next to the class, because a static_assert on
+        // Polynomial<double> instantiates it, which instantiates its friend declarations of multiply
+        // and add; GCC 11.4 then refuses the default template argument on the redeclaration that
+        // follows ("may not have default template arguments"), while MSVC accepts it.
+        static_assert(std::is_nothrow_move_constructible_v<Polynomial<double>>);
+        static_assert(std::is_nothrow_move_assignable_v<Polynomial<double>>);
+        static_assert(std::is_nothrow_move_constructible_v<Polynomial<float>>);
+        static_assert(std::is_nothrow_move_assignable_v<Polynomial<float>>);
     }// namespace filter
 
     // The pre-1.0 spelling of the names above. DeprecatedNamespace.h says why the attribute is

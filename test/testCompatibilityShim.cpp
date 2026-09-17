@@ -84,11 +84,27 @@ namespace {
         failed |= checkClose(threeArgument.getSamplingFrequency(), 50.0, 0.0,
                              "rtb::Filter::TransferFunction<>(b, a, fs) keeps the sampling frequency");
 
-        // Polynomial from a vector of complex, which cometa_middleware builds its high-pass from.
-        const std::vector<std::complex<double>> complexCoefficients{ 0.9565, -1.9131, 0.9565 };
-        rtb::Filter::Polynomial<double> fromComplex(complexCoefficients);
+        // Polynomial from a vector of complex, which cometa_middleware builds its high-pass from,
+        // and then the transfer function it builds out of the pair -- both the polynomial spelling
+        // it uses and the coefficient-vector spelling, which has to work for complex vectors too.
+        const std::vector<std::complex<double>> complexNumerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<std::complex<double>> complexDenominator{ 1.0, -1.9112, 0.9150 };
+        rtb::Filter::Polynomial<double> fromComplex(complexNumerator);
+        rtb::Filter::Polynomial<double> complexDenominatorPolynomial(complexDenominator);
         failed |= check(fromComplex.getSize() == 3,
                         "rtb::Filter::Polynomial<double> takes a vector of complex");
+        rtb::Filter::TransferFunction<double> fromComplexPolynomials(fromComplex,
+                                                                     complexDenominatorPolynomial, 2000.0);
+        rtb::Filter::TransferFunction<double> fromComplexVectors(complexNumerator,
+                                                                 complexDenominator, 2000.0);
+        failed |= checkClose(fromComplexPolynomials.getSamplingFrequency(), 2000.0, 0.0,
+                             "TransferFunction<double>(bPolynomial, aPolynomial, fs) still compiles");
+        failed |= checkClose(fromComplexVectors.getNumeratorCoefficient(1).real(),
+                             fromComplexPolynomials.getNumeratorCoefficient(1).real(), 0.0,
+                             "and TransferFunction<double>(bVector, aVector, fs) gives the same coefficients");
+        rtb::Filter::TransferFunction<double> fromComplexVectorsNoRate(complexNumerator, complexDenominator);
+        failed |= check(fromComplexVectorsNoRate.getSamplingFrequency() == 0.0,
+                        "the two-argument complex-vector spelling leaves the sampling frequency at zero");
 
         // Default construction and then setTransferFunction: the biospine_ws pattern.
         rtb::Filter::Filter<double> lateInitialised;
@@ -151,6 +167,24 @@ namespace {
                              "rtb::Filter::multiply<double> convolves the coefficients");
         failed |= checkClose(sum.getCoefficient(0).real(), 2.0, 0.0,
                              "rtb::Filter::add<double> adds them");
+
+        // A braced initialiser list where a Polynomial is expected: the pre-1.0 demo's scalar
+        // multiply, and its complex counterpart. Polynomial's VECTOR constructors are explicit now,
+        // and these spellings depend on the initializer-list ones staying implicit.
+        const rtb::Filter::Polynomial<double> doubled(rtb::Filter::multiply<double>(p1, { 2.0 }));
+        const rtb::Filter::Polynomial<double> rotated(
+            rtb::Filter::multiply<double>(p1, { std::complex<double>(2.0, 2.0) }));
+        failed |= checkClose(doubled.getCoefficient(1).real(), 4.0, 0.0,
+                             "multiply<double>(p, { 2 }) still scales the coefficients");
+        failed |= checkClose(rotated.getCoefficient(1).imag(), 4.0, 0.0,
+                             "and multiply<double>(p, { Complex(2, 2) }) still rotates them");
+
+        // TransferFunction<double>({ { 1, 2 } }, p): a braced list on one side and a Polynomial on
+        // the other, which is the demo's (1 + 2i)/p2. The coefficient-vector constructors must not
+        // make this ambiguous.
+        const rtb::Filter::TransferFunction<double> fromBracedNumerator({ { 1.0, 2.0 } }, p1);
+        failed |= checkClose(fromBracedNumerator.getNumeratorCoefficient(0).imag(), 2.0, 0.0,
+                             "TransferFunction<double>({ { 1, 2 } }, p) keeps the imaginary part");
 
         // The enum was public API even though nothing in the survey names it.
         const rtb::Filter::Type lowPass{ rtb::Filter::Type::LowPass };

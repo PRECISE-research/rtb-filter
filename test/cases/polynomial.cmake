@@ -7,6 +7,10 @@ filter_add_test_suite(testPolynomial
             rejectsEmptyCoefficients
             multiplyMatchesConvolve
             multiplyByZeroPolynomial
+            addIsCommutative
+            addToNegation
             streamsEveryCoefficient
             trimsTrailingZeros
-            keepsPastedMatlabCoefficients)
+            keepsPastedMatlabCoefficients
+            zerosFactory
+            followsTheRuleOfZero)

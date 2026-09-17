@@ -16,6 +16,7 @@
 // The oracle is numpy, or an identity that holds for every polynomial, never the library: a golden
 // taken from the code under test would only say that it has not changed, not that it is right.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -27,6 +28,8 @@
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "rtb/Filter/Polynomial.h"
@@ -288,6 +291,85 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runAddIsCommutative() {
+        bool failed{ false };
+        // add fills one vector from two of different lengths, and every other assertion on it in
+        // the tree adds two polynomials of the SAME length -- the one case in which its two loops
+        // are interchangeable, so none of them can see a mistake in either bound. Measured: a
+        // second loop bounded by min(size) rather than by p2's size returns { 2 } for
+        // add({ 1 }, { 1, 2, 3 }) and the whole suite stays green.
+        //
+        // The oracle is the defining identity of addition, (p + q)(z) = p(z) + q(z), taken off the
+        // real axis, together with coefficients written out by hand.
+        const Polynomial<double> shorter({ 1.0 });
+        const Polynomial<double> longer({ 1.0, 2.0, 3.0 });
+
+        const Polynomial<double> shortFirst(add<double>(shorter, longer));
+        const Polynomial<double> longFirst(add<double>(longer, shorter));
+        failed |= check(shortFirst.getSize() == 3,
+                        "a constant plus a quadratic keeps all three coefficients, got "
+                            + std::to_string(shortFirst.getSize()));
+        failed |= check(longFirst.getSize() == 3,
+                        "whichever way round the two are written, got "
+                            + std::to_string(longFirst.getSize()));
+        const double want[]{ 2.0, 2.0, 3.0 };
+        for (std::size_t i = 0; i < 3; ++i) {
+            failed |= checkClose(shortFirst.getCoefficient(i).real(), want[i], 0.0,
+                                 "coefficient " + std::to_string(i) + " of { 1 } + { 1, 2, 3 }");
+            failed |= check(longFirst.getCoefficient(i) == shortFirst.getCoefficient(i),
+                            "and add commutes at coefficient " + std::to_string(i));
+        }
+
+        // Unequal the other way round, and with zeros inside the longer one, so that neither loop
+        // is the one that happens to cover the whole answer.
+        const Polynomial<double> twoTerms({ 2.0, -1.0 });
+        const Polynomial<double> fourTerms({ 5.0, 0.0, 0.0, 7.0 });
+        const Polynomial<double> sum(add<double>(twoTerms, fourTerms));
+        failed |= check(sum.getSize() == 4,
+                        "{ 2, -1 } + { 5, 0, 0, 7 } has four coefficients, got "
+                            + std::to_string(sum.getSize()));
+        for (const Complex& z : { Complex(0.5, 0.25), Complex(-1.3, 0.0), Complex(0.0, 2.0) }) {
+            // Relative to the size of the answer: the two sides sum the same terms in different
+            // orders, so the difference is a fraction of an ulp of the result and not of 1.
+            const Complex separately{ twoTerms.evaluateAt(z) + fourTerms.evaluateAt(z) };
+            const double tolerance{ 1e-15 * std::max(1.0, std::abs(separately)) };
+            failed |= checkClose(std::abs(sum.evaluateAt(z) - separately), 0.0, tolerance,
+                                 "and (p + q)(z) is p(z) + q(z) at z = " + describe(z));
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runAddToNegation() {
+        bool failed{ false };
+        // p + (-p) is the zero polynomial, which is ONE coefficient: this pins add against the
+        // trimming rule as well as against itself, and it is the only assertion in the suite that
+        // reaches add through a result whose length is not either operand's.
+        const Polynomial<double> p({ 1.0, -2.0, 3.0, 4.0 });
+        const Polynomial<double> negated(multiply<double>(p, { -1.0 }));
+        const Polynomial<double> zero(add<double>(p, negated));
+        failed |= check(zero.getSize() == 1 && zero.getOrder() == 0,
+                        "p + (-p) collapses to one coefficient of order 0, got size "
+                            + std::to_string(zero.getSize()) + " order " + std::to_string(zero.getOrder()));
+        failed |= checkClose(std::abs(zero.getCoefficient(0)), 0.0, 0.0,
+                             "and that coefficient is exactly zero");
+        for (const Complex& z : { Complex(1.0, 0.0), Complex(0.0, -1.0), Complex(2.5, 1.5) }) {
+            failed |= checkClose(std::abs(zero.evaluateAt(z)), 0.0, 0.0,
+                                 "and it is zero at z = " + describe(z));
+        }
+
+        // Adding that zero polynomial back to p leaves p, which is again an addition of two
+        // different lengths -- 1 and 4 -- with the short one on the left.
+        const Polynomial<double> unchanged(add<double>(zero, p));
+        failed |= check(unchanged.getSize() == p.getSize(),
+                        "adding the zero polynomial to p keeps p's four coefficients, got "
+                            + std::to_string(unchanged.getSize()));
+        for (std::size_t i = 0; i < p.getSize() && i < unchanged.getSize(); ++i) {
+            failed |= check(unchanged.getCoefficient(i) == p.getCoefficient(i),
+                            "and coefficient " + std::to_string(i) + " is untouched");
+        }
+        return failed ? 1 : 0;
+    }
+
     int runStreamsEveryCoefficient() {
         bool failed{ false };
         // One coefficient, two, and complex ones: the separator is the part an index loop gets right
@@ -466,6 +548,98 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    int runZerosFactory() {
+        bool failed{ false };
+        // Polynomial::zeros(degree) replaces the implicit Polynomial(std::size_t). It keeps its
+        // zeros, which no other polynomial in the library does, because it is a fixed-length
+        // accumulator: handing degree + 1 zeros to a constructor would trim them back to one.
+        const Polynomial<double> constant(Polynomial<double>::zeros(0));
+        failed |= check(constant.getSize() == 1 && constant.getOrder() == 0,
+                        "zeros(0) is one zero coefficient");
+
+        const Polynomial<double> cubic(Polynomial<double>::zeros(3));
+        failed |= check(cubic.getSize() == 4 && cubic.getOrder() == 3,
+                        "zeros(3) has 4 coefficients and reports order 3, got size "
+                            + std::to_string(cubic.getSize()));
+        for (std::size_t i = 0; i < cubic.getSize(); ++i) {
+            failed |= check(cubic.getCoefficient(i) == Complex(0.0, 0.0),
+                            "zeros(3) coefficient " + std::to_string(i) + " is zero");
+        }
+        failed |= checkClose(std::abs(cubic.evaluateAt(Complex(3.0, -2.0))), 0.0, 0.0,
+                             "and it is zero everywhere");
+
+        // The trap the named factory closes. p{ 5 } is the constant 5; p(5) used to be six zero
+        // coefficients, and the two spellings differ by two characters.
+        const Polynomial<double> five({ 5.0 });
+        failed |= checkClose(five.evaluateAt(Complex(0.0, 0.0)).real(), 5.0, 0.0,
+                             "Polynomial<double>{ 5.0 } is still the constant 5");
+        return failed ? 1 : 0;
+    }
+
+    // Compile-time half of the rule-of-zero case. A static_assert inside the case body would be
+    // just as good a check, but stating them here as well means the file does not build at all if
+    // one of them stops holding, which is the point of a compile-time assertion.
+    static_assert(std::is_nothrow_move_constructible_v<Polynomial<double>>);
+    static_assert(std::is_nothrow_move_assignable_v<Polynomial<double>>);
+    static_assert(std::is_nothrow_move_constructible_v<Polynomial<float>>);
+    static_assert(std::is_nothrow_move_assignable_v<Polynomial<float>>);
+    // Constructible from a coefficient vector, but never implicitly converted from one.
+    static_assert(std::is_constructible_v<Polynomial<double>, std::vector<double>>);
+    static_assert(!std::is_convertible_v<std::vector<double>, Polynomial<double>>);
+    static_assert(std::is_constructible_v<Polynomial<double>, std::vector<Complex>>);
+    static_assert(!std::is_convertible_v<std::vector<Complex>, Polynomial<double>>);
+    // The initializer-list constructors stay implicit: the surveyed call sites need them.
+    static_assert(std::is_convertible_v<std::initializer_list<double>, Polynomial<double>>);
+    static_assert(std::is_convertible_v<std::initializer_list<Complex>, Polynomial<double>>);
+    // And the degree constructor is gone, so a size no longer converts to a polynomial.
+    static_assert(!std::is_constructible_v<Polynomial<double>, std::size_t>);
+
+    int runFollowsTheRuleOfZero() {
+        bool failed{ false };
+        // The hand-written copy constructor and copy assignment suppressed the implicit moves, so
+        // every polynomial returned by value copied its coefficients. What has to survive deleting
+        // them: the moves exist and cannot throw, and copying is still a copy and not a share.
+        failed |= check(std::is_nothrow_move_constructible_v<Polynomial<double>>,
+                        "Polynomial<double> is nothrow move constructible");
+        failed |= check(std::is_nothrow_move_assignable_v<Polynomial<double>>,
+                        "and nothrow move assignable");
+        failed |= check(std::is_copy_constructible_v<Polynomial<double>>
+                            && std::is_copy_assignable_v<Polynomial<double>>,
+                        "and still copyable");
+        failed |= check(!std::is_convertible_v<std::vector<double>, Polynomial<double>>
+                            && !std::is_convertible_v<std::vector<Complex>, Polynomial<double>>,
+                        "a coefficient vector does not convert to a Polynomial on its own");
+        failed |= check(std::is_convertible_v<std::initializer_list<double>, Polynomial<double>>,
+                        "but a braced list still does");
+        failed |= check(!std::is_constructible_v<Polynomial<double>, std::size_t>,
+                        "and a std::size_t does not build one at all");
+
+        // Deep, not shared: divideByScalar on the original must leave the copy where it was. A
+        // defaulted copy of a std::vector member gives this, and so did the hand-written one; the
+        // case is here so that a future "optimisation" to a shared representation fails loudly.
+        Polynomial<double> original({ 2.0, 4.0, 8.0 });
+        const Polynomial<double> copied(original);
+        Polynomial<double> assigned({ 1.0 });
+        assigned = original;
+        original.divideByScalar(Complex(2.0, 0.0));
+        failed |= checkClose(original.getCoefficient(2).real(), 4.0, 0.0,
+                             "the original was divided by 2");
+        failed |= checkClose(copied.getCoefficient(2).real(), 8.0, 0.0,
+                             "the copy kept its own coefficients");
+        failed |= checkClose(assigned.getCoefficient(2).real(), 8.0, 0.0,
+                             "and so did the assigned-to polynomial");
+
+        // A move leaves a polynomial that is still a polynomial, because the coefficients came from
+        // the source rather than being shared with it.
+        Polynomial<double> source({ 1.0, 2.0, 3.0 });
+        const Polynomial<double> moved(std::move(source));
+        failed |= check(moved.getSize() == 3, "a moved-to polynomial has the source's coefficients");
+        failed |= checkClose(moved.evaluateAt(Complex(2.0, 0.0)).real(), 17.0, 0.0,
+                             "and 1 + 2z + 3z^2 at z = 2 is 17");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -479,9 +653,13 @@ namespace {
         { "rejectsEmptyCoefficients", &runRejectsEmptyCoefficients },
         { "multiplyMatchesConvolve", &runMultiplyMatchesConvolve },
         { "multiplyByZeroPolynomial", &runMultiplyByZeroPolynomial },
+        { "addIsCommutative", &runAddIsCommutative },
+        { "addToNegation", &runAddToNegation },
         { "streamsEveryCoefficient", &runStreamsEveryCoefficient },
         { "trimsTrailingZeros", &runTrimsTrailingZeros },
         { "keepsPastedMatlabCoefficients", &runKeepsPastedMatlabCoefficients },
+        { "zerosFactory", &runZerosFactory },
+        { "followsTheRuleOfZero", &runFollowsTheRuleOfZero },
     };
 
     int usage(const char* program) {

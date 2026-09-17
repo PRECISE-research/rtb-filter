@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <ostream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "Polynomial.h"
@@ -30,8 +31,8 @@ namespace rtb {
     namespace filter {
 
         template <std::floating_point T>
-        Polynomial<T>::Polynomial(const std::vector<Complex>& coefficients) :
-            coefficients_(coefficients) {
+        Polynomial<T>::Polynomial(std::vector<Complex> coefficients) :
+            coefficients_(std::move(coefficients)) {
 
             initialise();
         }
@@ -59,21 +60,6 @@ namespace rtb {
                 coefficients_.push_back(c);
 
             initialise();
-        }
-
-        template <std::floating_point T>
-        Polynomial<T>::Polynomial(const Polynomial<T>& rhs) :
-            coefficients_(rhs.coefficients_),
-            order_(rhs.order_),
-            size_(rhs.size_) { }
-
-        template <std::floating_point T>
-        Polynomial<T>& Polynomial<T>::operator=(const Polynomial<T>& rhs)  {
-
-            coefficients_ = rhs.coefficients_;
-            order_ = rhs.order_;
-            size_ = rhs.size_;
-            return *this;
         }
 
         // A polynomial with no coefficients is not a polynomial, and the class had no way of saying
@@ -116,8 +102,16 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        Polynomial<T>::Polynomial(size_t order) :
-            coefficients_(order + 1, .0), order_(order), size_(order + 1) { }
+        Polynomial<T> Polynomial<T>::zeros(std::size_t degree) {
+
+            // Built through the vector constructor and then widened, rather than by handing that
+            // constructor degree + 1 zeros: it would trim every one of them back to a single zero,
+            // which is the right answer for a polynomial and the wrong one for an accumulator.
+            Polynomial<T> result(std::vector<Complex>{ Complex{ 0 } });
+            result.coefficients_.assign(degree + 1, Complex{ 0 });
+            result.updateOrderAndSize();
+            return result;
+        }
 
         template <std::floating_point T>
         std::size_t Polynomial<T>::getOrder() const noexcept {
@@ -134,15 +128,17 @@ namespace rtb {
         template <std::floating_point T>
         Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2) {
 
-            Polynomial<T> result(std::max(p1.getOrder(), p2.getOrder()));
-            for (unsigned i{ 0 }; i < result.getSize(); ++i) {
-                if (i < p1.getSize())
-                    result.coefficients_.at(i) += p1.coefficients_.at(i);
-                if (i < p2.getSize())
-                    result.coefficients_.at(i) += p2.coefficients_.at(i);
-            }
-            result.removeHighOrderZeroCoefficients();
-            return result;
+            typedef typename Polynomial<T>::Complex Complex;
+
+            // One correctly sized vector, filled in the order the previous form filled it -- p1's
+            // coefficient and then p2's, at each index -- so no sum is reassociated and no bit moves.
+            std::vector<Complex> sum(std::max(p1.getSize(), p2.getSize()), Complex{ 0 });
+            for (std::size_t i{ 0 }; i < p1.getSize(); ++i)
+                sum.at(i) += p1.coefficients_.at(i);
+            for (std::size_t i{ 0 }; i < p2.getSize(); ++i)
+                sum.at(i) += p2.coefficients_.at(i);
+
+            return Polynomial<T>(std::move(sum));
         }
 
         template <std::floating_point T>
@@ -164,7 +160,7 @@ namespace rtb {
                 for (std::size_t j{ 0 }; j < p2.getSize(); ++j)
                     product.at(i + j) += p1.coefficients_.at(i)*p2.coefficients_.at(j);
 
-            return Polynomial<T>(product);
+            return Polynomial<T>(std::move(product));
         }
 
         template <std::floating_point T>
