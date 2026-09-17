@@ -7,6 +7,7 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
                    rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
                    rtb/Filter/Polynomial.h
+                   rtb/Filter/SosFilter.h
                    rtb/Filter/StateSpaceFilter.h
                    rtb/Filter/TransferFunction.h
                    rtb/Filter/Types.h)
@@ -15,6 +16,7 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
 # generator tries to compile them on their own.
 set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/DirectFormFilter.tpp
                                    rtb/Filter/Polynomial.tpp
+                                   rtb/Filter/SosFilter.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/TransferFunction.tpp)
 

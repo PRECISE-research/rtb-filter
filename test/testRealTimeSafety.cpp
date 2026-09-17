@@ -35,18 +35,24 @@
 #include <cstring>
 #include <iostream>
 #include <new>
+#include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #ifdef _MSC_VER
 #include <malloc.h>
 #endif
 
+#include "rtb/Filter/Biquad.h"
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/DirectFormFilter.h"
 #include "rtb/Filter/Polynomial.h"
+#include "rtb/Filter/SosFilter.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
+#include "rtb/Filter/Types.h"
 #include "support/Check.h"
 
 namespace {
@@ -194,6 +200,117 @@ namespace {
                   << ", deallocations " << deallocationCount << std::endl;
     }
 
+    // The rest of the real-time contract, checked at compile time rather than counted. A hot method
+    // that stopped being noexcept would still allocate nothing and still pass the counting cases
+    // below, and a Biquad that grew a third state word or a vtable would still filter correctly.
+    // The last assertion is the other direction: set-up is NOT noexcept, so these are statements
+    // about particular functions and not about a compiler that marks everything noexcept.
+    static_assert(noexcept(std::declval<Biquad<double>&>().filter(1.0)));
+    static_assert(noexcept(std::declval<Biquad<double>&>().process(std::span<const double>(),
+                                                                  std::span<double>())));
+    static_assert(noexcept(std::declval<Biquad<double>&>().resetState()));
+    static_assert(noexcept(std::declval<Biquad<double>&>().resetState(1.0)));
+    static_assert(noexcept(std::declval<const Biquad<double>&>().getResponseAt(0.0)));
+    static_assert(noexcept(std::declval<SosFilter<double>&>().filter(1.0)));
+    static_assert(noexcept(std::declval<SosFilter<double>&>().process(std::span<const double>(),
+                                                                     std::span<double>())));
+    static_assert(noexcept(std::declval<SosFilter<double>&>().process(std::span<double>())));
+    static_assert(noexcept(std::declval<SosFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<SosFilter<double>&>().resetState(1.0)));
+    static_assert(noexcept(std::declval<const SosFilter<double>&>().getResponseAt(0.0)));
+    static_assert(noexcept(std::declval<const SosFilter<double>&>().isLastInputFinite()));
+    static_assert(!noexcept(std::declval<SosFilter<double>&>().setParameters(
+        std::declval<const SosParameters<double>&>())));
+    static_assert(std::is_trivially_copyable_v<Biquad<double>> && std::is_trivially_copyable_v<Biquad<float>>);
+    static_assert(sizeof(Biquad<double>) == 56 && sizeof(Biquad<float>) == 28);
+
+    // A second-order Butterworth low-pass at 6 Hz and 1000 Hz, repeated. Built here from the
+    // bilinear transform rather than taken from a designer, because what this file measures is
+    // allocation and not coefficients.
+    [[nodiscard]] SosParameters<double> lowPassDesign(std::size_t sectionCount) {
+        const double angle = std::tan(3.14159265358979323846 * 6.0 / 1000.0);
+        const double norm = 1.0 / (1.0 + std::sqrt(2.0) * angle + angle * angle);
+        BiquadCoefficients<double> section;
+        section.b0 = angle * angle * norm;
+        section.b1 = 2.0 * angle * angle * norm;
+        section.b2 = section.b0;
+        section.a1 = 2.0 * (angle * angle - 1.0) * norm;
+        section.a2 = (1.0 - std::sqrt(2.0) * angle + angle * angle) * norm;
+
+        SosParameters<double> design;
+        design.sampleRateHz = 1000.0;
+        design.sections.assign(sectionCount, section);
+        return design;
+    }
+
+    int runSosFilterDoesNotAllocate() {
+        bool failed{ false };
+
+        Biquad<double> biquad(lowPassDesign(1).sections.front());
+        SosFilter<double> cascade(lowPassDesign(4));
+        SosFilter<double> blockwise(lowPassDesign(4));
+        const std::vector<double> input(makeInput());
+
+        // The caller owns the output buffer, which is the whole point of the block API: it is the
+        // form that can be used from a thread that must not touch the heap. Allocated here, before
+        // the counter is read.
+        constexpr std::size_t blockSize = 64;
+        std::vector<double> block(blockSize);
+        std::vector<double> output(blockSize);
+
+        for (std::size_t i = 0; i < 16; ++i) {
+            biquad.filter(input[i]);
+            cascade.filter(input[i]);
+        }
+        blockwise.process(std::span<const double>(block), std::span<double>(output));
+        blockwise.process(std::span<double>(block));
+        cascade.resetState();
+        cascade.resetState(1.0);
+        static_cast<void>(cascade.getResponseAt(0.1));
+        warmUp("a Biquad and two four-section SosFilters");
+
+        const std::size_t allocationsBefore = allocationCount;
+        const std::size_t deallocationsBefore = deallocationCount;
+        double sum{ 0.0 };
+        for (std::size_t i = 0; i < callCount; ++i) {
+            const double x = input[i % inputPeriod];
+            sum += biquad.filter(x);
+            sum += cascade.filter(x);
+        }
+        for (std::size_t i = 0; i < callCount; ++i) {
+            block[i % blockSize] = input[i % inputPeriod];
+            blockwise.process(std::span<const double>(block), std::span<double>(output));
+            sum += output[0];
+        }
+        // The rest of the noexcept surface, counted in the same window: an allocation in the
+        // in-place block form, in either reset or in getResponseAt is exactly as fatal on a control
+        // thread as one in filter(), and none of them is reached by the two loops above.
+        for (std::size_t i = 0; i < callCount; ++i) {
+            block[i % blockSize] = input[i % inputPeriod];
+            blockwise.process(std::span<double>(block));
+            sum += block[0];
+            cascade.resetState();
+            cascade.resetState(input[i % inputPeriod]);
+            sum += cascade.getResponseAt(0.01 * static_cast<double>(i % 100)).real();
+        }
+        const std::size_t allocations = allocationCount - allocationsBefore;
+        const std::size_t deallocations = deallocationCount - deallocationsBefore;
+
+        std::cout << "\t" << callCount << " calls each of Biquad::filter, SosFilter::filter, both "
+                  << "SosFilter::process overloads over " << blockSize
+                  << "-sample blocks, both resetState overloads and getResponseAt, checksum "
+                  << atFullPrecision(sum) << std::endl;
+        failed |= check(allocations == 0,
+                        "Biquad::filter, SosFilter::filter, both process overloads, both resetState "
+                        "overloads and getResponseAt allocate nothing across "
+                            + std::to_string(7 * callCount) + " calls, measured "
+                            + std::to_string(allocations));
+        failed |= check(deallocations == 0,
+                        "and free nothing either, measured " + std::to_string(deallocations));
+        failed |= check(cascade.isLastInputFinite(), "and the cascade saw only finite samples");
+        return failed ? 1 : 0;
+    }
+
     int runFilterDoesNotAllocate() {
         bool failed{ false };
 
@@ -303,6 +420,22 @@ namespace {
         TransferFunction<double> another(butter<double>(6, 6.0, 1000.0));
         const std::size_t designAllocations = allocationCount - beforeDesign;
 
+        const std::size_t beforeCascade = allocationCount;
+        SosFilter<double> cascade(lowPassDesign(4));
+        const std::size_t cascadeAllocations = allocationCount - beforeCascade;
+
+        SosFilter<double> reusedCascade;
+        const std::size_t beforeCascadeSet = allocationCount;
+        reusedCascade.setParameters(lowPassDesign(4));
+        const std::size_t cascadeSetAllocations = allocationCount - beforeCascadeSet;
+
+        std::cout << "\tmeasured: constructing a SosFilter " << cascadeAllocations
+                  << " allocations, SosFilter::setParameters " << cascadeSetAllocations
+                  << ", sections " << cascade.getSectionCount() << std::endl;
+        failed |= check(cascadeAllocations > 0, "constructing a SosFilter allocates");
+        failed |= check(cascadeSetAllocations > 0,
+                        "and so does SosFilter::setParameters, which is why it is not in the sample loop");
+
         std::cout << "\tmeasured: constructing a DirectFormFilter " << constructionAllocations
                   << " allocations, setTransferFunction " << setAllocations << ", butter(6) "
                   << designAllocations << ", denominator size " << another.getDenominatorSize()
@@ -321,6 +454,7 @@ namespace {
 
     constexpr Case cases[]{
         { "filterDoesNotAllocate", &runFilterDoesNotAllocate },
+        { "sosFilterDoesNotAllocate", &runSosFilterDoesNotAllocate },
         { "stateSpaceFilterDoesNotAllocate", &runStateSpaceFilterDoesNotAllocate },
         { "setupDoesAllocate", &runSetupDoesAllocate },
     };

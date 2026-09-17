@@ -36,15 +36,19 @@
 #include <cstddef>
 #include <cstring>
 #include <iostream>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "rtb/Filter/Biquad.h"
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/DirectFormFilter.h"
 #include "rtb/Filter/Polynomial.h"
+#include "rtb/Filter/SosFilter.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
+#include "rtb/Filter/Types.h"
 #include "support/Check.h"
 
 // The four-argument resetState ignores all four of its arguments and resets to zero instead, which
@@ -71,6 +75,10 @@
 
 namespace rtb {
     namespace filter {
+        template class Biquad<double>;
+        template class Biquad<float>;
+        template class SosFilter<double>;
+        template class SosFilter<float>;
         template class Polynomial<double>;
         template class Polynomial<float>;
         template class TransferFunction<double>;
@@ -209,6 +217,72 @@ namespace {
         failed |= checkCloseRel(last, static_cast<double>(filtered.back()), coefficientTolerance,
                                 "and sample by sample gives the same answer as pass" + suffix);
 
+        // Types, Biquad and SosFilter: the vocabulary struct, the atom and the cascade for this
+        // sample type. The design is a second-order low-pass built by hand from the same cutoff, so
+        // that the one thing asserted -- a constant in gives that constant out -- does not depend on
+        // a designer that has not been rewritten yet.
+        BiquadCoefficients<T> section;
+        {
+            const double angle = std::tan(pi * cutoffHz / sampleRateHz);
+            const double norm = 1.0 / (1.0 + std::sqrt(2.0) * angle + angle * angle);
+            section.b0 = static_cast<T>(angle * angle * norm);
+            section.b1 = static_cast<T>(2.0 * angle * angle * norm);
+            section.b2 = section.b0;
+            section.a1 = static_cast<T>(2.0 * (angle * angle - 1.0) * norm);
+            section.a2 = static_cast<T>((1.0 - std::sqrt(2.0) * angle + angle * angle) * norm);
+        }
+        failed |= check(isStable(section), "the hand-built second-order section is stable" + suffix);
+
+        Biquad<T> biquad(section);
+        Biquad<T> defaultBiquad;
+        defaultBiquad.setCoefficients(biquad.getCoefficients());
+        biquad.resetState(static_cast<T>(700));
+        failed |= checkCloseRel(static_cast<double>(biquad.filter(static_cast<T>(700))), 700.0, dcTolerance,
+                                "a seeded biquad passes a constant 700 straight through" + suffix);
+        std::vector<T> biquadBlock(constantInput);
+        defaultBiquad.resetState();
+        defaultBiquad.process(std::span<const T>(biquadBlock), std::span<T>(biquadBlock));
+        failed |= checkCloseRel(static_cast<double>(biquadBlock.back()), 700.0, dcTolerance,
+                                "and process gets there too" + suffix);
+        failed |= checkClose(std::abs(biquad.getResponseAt(0.0)), 1.0, dcTolerance,
+                             "and its response at DC is unity" + suffix);
+        failed |= check(std::isfinite(static_cast<double>(defaultBiquad.getState1()))
+                            && std::isfinite(static_cast<double>(defaultBiquad.getState2())),
+                        "and both state words are finite afterwards" + suffix);
+
+        SosParameters<T> cascadeParameters;
+        cascadeParameters.sampleRateHz = sampleRateHz;
+        cascadeParameters.sections.push_back(section);
+        cascadeParameters.sections.push_back(section);
+        failed |= check(isStable(cascadeParameters), "the two-section cascade is stable" + suffix);
+
+        SosFilter<T> sosFilter(cascadeParameters);
+        SosFilter<T> defaultSosFilter;
+        defaultSosFilter.setParameters(cascadeParameters);
+        failed |= check(sosFilter.getSectionCount() == 2, "the cascade holds two sections" + suffix);
+        failed |= checkClose(sosFilter.getSampleRateHz(), sampleRateHz, 0.0,
+                             "and carries its sample rate" + suffix);
+        failed |= check(sosFilter.getParameters().sections.size() == 2,
+                        "and hands its design back" + suffix);
+        failed |= check(sosFilter.getSections().size() == 2, "and its sections with it" + suffix);
+        sosFilter.resetState(static_cast<T>(700));
+        failed |= checkCloseRel(static_cast<double>(sosFilter.filter(static_cast<T>(700))), 700.0, dcTolerance,
+                                "a seeded cascade passes a constant 700 straight through" + suffix);
+        failed |= check(sosFilter.isLastInputFinite(), "and says its last input was finite" + suffix);
+        std::vector<T> cascadeBlock(constantInput);
+        defaultSosFilter.resetState();
+        defaultSosFilter.process(std::span<T>(cascadeBlock));
+        failed |= checkCloseRel(static_cast<double>(cascadeBlock.back()), 700.0, dcTolerance,
+                                "and the single-span process gets there too" + suffix);
+        const std::vector<T> cascadePassed(defaultSosFilter.pass(constantInput, InitialState::SteadyState));
+        failed |= checkCloseRel(static_cast<double>(cascadePassed.front()), 700.0, dcTolerance,
+                                "and a steady-state pass is settled from the first sample" + suffix);
+        failed |= checkClose(std::abs(sosFilter.getResponseAt(0.0)), 1.0, dcTolerance,
+                             "and the cascade response at DC is unity" + suffix);
+        const TransferFunction<T> expanded(sosFilter.toTransferFunction());
+        failed |= check(expanded.getDenominatorSize() == 5,
+                        "and expanding it gives a fourth-order denominator" + suffix);
+
         // StateSpaceFilter: both filter entry points, the three observers, pass and both resetState
         // overloads. The four-argument one ignores its arguments today; this only asserts that it
         // compiles and leaves a defined state behind, because pinning what it does would be
@@ -296,6 +370,33 @@ namespace {
         failed |= check(contains(stateSpaceText, "Current first derivative : "), "and the first derivative");
         failed |= check(contains(stateSpaceText, "Current second derivative : "), "and the second");
 
+        BiquadCoefficients<double> section{ 0.5, 0.25, 0.125, -0.5, 0.25 };
+        SosParameters<double> cascadeParameters;
+        cascadeParameters.sampleRateHz = 1000.0;
+        cascadeParameters.sections.push_back(section);
+        std::ostringstream typesStream;
+        typesStream << section << " | " << cascadeParameters;
+        const std::string typesText(typesStream.str());
+        failed |= check(contains(typesText, "b0=0.5"), "the section coefficients stream");
+        failed |= check(contains(typesText, "sampleRateHz=1000"), "and so do the cascade parameters");
+
+        Biquad<double> biquad(section);
+        biquad.filter(1.0);
+        std::ostringstream biquadStream;
+        biquadStream << biquad;
+        const std::string biquadText(biquadStream.str());
+        failed |= check(contains(biquadText, "Biquad b0=0.5"), "the biquad stream names its coefficients");
+        failed |= check(contains(biquadText, "s1="), "and its state");
+
+        SosFilter<double> sosFilter(cascadeParameters);
+        sosFilter.filter(1.0);
+        std::ostringstream sosStream;
+        sosStream << sosFilter;
+        const std::string sosText(sosStream.str());
+        failed |= check(contains(sosText, "SosFilter over"), "the cascade stream names the class");
+        failed |= check(contains(sosText, "state [0] s1="), "and the state of its one section");
+        failed |= check(contains(sosText, "lastInputFinite=true"), "and the non-finite flag");
+
         // The same four, instantiated for float, because a friend operator<< is a separate
         // specialisation for every sample type and only the one that is called gets compiled.
         Polynomial<float> floatPolynomial({ 1.0f, 2.0f, 3.0f });
@@ -304,14 +405,25 @@ namespace {
         floatFilter.filter(1.0f);
         StateSpaceFilter<float> floatStateSpace;
         floatStateSpace.filter(0.5f, 0.0, 6.0);
+        BiquadCoefficients<float> floatSection{ 0.5f, 0.25f, 0.125f, -0.5f, 0.25f };
+        SosParameters<float> floatCascadeParameters;
+        floatCascadeParameters.sampleRateHz = 1000.0;
+        floatCascadeParameters.sections.push_back(floatSection);
+        Biquad<float> floatBiquad(floatSection);
+        floatBiquad.filter(1.0f);
+        SosFilter<float> floatSosFilter(floatCascadeParameters);
+        floatSosFilter.filter(1.0f);
         std::ostringstream floatStream;
-        floatStream << floatPolynomial << floatDesign << floatFilter << floatStateSpace;
+        floatStream << floatPolynomial << floatDesign << floatFilter << floatStateSpace << floatSection
+                    << floatCascadeParameters << floatBiquad << floatSosFilter;
         const std::string floatText(floatStream.str());
         failed |= check(contains(floatText, "[("), "the float polynomial streams too");
         failed |= check(contains(floatText, "Num: ") && contains(floatText, "Den: "),
                         "and so does the float transfer function");
         failed |= check(contains(floatText, "State"), "and the float filter");
         failed |= check(contains(floatText, "Current value : 0.5"), "and the float state-space filter");
+        failed |= check(contains(floatText, "Biquad b0=0.5"), "and the float biquad");
+        failed |= check(contains(floatText, "SosFilter over"), "and the float cascade");
         return failed ? 1 : 0;
     }
 
@@ -334,6 +446,15 @@ namespace {
     template <typename T>
     concept CanInstantiateStateSpaceFilter = requires { typename StateSpaceFilter<T>; };
 
+    template <typename T>
+    concept CanInstantiateBiquad = requires { typename Biquad<T>; };
+
+    template <typename T>
+    concept CanInstantiateSosFilter = requires { typename SosFilter<T>; };
+
+    template <typename T>
+    concept CanInstantiateBiquadCoefficients = requires { typename BiquadCoefficients<T>; };
+
     // The free designers carry the same constraint, and a class type-id would not exercise them.
     template <typename T>
     concept CanDesignButterworth = requires { butter<T>(2u, 6.0, 1000.0); };
@@ -344,6 +465,10 @@ namespace {
     static_assert(CanInstantiateTransferFunction<double> && !CanInstantiateTransferFunction<int>);
     static_assert(CanInstantiateDirectFormFilter<double> && !CanInstantiateDirectFormFilter<int>);
     static_assert(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>);
+    static_assert(CanInstantiateBiquad<double> && CanInstantiateBiquad<float> && !CanInstantiateBiquad<int>);
+    static_assert(CanInstantiateSosFilter<double> && CanInstantiateSosFilter<float>
+                  && !CanInstantiateSosFilter<int>);
+    static_assert(CanInstantiateBiquadCoefficients<double> && !CanInstantiateBiquadCoefficients<int>);
     static_assert(CanDesignButterworth<double> && !CanDesignButterworth<int>);
 
     int runRejectsNonFloatingPointTypes() {
@@ -360,6 +485,14 @@ namespace {
                         "DirectFormFilter takes double and rejects int");
         failed |= check(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>,
                         "StateSpaceFilter takes double and rejects int");
+        failed |= check(CanInstantiateBiquad<double> && CanInstantiateBiquad<float>
+                            && !CanInstantiateBiquad<int>,
+                        "Biquad takes float and double and rejects int");
+        failed |= check(CanInstantiateSosFilter<double> && CanInstantiateSosFilter<float>
+                            && !CanInstantiateSosFilter<int>,
+                        "SosFilter takes float and double and rejects int");
+        failed |= check(CanInstantiateBiquadCoefficients<double> && !CanInstantiateBiquadCoefficients<int>,
+                        "and so does the coefficient struct they share");
         failed |= check(CanDesignButterworth<double> && !CanDesignButterworth<int>,
                         "butter designs for double and rejects int");
         return failed ? 1 : 0;
