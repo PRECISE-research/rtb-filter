@@ -20,12 +20,14 @@
 // over the sum of the denominator's, a transmission zero is a zero. Never this library's own
 // output: a golden taken from the code under test says only that it has not changed.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -40,6 +42,15 @@ using namespace rtb::test;
 namespace {
 
     typedef std::complex<double> Complex;
+
+    // The goldens store a complex vector as consecutive real, imaginary pairs.
+    [[nodiscard]] std::vector<Complex> fromInterleaved(const double* values, std::size_t count) {
+        std::vector<Complex> coefficients;
+        coefficients.reserve(count);
+        for (std::size_t i = 0; i < count; ++i)
+            coefficients.push_back(Complex(values[2 * i], values[2 * i + 1]));
+        return coefficients;
+    }
 
     [[nodiscard]] std::vector<double> asVector(const double* values, std::size_t count) {
         return std::vector<double>(values, values + count);
@@ -250,6 +261,191 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    // b = {1, 0.5j}, a = {1, -0.3 + 0.2j}. Complex coefficients are not conjugate-symmetric, so
+    // H(e^{-jw}) and H(e^{+jw}) are different numbers and the two conventions stop agreeing.
+    [[nodiscard]] TransferFunction<double> complexDesign() {
+        return TransferFunction<double>(
+            fromInterleaved(goldens::complexNumerator, goldens::complexNumeratorSize),
+            fromInterleaved(goldens::complexDenominator, goldens::complexDenominatorSize),
+            1000.0);
+    }
+
+    // The response is a point in the complex plane, so the distance between the two points relative
+    // to the size of the answer is what matters. Comparing the magnitude and the phase separately
+    // would demand thirteen digits of a phase that is only well determined where the magnitude is.
+    [[nodiscard]] double relativeDistance(Complex got, Complex want) {
+        const double scale = std::abs(want);
+        return (scale > 0.0) ? std::abs(got - want) / scale : std::abs(got - want);
+    }
+
+    int runResponseMatchesScipyReal() {
+        bool failed{ false };
+        // A real 4th-order Butterworth over the 32-point log grid. For real coefficients the two
+        // sign conventions give conjugate responses and therefore the same magnitude, so these
+        // numbers are exactly the ones that must NOT move: this case is the other half of
+        // legacyBehaviour.frequencyResponseSignConvention.
+        const TransferFunction<double> design(realDesign());
+        // One grid point out of 32 is skipped, and it is worth knowing why. At w = 3.1410 the
+        // golden magnitude is 1.2304309220784123e-21: the numerator {1.2e-7, 4.8e-7, 7.2e-7, 4.8e-7,
+        // 1.2e-7} evaluated near z = -1 is an alternating sum that cancels to nothing, so its
+        // relative error there is 100 % for any implementation. Both answers are a null, and that
+        // is what is asserted instead.
+        const double nullThreshold{ 1e-12 };
+        double worst{ 0.0 };
+        std::size_t compared{ 0 };
+        for (std::size_t i = 0; i < goldens::responseGridPointCount; ++i) {
+            const double radiansPerSample = goldens::responseGridRadiansPerSample[i];
+            const Complex got(design.getResponseAt(radiansPerSample));
+            if (goldens::realMagnitude[i] < nullThreshold) {
+                failed |= check(std::abs(got) < nullThreshold,
+                                "grid point " + std::to_string(i) + " is a null in both, got |H| = "
+                                    + atFullPrecision(std::abs(got)));
+                continue;
+            }
+            const Complex want(std::polar(goldens::realMagnitude[i], goldens::realPhaseRad[i]));
+            worst = std::max(worst, relativeDistance(got, want));
+            ++compared;
+        }
+        failed |= check(compared == goldens::responseGridPointCount - 1,
+                        "31 of the 32 grid points are compared against scipy");
+        // Worst measured 4.6e-10 relative, the same on MSVC 14.44 and GCC 11.4 and the same again
+        // from an independent Horner in numpy, so it is the coefficients and not the evaluation.
+        // A 4th-order Butterworth at 6 Hz for a 1 kHz rate has a denominator of
+        // {1, -3.918, 5.757, -3.761, 0.922} whose value near DC is 1e-7 of its largest term: nine
+        // digits go in the cancellation, whichever order the sum is taken in. That is the expanded
+        // direct form losing accuracy, which is why designs are cascaded as second-order sections;
+        // 1e-9 is above it and still four orders below any sign or convention error, which moves
+        // the phase by twice itself.
+        failed |= checkClose(worst, 0.0, 1e-9,
+                             "the real response agrees with scipy.signal.freqz over the grid, worst relative distance");
+
+        // The single point the goldens state separately, with the magnitude and the phase apart, so
+        // that a failure says which of the two moved.
+        failed |= checkCloseRel(std::abs(design.getResponseAt(goldens::counterExampleRadiansPerSample)),
+                                goldens::realMagnitudeAtCounterExample, 1e-10,
+                                "and |H| at 20 Hz agrees");
+        failed |= checkClose(design.getPhaseAt(goldens::counterExampleRadiansPerSample),
+                             goldens::realPhaseRadAtCounterExample, 1e-10,
+                             "and so does the phase, which keeps its sign");
+        return failed ? 1 : 0;
+    }
+
+    int runResponseMatchesScipyComplex() {
+        bool failed{ false };
+        // The case the sign convention was wrong for. With complex coefficients H(e^{-jw}) is not
+        // the conjugate of H(e^{+jw}), so evaluating at the wrong point and negating the phase
+        // afterwards no longer cancels: at exactly w = 2*pi*20/1000 the previous code returned
+        // |H| = 1.5234253 and a phase of -0.2536208 rad where scipy gives 1.5334738 and +0.1229965.
+        // Those two are a measurement of the previous code at that w, not of it at w = 0.12566.
+        const TransferFunction<double> design(complexDesign());
+        double worst{ 0.0 };
+        for (std::size_t i = 0; i < goldens::responseGridPointCount; ++i) {
+            const double radiansPerSample = goldens::responseGridRadiansPerSample[i];
+            const Complex want(std::polar(goldens::complexMagnitude[i], goldens::complexPhaseRad[i]));
+            worst = std::max(worst, relativeDistance(design.getResponseAt(radiansPerSample), want));
+        }
+        // Worst measured 2.9e-16 relative on MSVC 14.44 and on GCC 11.4: these are two-term
+        // polynomials, so there is almost nothing to accumulate.
+        failed |= checkClose(worst, 0.0, 1e-13,
+                             "the complex response agrees with scipy.signal.freqz over the grid, worst relative distance");
+
+        failed |= checkCloseRel(std::abs(design.getResponseAt(goldens::counterExampleRadiansPerSample)),
+                                goldens::complexMagnitudeAtCounterExample, 1e-13,
+                                "|H| at 20 Hz is scipy's 1.5334738 and not the previous 1.5234253");
+        failed |= checkClose(design.getPhaseAt(goldens::counterExampleRadiansPerSample),
+                             goldens::complexPhaseRadAtCounterExample, 1e-13,
+                             "and the phase is +0.1229965 rad and not -0.2536208");
+        failed |= check(design.getPhaseAt(goldens::counterExampleRadiansPerSample) > 0.0,
+                        "which is on the other side of zero");
+
+        // The decibel gain is the same response read differently, so it has to follow.
+        failed |= checkClose(design.getGainAt(goldens::counterExampleRadiansPerSample),
+                             20.0 * std::log10(goldens::complexMagnitudeAtCounterExample), 1e-12,
+                             "and the gain in decibels follows the magnitude");
+        return failed ? 1 : 0;
+    }
+
+    int runGetBodeThrowsWithoutSamplingFrequency() {
+        bool failed{ false };
+        // Without a sampling frequency the Bode grid has no points, and the loop simply produced
+        // none: the caller got three empty vectors and no reason. Most transfer functions built
+        // from pasted coefficients are in exactly that state.
+        const std::vector<double> numerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<double> denominator{ 1.0, -1.9112, 0.9150 };
+        const TransferFunction<double> unstated(numerator, denominator);
+        std::vector<double> xValues, gain, phase;
+
+        failed |= checkThrows([&]{ unstated.getBode(xValues, gain, phase); },
+                              "sampling frequency above 2 Hz",
+                              "getBode on a transfer function with no sampling frequency throws");
+        failed |= checkThrows([&]{ unstated.getBode(xValues, gain, phase); },
+                              "samplingFrequency=0",
+                              "and the message names the value");
+        TransferFunction<double> negative(numerator, denominator);
+        negative.setSamplingFrequency(-1000.0);
+        failed |= checkThrows([&]{ negative.getBode(xValues, gain, phase); },
+                              "samplingFrequency=-1000",
+                              "and a negative rate is refused by the same test");
+
+        // The rates the grid is empty for rather than the rates it is missing for. The loop runs
+        // i = 1 up to ceil(fs/2), so it produces nothing at all for any rate of 2 Hz or less, and
+        // a guard that only tested fs > 0 left those three returning three empty vectors and no
+        // reason -- the exact thing the guard exists to stop.
+        for (const double rate : { 2.0, 1.0, 0.5 }) {
+            TransferFunction<double> tooSlow(numerator, denominator);
+            tooSlow.setSamplingFrequency(rate);
+            failed |= checkThrows([&]{ tooSlow.getBode(xValues, gain, phase); },
+                                  "samplingFrequency=" + atFullPrecision(rate),
+                                  "fs = " + atFullPrecision(rate) + " has no grid point below Nyquist and throws");
+        }
+        // Just above the line there is a grid, and it has exactly the one point the rate allows.
+        TransferFunction<double> justAboveTwo(numerator, denominator);
+        justAboveTwo.setSamplingFrequency(2.5);
+        justAboveTwo.getBode(xValues, gain, phase);
+        failed |= check(xValues.size() == 1 && std::abs(xValues[0] - 1.0) == 0.0,
+                        "fs = 2.5 gives exactly one point, at 1 Hz, got "
+                            + std::to_string(xValues.size()));
+
+        // And bounded above, because the loop counts to ceil(fs/2) in an integer. Measured on the
+        // unguarded form, fs = 9e9 came back with 205032704 points from an undefined conversion.
+        TransferFunction<double> tooFast(numerator, denominator);
+        tooFast.setSamplingFrequency(9e9);
+        failed |= checkThrows([&]{ tooFast.getBode(xValues, gain, phase); },
+                              "samplingFrequency=9000000000",
+                              "a rate past the top of the grid throws rather than truncating");
+        TransferFunction<double> justOverTheTop(numerator, denominator);
+        justOverTheTop.setSamplingFrequency(1.000000001e9);
+        failed |= checkThrows([&]{ justOverTheTop.getBode(xValues, gain, phase); },
+                              "at most 1000000000 Hz",
+                              "and the line is at 1e9, named in the message");
+
+        // The positive half, and the reason the evaluation was folded into one call per point: the
+        // three vectors have to agree point by point with the observers they replaced. That is a
+        // comparison against this library rather than against scipy, and it is worth saying what
+        // makes it sound: getGainAt and getPhaseAt are themselves pinned against scipy.signal.freqz
+        // in responseMatchesScipyReal and responseMatchesScipyComplex, so what is checked here is
+        // only that getBode reads the same response the same way.
+        const TransferFunction<double> stated(numerator, denominator, 2000.0);
+        stated.getBode(xValues, gain, phase);
+        failed |= check(xValues.size() == 999 && gain.size() == 999 && phase.size() == 999,
+                        "getBode fills one point per hertz up to Nyquist, got "
+                            + std::to_string(xValues.size()));
+        double worstGain{ 0.0 };
+        double worstPhase{ 0.0 };
+        for (std::size_t i = 0; i < xValues.size(); ++i) {
+            // Spelled exactly as getBode spells it. "2*pi*i/fs" and "2*pi/fs*i" are the same
+            // number in algebra and differ in the last bits, which is enough to move the gain in
+            // the stopband by 4e-13 and make a zero-tolerance comparison fail for no reason.
+            const double radiansPerSample = 2 * std::numbers::pi / 2000.0 * xValues[i];
+            worstGain = std::max(worstGain, std::abs(gain[i] - stated.getGainAt(radiansPerSample)));
+            worstPhase = std::max(worstPhase, std::abs(phase[i] - stated.getPhaseAt(radiansPerSample)));
+        }
+        failed |= checkClose(worstGain, 0.0, 0.0, "and every gain is exactly getGainAt at that point");
+        failed |= checkClose(worstPhase, 0.0, 0.0, "and every phase is exactly getPhaseAt");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -261,6 +457,9 @@ namespace {
         { "rejectsNonFiniteCoefficients", &runRejectsNonFiniteCoefficients },
         { "multiplyPropagatesSamplingFrequency", &runMultiplyPropagatesSamplingFrequency },
         { "multiplyRejectsMismatchedSamplingFrequency", &runMultiplyRejectsMismatchedSamplingFrequency },
+        { "responseMatchesScipyReal", &runResponseMatchesScipyReal },
+        { "responseMatchesScipyComplex", &runResponseMatchesScipyComplex },
+        { "getBodeThrowsWithoutSamplingFrequency", &runGetBodeThrowsWithoutSamplingFrequency },
     };
 
     int usage(const char* program) {

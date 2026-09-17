@@ -4,4 +4,7 @@ filter_add_test_suite(testTransferFunction
             rejectsTinyLeadingDenominator
             rejectsNonFiniteCoefficients
             multiplyPropagatesSamplingFrequency
-            multiplyRejectsMismatchedSamplingFrequency)
+            multiplyRejectsMismatchedSamplingFrequency
+            responseMatchesScipyReal
+            responseMatchesScipyComplex
+            getBodeThrowsWithoutSamplingFrequency)

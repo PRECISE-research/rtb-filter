@@ -113,9 +113,15 @@ namespace rtb {
             // They keep their unsigned parameter so that no call site changes meaning.
             [[deprecated("use getDenominatorCoefficient")]] Complex a(unsigned i) const { return getDenominatorCoefficient(i); }
             [[deprecated("use getNumeratorCoefficient")]] Complex b(unsigned i) const { return getNumeratorCoefficient(i); }
-            // Not noexcept: both evaluate the polynomials through at().
-            [[nodiscard]] double getGainAt(double w) const;
-            [[nodiscard]] double getPhaseAt(double w) const;
+            // H(e^{jw}) itself, at an angle in radians per sample. Public, because the two
+            // observers below throw away most of it: a caller that wants both the gain and the
+            // phase, or the response as a complex number, had to ask for the same evaluation twice
+            // and then rebuild it. Biquad and SosFilter already spell it this way.
+            //
+            // Not noexcept: it evaluates the polynomials through at().
+            [[nodiscard]] Complex getResponseAt(double radiansPerSample) const;
+            [[nodiscard]] double getGainAt(double radiansPerSample) const;
+            [[nodiscard]] double getPhaseAt(double radiansPerSample) const;
             void getBode(std::vector<double>& xValues, std::vector<double>& gain, std::vector<double>& phase) const;
             [[nodiscard]] double getSamplingFrequency() const noexcept { return samplingFrequency_; }
             void setSamplingFrequency(double samplingFrequency) noexcept { samplingFrequency_ = samplingFrequency; }
@@ -135,7 +141,7 @@ namespace rtb {
             [[nodiscard]] static double combineSamplingFrequencies(double left, double right);
             static void requireFiniteCoefficients(const Polynomial<T>& polynomial, const char* which);
             [[nodiscard]] static std::string coefficientText(Complex value);
-            Complex getResponseAt(double w) const;
+            [[nodiscard]] static double decibels(Complex response);
             void normalize();
             double samplingFrequency_;
             Polynomial<T> numerator_, denominator_;

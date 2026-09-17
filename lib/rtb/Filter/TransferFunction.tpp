@@ -142,39 +142,89 @@ namespace rtb {
                                        combineSamplingFrequencies(samplingFrequency_, tf.samplingFrequency_));
         }
 
+        // Evaluated at z^-1 = exp(-jw), because that is what H(z) on the unit circle means once
+        // the coefficients are indexed by delay: H(e^{jw}) = sum_k b_k e^{-jwk} / sum_k a_k e^{-jwk}.
+        // The previous form evaluated the polynomials at exp(+jw) and getPhaseAt negated the answer
+        // afterwards -- two errors that cancel exactly for real coefficients, where H(e^{-jw}) is the
+        // conjugate of H(e^{+jw}), and do not cancel for complex ones. Measured on b = {1, 0.5j},
+        // a = {1, -0.3 + 0.2j} at exactly w = 2*pi*20/1000 = 0.12566370614359174: scipy.signal.freqz
+        // gives |H| = 1.5334738 and arg H = +0.1229965 rad, where the previous form returned
+        // 1.5234253 and -0.2536208. Both pairs were re-measured at that w rather than copied: the
+        // previous form's numbers are 1.5234260 and -0.2536187 at w = 0.12566, five decimal places,
+        // which is a different point on the circle.
+        //
+        // The point on the circle is formed once and handed to both polynomials. It used to be built
+        // twice per response, and getBode asked for the response four times per point.
         template <std::floating_point T>
-        typename TransferFunction<T>::Complex TransferFunction<T>::getResponseAt(double w) const {
+        typename TransferFunction<T>::Complex TransferFunction<T>::getResponseAt(double radiansPerSample) const {
 
-            // w is an angle in radians per sample and is always a double; the point it is turned
-            // into is a std::complex<T>. Spelling that conversion out is what lets T be float.
-            return numerator_.evaluateAt(std::exp(Complex(0, static_cast<T>(w))))
-                 / denominator_.evaluateAt(std::exp(Complex(0, static_cast<T>(w))));
+            // The angle is an angle in radians per sample and is always a double; the point it is
+            // turned into is a std::complex<T>. Spelling that conversion out is what lets T be
+            // float. cos and -sin rather than exp(Complex(0, -w)): the same two numbers, because
+            // exp of a purely imaginary argument is exactly (cos, sin), and no exponential.
+            const Complex zInverse(static_cast<T>(std::cos(radiansPerSample)),
+                                   static_cast<T>(-std::sin(radiansPerSample)));
+            return numerator_.evaluateAt(zInverse) / denominator_.evaluateAt(zInverse);
         }
 
         template <std::floating_point T>
-        double TransferFunction<T>::getGainAt(double w) const {
+        double TransferFunction<T>::decibels(Complex response) {
 
-            return 20 * std::log10(std::abs(getResponseAt(w)));
+            return 20 * std::log10(static_cast<double>(std::abs(response)));
         }
 
         template <std::floating_point T>
-        double TransferFunction<T>::getPhaseAt(double w) const {
+        double TransferFunction<T>::getGainAt(double radiansPerSample) const {
 
-            return -std::arg<T>(getResponseAt(w));
+            return decibels(getResponseAt(radiansPerSample));
+        }
+
+        template <std::floating_point T>
+        double TransferFunction<T>::getPhaseAt(double radiansPerSample) const {
+
+            // No negation. It was there to undo the sign of the exponent above, and with the
+            // exponent right there is nothing to undo.
+            return static_cast<double>(std::arg(getResponseAt(radiansPerSample)));
         }
 
         template <std::floating_point T>
         void TransferFunction<T>::getBode(std::vector<double>& xValues, std::vector<double>& gain, std::vector<double>& phase) const {
 
+            // The grid is one point per hertz strictly below Nyquist, so it is empty for any rate
+            // of 2 Hz or less, not just for a missing one: the loop below simply produced nothing
+            // and the caller got three empty vectors and no reason. A transfer function built from
+            // pasted coefficients has no rate at all unless the caller passed one, which is most of
+            // them, and measured before this test existed, fs = 2, 1 and 0.5 each returned three
+            // empty vectors without a word.
+            //
+            // Bounded above as well, because the loop counts to ceil(fs/2) in an integer: a rate at
+            // or above 2*2^32 makes that conversion undefined -- measured, fs = 9e9 truncated to
+            // 205032704 points on MSVC 14.44 -- and a rate just below it would append 4.29e9
+            // doubles to each of three vectors. 1e9 Hz is five orders above anything this library
+            // is asked to filter; a rate near the top of what is left asks for 5e8 points and runs
+            // out of memory, which is a diagnosable failure rather than a wrong loop count.
+            constexpr double largestSamplingFrequency{ 1e9 };
+            if (!(samplingFrequency_ > 2.) || samplingFrequency_ > largestSamplingFrequency) {
+                std::ostringstream text;
+                text << std::setprecision(std::numeric_limits<double>::max_digits10)
+                     << "TransferFunction: getBode needs a sampling frequency above 2 Hz and at most "
+                     << largestSamplingFrequency << " Hz, got samplingFrequency=" << samplingFrequency_;
+                throw std::invalid_argument(text.str());
+            }
+
             xValues.clear();
             gain.clear();
             phase.clear();
 
-            for (unsigned i{ 1 }; i < static_cast<unsigned>(std::ceil(samplingFrequency_ / 2.)); ++i) {
+            // One response per point. It used to call getGainAt and then getPhaseAt, each of which
+            // evaluated both polynomials and built the point on the circle twice.
+            const std::size_t pointCount{ static_cast<std::size_t>(std::ceil(samplingFrequency_ / 2.)) };
+            for (std::size_t i{ 1 }; i < pointCount; ++i) {
                 double w{ 2 * std::numbers::pi / samplingFrequency_ * i };
-                xValues.push_back(i);
-                gain.push_back(getGainAt(w));
-                phase.push_back(getPhaseAt(w));
+                const Complex response{ getResponseAt(w) };
+                xValues.push_back(static_cast<double>(i));
+                gain.push_back(decibels(response));
+                phase.push_back(static_cast<double>(std::arg(response)));
             }
         }
 
