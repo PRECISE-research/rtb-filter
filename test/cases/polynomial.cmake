@@ -3,4 +3,8 @@ filter_add_test_suite(testPolynomial
     CASES   evaluateMatchesNumpy
             evaluateIsHorner
             evaluateConstantPolynomial
-            evaluateAtZero)
+            evaluateAtZero
+            rejectsEmptyCoefficients
+            multiplyMatchesConvolve
+            multiplyByZeroPolynomial
+            streamsEveryCoefficient)

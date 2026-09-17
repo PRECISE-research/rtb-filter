@@ -21,6 +21,7 @@
 #include <concepts>
 #include <cstddef>
 #include <ostream>
+#include <stdexcept>
 #include <vector>
 
 #include "Polynomial.h"
@@ -32,8 +33,7 @@ namespace rtb {
         Polynomial<T>::Polynomial(const std::vector<Complex>& coefficients) :
             coefficients_(coefficients) {
 
-            removeHighOrderZeroCoefficients();
-            updateOrderAndSize();
+            initialise();
         }
 
         template <std::floating_point T>
@@ -42,16 +42,14 @@ namespace rtb {
             for (auto c : coefficients)
                 coefficients_.push_back(c);
 
-            removeHighOrderZeroCoefficients();
-            updateOrderAndSize();
+            initialise();
         }
 
         template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::initializer_list<Complex>& coefficients) :
             coefficients_(coefficients) {
 
-            removeHighOrderZeroCoefficients();
-            updateOrderAndSize();
+            initialise();
         }
 
         template <std::floating_point T>
@@ -60,8 +58,7 @@ namespace rtb {
             for (auto c : coefficients)
                 coefficients_.push_back(c);
 
-            removeHighOrderZeroCoefficients();
-            updateOrderAndSize();
+            initialise();
         }
 
         template <std::floating_point T>
@@ -77,6 +74,19 @@ namespace rtb {
             order_ = rhs.order_;
             size_ = rhs.size_;
             return *this;
+        }
+
+        // A polynomial with no coefficients is not a polynomial, and the class had no way of saying
+        // so: size_ - 1 on an empty vector is SIZE_MAX, which getOrder() then reported and
+        // DirectFormFilter used to size its state. The throw names the count because that is the
+        // whole of the offending value.
+        template <std::floating_point T>
+        void Polynomial<T>::initialise() {
+
+            if (coefficients_.empty())
+                throw std::invalid_argument("Polynomial: the coefficient list must not be empty, "
+                                            "got 0 coefficients");
+            removeHighOrderZeroCoefficients();
         }
 
         template <std::floating_point T>
@@ -135,30 +145,27 @@ namespace rtb {
 
             typedef typename Polynomial<T>::Complex Complex;
 
-            size_t resultOrder(p1.getOrder() + p2.getOrder());
-            Polynomial<T> result(resultOrder);
-            if (resultOrder == 0) {
-                result.coefficients_.at(0) = p1.coefficients_.at(0)*p2.coefficients_.at(0);
-            }
-            else {
-                std::vector<Complex> resultCoefficients(2 * resultOrder + 1);
-                std::vector<Complex> temp1(2 * resultOrder + 1), temp2(2 * resultOrder + 1);
-                for (unsigned i{ 0 }; i < p1.getSize(); ++i)
-                    temp1.at(i) = p1.coefficients_.at(i);
+            // Direct convolution into one correctly sized vector: the product of a polynomial with
+            // m coefficients and one with n has exactly m + n - 1 of them. The previous form built
+            // three vectors of 2*(m + n) - 1 elements, left the whole upper half at zero, and then
+            // trimmed with find_if. When the product was the zero polynomial -- p * {0} -- find_if
+            // ran off the end, returned rend(), and its base() was begin(), so the trim produced an
+            // EMPTY coefficient vector and a polynomial of order SIZE_MAX.
+            //
+            // Each output coefficient still accumulates in ascending i, which is the order the
+            // previous k, i loop used, so the sum is reassociated nowhere and the bits do not move.
+            std::vector<Complex> product(p1.getSize() + p2.getSize() - 1, Complex{ 0 });
+            for (std::size_t i{ 0 }; i < p1.getSize(); ++i)
+                for (std::size_t j{ 0 }; j < p2.getSize(); ++j)
+                    product.at(i + j) += p1.coefficients_.at(i)*p2.coefficients_.at(j);
 
-                for (unsigned i{ 0 }; i < p2.getSize(); ++i)
-                    temp2.at(i) = p2.coefficients_.at(i);
+            // Trimmed here rather than left to the constructor, whose guard still refuses to trim a
+            // coefficient set that sums to zero: the zero product sums to zero, and one coefficient
+            // is what the non-empty invariant asks for.
+            while (product.size() > 1 && product.back() == Complex{ 0 })
+                product.pop_back();
 
-                for (unsigned k{ 0 }; k < resultCoefficients.size() - 1; ++k)
-                    for (unsigned i{ 0 }; i <= k; ++i)
-                        resultCoefficients.at(k) += temp1.at(i)*temp2.at(k - i);
-
-                auto it = std::find_if(resultCoefficients.rbegin(), resultCoefficients.rend(), [](Complex v){ return std::abs(v) != 0;      });
-
-                Polynomial<T> polyResult(std::vector<Complex>(resultCoefficients.begin(), it.base()));
-                result = polyResult;
-            }
-            return result;
+            return Polynomial<T>(product);
         }
 
         template <std::floating_point T>
@@ -195,10 +202,17 @@ namespace rtb {
         template <std::floating_point T>
         std::ostream& operator<< (std::ostream& os, const Polynomial<T>& p) {
 
+            // An index loop, so that the separator is a property of the position rather than of the
+            // iterator arithmetic: "end() - 1" is only well defined because the class now refuses an
+            // empty coefficient list, and a form that reads correctly for one coefficient does not
+            // depend on that.
             os << "[";
-            for (auto c(p.coefficients_.begin()); c != p.coefficients_.end() - 1; ++c)
-                os << *c << ", ";
-            os << p.coefficients_.back() << "]";
+            for (std::size_t i{ 0 }; i < p.coefficients_.size(); ++i) {
+                if (i > 0)
+                    os << ", ";
+                os << p.coefficients_.at(i);
+            }
+            os << "]";
 
             return os;
         }

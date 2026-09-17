@@ -28,6 +28,29 @@
 namespace rtb {
     namespace filter {
 
+        // A polynomial in z as a coefficient list indexed by power: coefficient k multiplies z^k,
+        // which is the indexing a filter's delay line already uses. Complex throughout, because
+        // analysis -- roots, a response on the unit circle, a cascade of designed sections -- needs
+        // it even when the design that arrives is real.
+        //
+        // INVARIANT. There is always at least one coefficient, and the last one is never zero, so
+        // getOrder() is the degree of the polynomial and not of the array it was handed. The single
+        // exception is zeros(), which is documented below and is a fixed-length accumulator rather
+        // than a polynomial anybody evaluates.
+        //
+        // SET-UP THROWS, THE OBSERVERS DO NOT. Every constructor validates: a coefficient list has
+        // to have at least one coefficient, and an empty one throws std::invalid_argument naming
+        // the count. After that evaluateAt, getOrder, getSize, divideByScalar, multiply and add
+        // cannot fail for any Polynomial that exists; getCoefficient throws std::out_of_range for
+        // an index the polynomial does not have, which is a bounds error and not a value error.
+        // multiply, add and the constructors allocate; nothing here belongs in a sample loop.
+        //
+        // There is deliberately no non-finite coefficient policy. This class is the algebra, and it
+        // will hold and evaluate a NaN. TransferFunction is the boundary that refuses one, because
+        // that is where a coefficient stops being a number and becomes a filter.
+        //
+        // Distinct objects are safe to use from different threads. One object is not: divideByScalar
+        // rewrites every coefficient in place with no synchronisation at all.
         template <std::floating_point T = double>
         class Polynomial {
 
@@ -68,6 +91,10 @@ namespace rtb {
             friend std::ostream& operator<< (std::ostream& os, const Polynomial<U>& p);
 
         private:
+            // Every constructor ends here. An empty coefficient list used to leave order_ at
+            // size_ - 1 == SIZE_MAX, which a filter then used as a state length: allocation of
+            // SIZE_MAX complex numbers, and "count_ % size_" a division by zero.
+            void initialise();
             void removeHighOrderZeroCoefficients();
             void updateOrderAndSize();
             std::vector<Complex> coefficients_;

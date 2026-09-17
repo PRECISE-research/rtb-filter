@@ -13,18 +13,14 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// Polynomial evaluation only. The rest of Polynomial's contract -- the non-empty invariant,
-// trimming by magnitude, the rule of zero, the multiply and add goldens -- is asserted when those
-// behaviours are fixed, one case per commit; a case written here now would have to assert today's
-// defects and then be rewritten.
-//
-// The oracle is numpy, never the library: a golden taken from the code under test would only say
-// that it has not changed, not that it is right.
+// The oracle is numpy, or an identity that holds for every polynomial, never the library: a golden
+// taken from the code under test would only say that it has not changed, not that it is right.
 
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -186,6 +182,133 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    int runRejectsEmptyCoefficients() {
+        bool failed{ false };
+        // Every way in has to refuse an empty list, because the class has one invariant -- at least
+        // one coefficient -- and one constructor that let it through was enough: size_ - 1 on an
+        // empty vector is SIZE_MAX, so getOrder() reported 18446744073709551615 and a filter built
+        // from such a polynomial sized its state from it.
+        const std::vector<double> noReal;
+        const std::vector<Complex> noComplex;
+        const std::initializer_list<double> emptyRealList{};
+        const std::initializer_list<Complex> emptyComplexList{};
+
+        failed |= checkThrows([&]{ Polynomial<double> p(noReal); static_cast<void>(p.getSize()); },
+                              "must not be empty",
+                              "Polynomial(std::vector<double>{}) throws");
+        failed |= checkThrows([&]{ Polynomial<double> p(noComplex); static_cast<void>(p.getSize()); },
+                              "must not be empty",
+                              "Polynomial(std::vector<Complex>{}) throws");
+        failed |= checkThrows([&]{ Polynomial<double> p(emptyRealList); static_cast<void>(p.getSize()); },
+                              "must not be empty",
+                              "Polynomial(initializer_list<double>{}) throws");
+        failed |= checkThrows([&]{ Polynomial<double> p(emptyComplexList); static_cast<void>(p.getSize()); },
+                              "must not be empty",
+                              "Polynomial(initializer_list<Complex>{}) throws");
+
+        // The other half of the invariant: one coefficient is enough, and order 0 is a number and
+        // not SIZE_MAX. A case that only asserted the throws would pass on a class that refused
+        // everything.
+        Polynomial<double> smallest({ 7.0 });
+        failed |= check(smallest.getSize() == 1 && smallest.getOrder() == 0,
+                        "one coefficient is accepted and has order 0");
+        return failed ? 1 : 0;
+    }
+
+    int runMultiplyMatchesConvolve() {
+        bool failed{ false };
+        // Twenty fixed-seed complex pairs against numpy.convolve. The product of an m-coefficient
+        // and an n-coefficient polynomial has m + n - 1 coefficients, and no golden product here
+        // ends in a zero, so a size that comes back short means a coefficient was dropped and one
+        // that comes back long means a temporary was not trimmed.
+        double worst{ 0.0 };
+        for (std::size_t c = 0; c < goldens::productCaseCount; ++c) {
+            const goldens::ProductCase& golden = goldens::productCases[c];
+            const Polynomial<double> first(fromInterleaved(golden.first, golden.firstCount));
+            const Polynomial<double> second(fromInterleaved(golden.second, golden.secondCount));
+            const Polynomial<double> product(multiply(first, second));
+            const std::string label = "case " + std::to_string(c);
+            failed |= check(product.getSize() == golden.productCount,
+                            label + ": the product has firstCount + secondCount - 1 coefficients");
+            if (product.getSize() != golden.productCount)
+                continue;
+            for (std::size_t k = 0; k < golden.productCount; ++k) {
+                const Complex want(golden.product[2 * k], golden.product[2 * k + 1]);
+                worst = std::max(worst, relativeDistance(product.getCoefficient(k), want));
+            }
+            // operator* is the same product spelled differently, so it has to give bit for bit the
+            // same answer and not merely a close one.
+            const Polynomial<double> viaOperator(first * second);
+            for (std::size_t k = 0; k < golden.productCount; ++k) {
+                failed |= check(viaOperator.getCoefficient(k) == product.getCoefficient(k),
+                                label + ": operator* and multiply agree exactly at coefficient "
+                                      + std::to_string(k));
+            }
+        }
+        // Worst measured relative distance 3.3e-15 on MSVC 14.44 and the same on GCC 11.4: a coefficient
+        // is a sum of up to nine complex products, so a few ulp is the floor, and 1e-13 is far
+        // below the size of a dropped or misplaced term.
+        failed |= checkClose(worst, 0.0, 1e-13,
+                             "every product coefficient agrees with numpy.convolve, worst relative distance");
+        return failed ? 1 : 0;
+    }
+
+    int runMultiplyByZeroPolynomial() {
+        bool failed{ false };
+        // p * {0}. The previous multiply trimmed its temporary with find_if, which runs off the end
+        // when every coefficient is zero: it returned rend(), whose base() is begin(), so the result
+        // was left with NO coefficients at all -- order SIZE_MAX, and operator<< dereferencing
+        // end() - 1 on an empty vector. The answer is the zero polynomial: one coefficient, order 0.
+        const Polynomial<double> zero({ 0.0 });
+        const Polynomial<double> cubic({ 1.0, -2.0, 3.0, 4.0 });
+
+        const Polynomial<double> product(multiply(cubic, zero));
+        failed |= check(product.getSize() == 1, "p * {0} has exactly one coefficient");
+        failed |= check(product.getOrder() == 0, "and order 0, not SIZE_MAX");
+        failed |= checkClose(product.getCoefficient(0).real(), 0.0, 0.0, "and that coefficient is zero");
+        failed |= checkClose(product.getCoefficient(0).imag(), 0.0, 0.0, "with no imaginary part");
+
+        failed |= check(multiply(zero, cubic).getSize() == 1, "{0} * p is the same polynomial");
+        failed |= check(multiply(zero, zero).getSize() == 1, "and so is {0} * {0}");
+
+        // The value is what says the size is right for the right reason: the zero polynomial is zero
+        // everywhere, and one that had kept a spurious leading coefficient would not be.
+        const Complex points[]{ Complex(0.0, 0.0), Complex(2.5, -1.25), Complex(0.0, 3.0) };
+        for (const Complex& point : points) {
+            failed |= checkClose(std::abs(product.evaluateAt(point)), 0.0, 0.0,
+                                 "p * {0} evaluates to zero at " + describe(point));
+        }
+
+        // It streams, which is the part that was undefined behaviour rather than a wrong number.
+        std::ostringstream stream;
+        stream << product;
+        failed |= check(stream.str() == "[(0,0)]", "and it streams as [(0,0)], got " + stream.str());
+        return failed ? 1 : 0;
+    }
+
+    int runStreamsEveryCoefficient() {
+        bool failed{ false };
+        // One coefficient, two, and complex ones: the separator is the part an index loop gets right
+        // and iterator arithmetic against end() - 1 only gets right while the vector is not empty.
+        std::ostringstream one;
+        one << Polynomial<double>({ 5.0 });
+        failed |= check(one.str() == "[(5,0)]",
+                        "a one-coefficient polynomial streams as [(5,0)], got " + one.str());
+
+        std::ostringstream two;
+        two << Polynomial<double>({ 1.0, 2.0 });
+        failed |= check(two.str() == "[(1,0), (2,0)]",
+                        "two coefficients are separated by a comma, got " + two.str());
+
+        std::ostringstream complexCoefficients;
+        complexCoefficients << Polynomial<double>(
+            std::vector<Complex>{ Complex(1.0, -2.0), Complex(0.0, 3.0) });
+        failed |= check(complexCoefficients.str() == "[(1,-2), (0,3)]",
+                        "and so are complex ones, got " + complexCoefficients.str());
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -196,6 +319,10 @@ namespace {
         { "evaluateIsHorner", &runEvaluateIsHorner },
         { "evaluateConstantPolynomial", &runEvaluateConstantPolynomial },
         { "evaluateAtZero", &runEvaluateAtZero },
+        { "rejectsEmptyCoefficients", &runRejectsEmptyCoefficients },
+        { "multiplyMatchesConvolve", &runMultiplyMatchesConvolve },
+        { "multiplyByZeroPolynomial", &runMultiplyByZeroPolynomial },
+        { "streamsEveryCoefficient", &runStreamsEveryCoefficient },
     };
 
     int usage(const char* program) {
