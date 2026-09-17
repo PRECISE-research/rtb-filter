@@ -14,6 +14,11 @@ compile_commands.json
 # CTest's in-source scratch directory
 Testing/
 
+# Byte-code from the golden generator, for anyone who imports a module directly rather than
+# through tools/generateGoldens.py, which turns byte-code writing off
+__pycache__/
+*.pyc
+
 # Written by the examples into whatever directory they are run from
 *.csv
 

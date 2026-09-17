@@ -1,0 +1,5 @@
+# What tools/generateGoldens.py needs. Minimums, not pins: the goldens are mathematics, and a newer
+# scipy that changes one of these numbers is a finding, which is why CI reruns the generator and
+# diffs rather than trusting the lower bound.
+numpy>=1.24
+scipy>=1.10
