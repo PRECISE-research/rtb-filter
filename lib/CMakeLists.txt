@@ -8,6 +8,7 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
                    rtb/Filter/Designer.h
                    rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
+                   rtb/Filter/LmsFilter.h
                    rtb/Filter/Polynomial.h
                    rtb/Filter/SosFilter.h
                    rtb/Filter/SosFilterBank.h
@@ -20,6 +21,7 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
 set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/CombFilter.tpp
                                    rtb/Filter/Designer.tpp
                                    rtb/Filter/DirectFormFilter.tpp
+                                   rtb/Filter/LmsFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/SosFilter.tpp
                                    rtb/Filter/SosFilterBank.tpp
