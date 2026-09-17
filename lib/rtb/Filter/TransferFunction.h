@@ -61,18 +61,22 @@ namespace rtb {
         public:
             typedef std::complex<T> Complex;
 
-            TransferFunction() : samplingFrequency_(0.), numerator_({ { 1 } }), denominator_({ { 1 } }) { }
+            TransferFunction() : samplingFrequency_(0.), numerator_({ { 1 } }), denominator_({ { 1 } }) {
+                cacheRealCoefficients();
+            }
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator) :
                 samplingFrequency_(0.), numerator_(numerator), denominator_(denominator) {
                 validate();
                 normalize();
+                cacheRealCoefficients();
             }
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator, double samplingFrequency) :
                 samplingFrequency_(samplingFrequency), numerator_(numerator), denominator_(denominator) {
                 validate();
                 normalize();
+                cacheRealCoefficients();
             }
 
             // A pair of coefficient vectors, not just a pair of polynomials, because that is how the
@@ -129,6 +133,33 @@ namespace rtb {
             [[nodiscard]] std::size_t getNumeratorSize() const noexcept { return numerator_.getSize(); }
             [[nodiscard]] std::size_t getDenominatorSize() const noexcept { return denominator_.getSize(); }
 
+            // The polynomials themselves, by reference, for a caller that wants to evaluate or
+            // cascade them without going through this class's own observers one coefficient at a
+            // time.
+            [[nodiscard]] const Polynomial<T>& getNumerator() const noexcept { return numerator_; }
+            [[nodiscard]] const Polynomial<T>& getDenominator() const noexcept { return denominator_; }
+
+            // The coefficients as real numbers, which is what a filter needs: run-time filtering in
+            // this library is real-valued, and Polynomial stays complex because analysis wants it.
+            //
+            // What "real" means here, stated because the choice is not forced: an imaginary part of
+            // exactly zero is real at any scale, and so is one below 4096 ulp of T times
+            // max(1, |real|) -- 9.1e-13 for double, 4.9e-4 for float. The bound is there because
+            // expanding conjugate pole pairs into one polynomial leaves a fifth of an ulp where
+            // zero belongs, and a design that is real by construction should not be refused for the
+            // round-off of its own expansion; it is in ulp rather than a constant because that
+            // round-off is the same fraction of an ulp in float as in double, and a constant tuned
+            // to double refuses float designs. Anything above the bound throws std::invalid_argument
+            // naming the index and the value: it is a genuinely complex design, and silently
+            // dropping the imaginary part would filter a signal with coefficients the caller never
+            // wrote.
+            //
+            // Computed once, at construction, and returned by reference. The alternative -- build
+            // them on demand into a mutable member -- buys back two small vectors on an object that
+            // already holds two, on a path that is design-time and never the sample loop.
+            [[nodiscard]] const std::vector<T>& getRealNumerator() const;
+            [[nodiscard]] const std::vector<T>& getRealDenominator() const;
+
             template <std::floating_point U>
             friend std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf);
 
@@ -143,8 +174,21 @@ namespace rtb {
             [[nodiscard]] static std::string coefficientText(Complex value);
             [[nodiscard]] static double decibels(Complex response);
             void normalize();
+            void cacheRealCoefficients();
+            [[nodiscard]] static std::size_t firstComplexCoefficient(const Polynomial<T>& polynomial) noexcept;
+            [[nodiscard]] const std::vector<T>& requireReal(const std::vector<T>& cached,
+                                                            const Polynomial<T>& polynomial,
+                                                            std::size_t complexIndex,
+                                                            const char* which) const;
+            // The index of the first coefficient that is genuinely complex, or this when there is
+            // none. Kept rather than a bool so that the message can name the coefficient.
+            static constexpr std::size_t everyCoefficientIsReal{ static_cast<std::size_t>(-1) };
+
             double samplingFrequency_;
             Polynomial<T> numerator_, denominator_;
+            std::vector<T> realNumerator_, realDenominator_;
+            std::size_t numeratorComplexIndex_{ everyCoefficientIsReal };
+            std::size_t denominatorComplexIndex_{ everyCoefficientIsReal };
         };
     }// namespace filter
 

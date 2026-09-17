@@ -8,4 +8,6 @@ filter_add_test_suite(testTransferFunction
             responseMatchesScipyReal
             responseMatchesScipyComplex
             getBodeThrowsWithoutSamplingFrequency
-            gainIsFlooredAtTransmissionZero)
+            gainIsFlooredAtTransmissionZero
+            realCoefficientAccess
+            constAccessorsCompile)

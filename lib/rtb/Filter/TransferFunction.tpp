@@ -136,6 +136,75 @@ namespace rtb {
         }
 
         template <std::floating_point T>
+        std::size_t TransferFunction<T>::firstComplexCoefficient(const Polynomial<T>& polynomial) noexcept {
+
+            // 4096 ulp of T, rather than a constant. Measured by expanding the poles of a
+            // Butterworth one root at a time into a running product -- how a root-based designer
+            // builds a denominator -- the imaginary part left where zero belongs is 6.9e-18 to
+            // 4.2e-17 at orders 4 to 10 in double, and 3.7e-9 to 2.6e-8 in float: 0.03 to 0.22 ulp
+            // of the type in BOTH cases, which is what says the bound belongs in ulp. A constant
+            // tuned to double is 4000x too tight for float, and every one of those float designs
+            // would be refused as complex although it is real by construction. 4096 ulp is
+            // 9.1e-13 for double, which is where a 1e-12 bound was, and 4.9e-4 for float.
+            for (std::size_t i{ 0 }; i < polynomial.getSize(); ++i) {
+                const Complex coefficient{ polynomial.getCoefficient(i) };
+                const T bound{ T{ 4096 } * std::numeric_limits<T>::epsilon()
+                               * std::max(T{ 1 }, std::abs(coefficient.real())) };
+                if (std::abs(coefficient.imag()) > bound)
+                    return i;
+            }
+            return everyCoefficientIsReal;
+        }
+
+        template <std::floating_point T>
+        void TransferFunction<T>::cacheRealCoefficients() {
+
+            numeratorComplexIndex_ = firstComplexCoefficient(numerator_);
+            denominatorComplexIndex_ = firstComplexCoefficient(denominator_);
+
+            // Only built when they are asked for by being real. A genuinely complex design keeps
+            // its vectors empty and its index, which is what the accessor turns into a message.
+            realNumerator_.clear();
+            realDenominator_.clear();
+            if (numeratorComplexIndex_ == everyCoefficientIsReal) {
+                realNumerator_.reserve(numerator_.getSize());
+                for (std::size_t i{ 0 }; i < numerator_.getSize(); ++i)
+                    realNumerator_.push_back(numerator_.getCoefficient(i).real());
+            }
+            if (denominatorComplexIndex_ == everyCoefficientIsReal) {
+                realDenominator_.reserve(denominator_.getSize());
+                for (std::size_t i{ 0 }; i < denominator_.getSize(); ++i)
+                    realDenominator_.push_back(denominator_.getCoefficient(i).real());
+            }
+        }
+
+        template <std::floating_point T>
+        const std::vector<T>& TransferFunction<T>::requireReal(const std::vector<T>& cached,
+                                                               const Polynomial<T>& polynomial,
+                                                               std::size_t complexIndex,
+                                                               const char* which) const {
+
+            if (complexIndex != everyCoefficientIsReal)
+                throw std::invalid_argument(std::string("TransferFunction: the ") + which
+                                            + " has a genuinely complex coefficient, got " + which + "["
+                                            + std::to_string(complexIndex) + "]="
+                                            + coefficientText(polynomial.getCoefficient(complexIndex)));
+            return cached;
+        }
+
+        template <std::floating_point T>
+        const std::vector<T>& TransferFunction<T>::getRealNumerator() const {
+
+            return requireReal(realNumerator_, numerator_, numeratorComplexIndex_, "numerator");
+        }
+
+        template <std::floating_point T>
+        const std::vector<T>& TransferFunction<T>::getRealDenominator() const {
+
+            return requireReal(realDenominator_, denominator_, denominatorComplexIndex_, "denominator");
+        }
+
+        template <std::floating_point T>
         TransferFunction<T>  TransferFunction<T>::operator* (const TransferFunction<T>& tf) const {
 
             return TransferFunction<T>(numerator_*tf.numerator_, denominator_*tf.denominator_,

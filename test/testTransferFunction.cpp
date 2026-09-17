@@ -29,6 +29,7 @@
 #include <limits>
 #include <numbers>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "rtb/Filter/Polynomial.h"
@@ -500,6 +501,143 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    // How many coefficients the real view has, or 0 when the design refused to be read as real.
+    // So that an assertion about a design that SHOULD be real fails by name and prints what it got,
+    // instead of terminating the case with an uncaught exception.
+    template <typename Rational>
+    [[nodiscard]] std::size_t realViewSizes(const Rational& tf) {
+        try {
+            return tf.getRealNumerator().size() + tf.getRealDenominator().size();
+        } catch (const std::invalid_argument&) {
+            return 0;
+        }
+    }
+
+    int runRealCoefficientAccess() {
+        bool failed{ false };
+        // Run-time filtering in this library is real-valued, so the coefficients a filter needs are
+        // real numbers; Polynomial stays complex because analysis wants it. These two accessors are
+        // the bridge, and what they do about an imaginary part is the decision worth pinning.
+        const std::vector<double> numerator{ 0.9565, -1.9131, 0.9565 };
+        const std::vector<double> denominator{ 1.0, -1.9112, 0.9150 };
+        const TransferFunction<double> real(numerator, denominator, 2000.0);
+
+        failed |= check(real.getRealNumerator().size() == 3 && real.getRealDenominator().size() == 3,
+                        "a real design hands back all of its coefficients");
+        for (std::size_t i = 0; i < 3; ++i) {
+            failed |= checkClose(real.getRealNumerator()[i], numerator[i], 0.0,
+                                 "numerator coefficient " + std::to_string(i) + " comes back exactly");
+            failed |= checkClose(real.getRealDenominator()[i], denominator[i], 0.0,
+                                 "and denominator coefficient " + std::to_string(i));
+        }
+        // By reference, so a caller can hold one without copying it on every call.
+        failed |= check(&real.getRealNumerator() == &real.getRealNumerator(),
+                        "and the same vector every time, not a copy");
+
+        // An exactly zero imaginary part is real at any scale, and so is round-off below
+        // 4096 ulp of T times max(1, |real|), which is 9.1e-13 for double: expanding conjugate pole
+        // pairs leaves 1e-17 where zero belongs, and refusing that would refuse designs that are
+        // real by construction.
+        const TransferFunction<double> roundOff(
+            std::vector<Complex>{ Complex(1.0, 0.0), Complex(2.0, 1e-17), Complex(1e-7, 1e-14) },
+            std::vector<Complex>{ Complex(1.0, 0.0) });
+        failed |= check(roundOff.getRealNumerator().size() == 3,
+                        "imaginary round-off below the bound is dropped rather than refused");
+        failed |= checkClose(roundOff.getRealNumerator()[1], 2.0, 0.0,
+                             "and the real part is what comes back");
+
+        // Above the bound it is a genuinely complex design, and dropping the imaginary part would
+        // filter a signal with coefficients nobody wrote.
+        const TransferFunction<double> genuinelyComplex(
+            std::vector<Complex>{ Complex(1.0, 0.0), Complex(0.0, 0.5) },
+            std::vector<Complex>{ Complex(1.0, 0.0), Complex(-0.3, 0.2) }, 1000.0);
+        failed |= checkThrows([&]{ static_cast<void>(genuinelyComplex.getRealNumerator().size()); },
+                              "genuinely complex coefficient",
+                              "a complex numerator refuses to be read as real");
+        failed |= checkThrows([&]{ static_cast<void>(genuinelyComplex.getRealNumerator().size()); },
+                              "numerator[1]=(0, 0.5)",
+                              "and the message names the index and the value");
+        failed |= checkThrows([&]{ static_cast<void>(genuinelyComplex.getRealDenominator().size()); },
+                              "denominator[1]=(-0.29999999999999999, 0.20000000000000001)",
+                              "and so does the denominator's");
+        // The bound is relative below 1, not absolute: 2e-12 against a real part of 1e-7 is over it.
+        const TransferFunction<double> justOver(
+            std::vector<Complex>{ Complex(1e-7, 2e-12) }, std::vector<Complex>{ Complex(1.0, 0.0) });
+        failed |= checkThrows([&]{ static_cast<void>(justOver.getRealNumerator().size()); },
+                              "numerator[0]",
+                              "2e-12 of imaginary part is over the bound");
+
+        // A complex transfer function is still a perfectly good object for analysis: only the real
+        // view of it is refused.
+        failed |= check(std::abs(genuinelyComplex.getResponseAt(0.1)) > 0.0,
+                        "and the complex design still answers about its response");
+
+        // The same rule in float, which is why the bound is in ulp and not a constant. Expanding a
+        // Butterworth's poles one root at a time leaves up to 2.6e-8 of imaginary part in
+        // complex64 -- 0.22 ulp of float, and 26000x over a 1e-12 bound -- so a constant tuned to
+        // double refuses designs that are real by construction as soon as T is float.
+        typedef std::complex<float> ComplexFloat;
+        const TransferFunction<float> realInFloat(
+            std::vector<ComplexFloat>{ ComplexFloat(1.0f, 0.0f), ComplexFloat(2.0f, 2.6e-8f) },
+            std::vector<ComplexFloat>{ ComplexFloat(1.0f, 0.0f), ComplexFloat(-0.5f, 3.7e-9f) });
+        const std::size_t floatSizes{ realViewSizes(realInFloat) };
+        failed |= check(floatSizes == 4,
+                        "a float design carrying its own expansion round-off is read as real, got "
+                            + std::to_string(floatSizes) + " coefficients across the two");
+        if (floatSizes == 4) {
+            failed |= checkClose(realInFloat.getRealDenominator()[1], -0.5, 1e-7,
+                                 "and the real part is what comes back");
+        }
+        // And float's bound is 4.9e-4, so something an order above it is still refused.
+        const TransferFunction<float> complexInFloat(
+            std::vector<ComplexFloat>{ ComplexFloat(1.0f, 0.0f), ComplexFloat(2.0f, 5e-3f) },
+            std::vector<ComplexFloat>{ ComplexFloat(1.0f, 0.0f) });
+        failed |= checkThrows([&]{ static_cast<void>(complexInFloat.getRealNumerator().size()); },
+                              "numerator[1]",
+                              "and 5e-3 of imaginary part in a float design is still complex");
+        return failed ? 1 : 0;
+    }
+
+    int runConstAccessorsCompile() {
+        bool failed{ false };
+        // Every observer has to work on a const object: a const transfer function must be able to
+        // answer questions about itself, and a getter that returned by value would let
+        // tf.getNumerator() be modified and the write lost.
+        const TransferFunction<double> design(realDesign());
+
+        static_assert(std::is_same_v<decltype(design.getNumerator()), const Polynomial<double>&>);
+        static_assert(std::is_same_v<decltype(design.getDenominator()), const Polynomial<double>&>);
+        static_assert(std::is_same_v<decltype(design.getRealNumerator()), const std::vector<double>&>);
+        static_assert(noexcept(design.getNumerator()));
+        static_assert(noexcept(design.getDenominator()));
+
+        failed |= check(design.getNumerator().getSize() == goldens::realNumeratorSize,
+                        "a const transfer function hands back its numerator polynomial");
+        failed |= check(design.getDenominator().getSize() == goldens::realDenominatorSize,
+                        "and its denominator polynomial");
+        failed |= check(&design.getNumerator() == &design.getNumerator(),
+                        "by reference, not by value");
+
+        // The polynomial and the coefficient observers are two views of one thing, so they have to
+        // agree exactly.
+        for (std::size_t i = 0; i < design.getNumeratorSize(); ++i) {
+            failed |= check(design.getNumerator().getCoefficient(i) == design.getNumeratorCoefficient(i),
+                            "numerator coefficient " + std::to_string(i) + " agrees between the two views");
+            failed |= checkClose(design.getRealNumerator()[i],
+                                 design.getNumeratorCoefficient(i).real(), 0.0,
+                                 "and so does the real view");
+        }
+        // And evaluating the numerator polynomial at a point on the circle is the numerator of the
+        // response, which is what having the polynomial by reference is for.
+        const Complex zInverse(std::cos(0.3), -std::sin(0.3));
+        failed |= check(design.getNumerator().evaluateAt(zInverse)
+                            / design.getDenominator().evaluateAt(zInverse)
+                        == design.getResponseAt(0.3),
+                        "and the two polynomials rebuild the response exactly");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -515,6 +653,8 @@ namespace {
         { "responseMatchesScipyComplex", &runResponseMatchesScipyComplex },
         { "getBodeThrowsWithoutSamplingFrequency", &runGetBodeThrowsWithoutSamplingFrequency },
         { "gainIsFlooredAtTransmissionZero", &runGainIsFlooredAtTransmissionZero },
+        { "realCoefficientAccess", &runRealCoefficientAccess },
+        { "constAccessorsCompile", &runConstAccessorsCompile },
     };
 
     int usage(const char* program) {
