@@ -19,6 +19,7 @@
 #include <cmath>
 
 #include "TransferFunction.h"
+#include "Polynomial.h"
 
 namespace rtb {
     namespace Filter {

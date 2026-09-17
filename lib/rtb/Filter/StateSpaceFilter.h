@@ -16,10 +16,8 @@
 
 #ifndef rtb_Filter_StateSpaceFilter_h
 #define rtb_Filter_StateSpaceFilter_h
-#include <array>
-#include <iostream>
+#include <ostream>
 #include <vector>
-#include <complex>
 
 namespace rtb {
     namespace Filter {
@@ -28,7 +26,6 @@ namespace rtb {
         class StateSpaceFilter {
 
         public:
-            typedef std::complex<T> Complex;
             StateSpaceFilter();
             void resetState();
             void resetState(double lastTime, double lastValue, double lastFirstDerivative, double lastSecondDerivative);

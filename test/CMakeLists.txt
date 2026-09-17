@@ -48,6 +48,10 @@ function(filter_add_test_suite target)
     endforeach()
 endfunction()
 
+# Compile-only coverage that every public header stands on its own. Not a suite: it registers no
+# test, because it asserts nothing.
+add_subdirectory(headerSelfContained)
+
 # CONFIGURE_DEPENDS so that adding a fragment re-runs CMake by itself; sorted so that the order the
 # suites are registered in does not depend on the filesystem.
 file(GLOB filterTestCaseFragments CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.cmake")

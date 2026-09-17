@@ -16,9 +16,10 @@
 #ifndef rtb_Filter_Polynomial_h
 #define rtb_Filter_Polynomial_h
 #include <vector>
-#include <iostream>
+#include <ostream>
 #include <initializer_list>
 #include <complex>
+#include <cstddef>
 
 namespace rtb {
     namespace Filter {

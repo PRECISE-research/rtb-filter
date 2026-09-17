@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <vector>
+#include <complex>
+#include <ostream>
 
 #include "Polynomial.h"
 

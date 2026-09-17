@@ -15,9 +15,9 @@
 
 #ifndef rtb_Filter_Filter_h
 #define rtb_Filter_Filter_h
-#include <array>
-#include <iostream>
+#include <ostream>
 #include <vector>
+#include <cstddef>
 #include "TransferFunction.h"
 #include <complex>
 

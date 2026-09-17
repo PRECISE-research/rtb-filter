@@ -17,7 +17,8 @@
 #define rtb_Filter_Filter_tpp
 
 #include <vector>
-#include <iostream>
+#include <ostream>
+#include <complex>
 
 #include "Filter.h"
 

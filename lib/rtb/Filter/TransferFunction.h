@@ -17,13 +17,11 @@
 #define rtb_Filter_TransferFunction_h
 
 #include "Polynomial.h"
-#include <array>
-#include <iostream>
-#include <algorithm>
+#include <ostream>
 #include <vector>
-#include <sstream>
 #include <complex>
 #include <cmath>
+#include <cstddef>
 
 namespace rtb {
     namespace Filter {

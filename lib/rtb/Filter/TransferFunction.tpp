@@ -16,6 +16,11 @@
 #ifndef rtb_Filter_TransferFunction_tpp
 #define rtb_Filter_TransferFunction_tpp
 
+#include <cmath>
+#include <complex>
+#include <ostream>
+#include <vector>
+
 #include "TransferFunction.h"
 
 namespace rtb {

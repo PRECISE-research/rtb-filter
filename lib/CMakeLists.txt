@@ -15,6 +15,10 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Filter.tpp
 
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
 
+# test/headerSelfContained builds one translation unit per public header from this list, so a header
+# added above is covered without anybody remembering to add it there too.
+set(Filter_HEADERS "${Filter_HEADERS}" PARENT_SCOPE)
+
 source_group("Header files" FILES ${Filter_HEADERS})
 source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATION})
 

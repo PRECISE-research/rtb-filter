@@ -18,7 +18,7 @@
 #define rtb_Filter_StateSpaceFilter_tpp
 
 #include <vector>
-#include <iostream>
+#include <ostream>
 #include <limits>
 #include <cmath>
 
