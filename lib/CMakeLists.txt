@@ -1,7 +1,8 @@
 #Author: Elena Ceseracciu
 
 # One entry per line, alphabetically, so that two people adding a header land on different lines.
-set(Filter_HEADERS rtb/Filter/DeprecatedNamespace.h
+set(Filter_HEADERS rtb/Filter/Biquad.h
+                   rtb/Filter/DeprecatedNamespace.h
                    rtb/Filter/Designer.h
                    rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
