@@ -27,6 +27,7 @@ using namespace rtb::Filter;
 using std::vector;
 #include <fstream>
 #include <cstdlib>
+#include <stdexcept>
 #include <cmath>
 #include <complex>
 
@@ -129,7 +130,15 @@ int main() {
     cout << "TF = p1/p2 " << endl << TransferFunction<double>(p1, p2) << endl;
     cout << "TF = p2/p2 " << endl << TransferFunction<double>(p2, p2) << endl;
     cout << "TF = p3/p2 " << endl << TransferFunction<double>(p3, p2) << endl;
-    cout << "TF = p4/p3 " << endl << TransferFunction<double>(p4, p3) << endl;
+    // p3 is { 0, 2, 3, 4 }, so p4/p3 has no y[n] term at all and cannot be normalised by its
+    // own leading coefficient. TransferFunction refuses it by name; caught here rather than
+    // swapped for a denominator that works, because the diagnostic is the interesting part.
+    cout << "TF = p4/p3 " << endl;
+    try {
+        cout << TransferFunction<double>(p4, p3) << endl;
+    } catch (const std::invalid_argument& e) {
+        cout << e.what() << endl << endl;
+    }
     cout << "TF = p3/p4 " << endl << TransferFunction<double>(p3, p4) << endl;
     cout << "TF = (1+2i)/p2 " << endl << TransferFunction<double>({ { 1, 2 } }, p2) << endl;
     cout << endl;

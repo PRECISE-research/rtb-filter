@@ -16,11 +16,18 @@
 #ifndef rtb_Filter_TransferFunction_tpp
 #define rtb_Filter_TransferFunction_tpp
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <concepts>
+#include <cstddef>
+#include <iomanip>
+#include <limits>
 #include <numbers>
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "TransferFunction.h"
@@ -29,13 +36,78 @@ namespace rtb {
     namespace filter {
 
         template <std::floating_point T>
+        std::string TransferFunction<T>::coefficientText(Complex value) {
+
+            // At max_digits10, because the values these messages carry are the ones somebody has to
+            // recognise in their own source: "1e-300" and "0" are different mistakes.
+            std::ostringstream text;
+            text << std::setprecision(std::numeric_limits<T>::max_digits10)
+                 << "(" << value.real() << ", " << value.imag() << ")";
+            return text.str();
+        }
+
+        template <std::floating_point T>
+        void TransferFunction<T>::requireFiniteCoefficients(const Polynomial<T>& polynomial, const char* which) {
+
+            for (std::size_t i{ 0 }; i < polynomial.getSize(); ++i) {
+                const Complex coefficient{ polynomial.getCoefficient(i) };
+                if (!std::isfinite(coefficient.real()) || !std::isfinite(coefficient.imag()))
+                    throw std::invalid_argument(std::string("TransferFunction: every ") + which
+                                                + " coefficient must be finite, got " + which + "["
+                                                + std::to_string(i) + "]="
+                                                + coefficientText(coefficient));
+            }
+        }
+
+        // A denominator whose leading coefficient is zero is not a transfer function. normalize()
+        // used to test for exactly that and then silently skip the normalisation, so the object went
+        // on to answer questions about a filter nobody had asked for: a0 = 0 means the recurrence
+        // has no y[n] term at all.
+        template <std::floating_point T>
+        void TransferFunction<T>::validate() const {
+
+            requireFiniteCoefficients(numerator_, "numerator");
+            requireFiniteCoefficients(denominator_, "denominator");
+
+            const Complex leading{ denominator_.getCoefficient(0) };
+            double largest{ 0. };
+            for (std::size_t i{ 0 }; i < denominator_.getSize(); ++i)
+                largest = std::max(largest, static_cast<double>(std::abs(denominator_.getCoefficient(i))));
+
+            if (std::abs(leading) == T{ 0 })
+                throw std::invalid_argument("TransferFunction: the denominator's leading coefficient "
+                                            "must not be zero, got a0=" + coefficientText(leading));
+
+            // Relative, not absolute. A denominator scaled by 1e-300 throughout is a perfectly good
+            // one and normalising by it is exact; an a0 below eps of the largest coefficient carries
+            // no information about the design, because adding it to that largest coefficient does
+            // not change it, so it is a zero that round-off moved -- and dividing the rest of the
+            // design by it multiplies them by 1e16 or more.
+            //
+            // The message says exactly that, and not "too small to normalise by", which is false for
+            // the case that reaches this test from the other side: a denominator of {1, 1e300, 1e300}
+            // has a0 = 1, which is exact and divides exactly. What is wrong with that one is the span
+            // of its coefficients, and the test rejects it for the same reason -- an a0 that the rest
+            // of the denominator cannot see.
+            const double smallest{ static_cast<double>(std::numeric_limits<T>::epsilon()) * largest };
+            if (static_cast<double>(std::abs(leading)) < smallest) {
+                std::ostringstream largestText;
+                largestText << std::setprecision(std::numeric_limits<T>::max_digits10) << largest;
+                throw std::invalid_argument("TransferFunction: the denominator's leading coefficient is "
+                                            "below the rounding error of the largest one, got a0="
+                                            + coefficientText(leading)
+                                            + " against max|a|=" + largestText.str());
+            }
+        }
+
+        template <std::floating_point T>
         void  TransferFunction<T>::normalize() {
 
+            // No zero test: validate() has already refused a leading coefficient that is zero or
+            // too small to divide by, so there is exactly one thing left to do here.
             Complex const normalFactor(getDenominatorCoefficient(0));
-            if (std::abs(normalFactor) != 0) {
-                numerator_.divideByScalar(normalFactor);
-                denominator_.divideByScalar(normalFactor);
-            }
+            numerator_.divideByScalar(normalFactor);
+            denominator_.divideByScalar(normalFactor);
         }
 
         template <std::floating_point T>

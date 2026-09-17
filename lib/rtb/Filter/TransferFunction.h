@@ -21,6 +21,7 @@
 #include <concepts>
 #include <cstddef>
 #include <ostream>
+#include <string>
 #include <vector>
 
 #include "DeprecatedNamespace.h"
@@ -29,6 +30,31 @@
 namespace rtb {
     namespace filter {
 
+        // A rational transfer function H(z) = B(z)/A(z), stored normalised so that a0 is 1, with
+        // an optional sampling frequency that is 0 when the caller did not state one. This is a
+        // design-time object: DirectFormFilter and SosFilter are what run in a sample loop, and
+        // they take their coefficients from here once.
+        //
+        // SET-UP THROWS, AND SAYS WHICH VALUE. The constructors validate the whole design and throw
+        // std::invalid_argument naming the offending coefficient: every coefficient of both
+        // polynomials must be finite, and the denominator's leading coefficient must be neither
+        // zero nor below the rounding error of the largest one, because normalising by it is what
+        // the stored form means. operator* throws when its two operands state sampling frequencies
+        // that differ, or when either is not finite. getBode throws when there is no grid to walk,
+        // and getRealNumerator/getRealDenominator throw when the design is genuinely complex and a
+        // real-valued filter cannot have it. The default constructor validates nothing: its 1/1
+        // satisfies the invariant by construction.
+        //
+        // The observers do not throw otherwise. getResponseAt, getGainAt, getPhaseAt and the
+        // coefficient accessors allocate nothing and answer for any object that exists; getBode is
+        // the exception and says so, because it fills three vectors.
+        //
+        // There is no non-finite INPUT policy here, because nothing is filtered here. What this
+        // class refuses is a non-finite coefficient, at set-up, so that the filters built from it
+        // never have to.
+        //
+        // Distinct objects are safe to use from different threads. One object is not:
+        // setSamplingFrequency writes a member with no synchronisation.
         template <std::floating_point T = double>
         class TransferFunction {
 
@@ -39,11 +65,13 @@ namespace rtb {
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator) :
                 samplingFrequency_(0.), numerator_(numerator), denominator_(denominator) {
+                validate();
                 normalize();
             }
 
             TransferFunction(const Polynomial<T>& numerator, const Polynomial<T>& denominator, double samplingFrequency) :
                 samplingFrequency_(samplingFrequency), numerator_(numerator), denominator_(denominator) {
+                validate();
                 normalize();
             }
 
@@ -99,6 +127,13 @@ namespace rtb {
             friend std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf);
 
         private:
+            // Set-up validation, per the library's contract: everything that a caller's data can be
+            // wrong about is rejected here, with a message naming the value, rather than turning
+            // into a NaN somewhere in a filtered signal. The default constructor does not run it:
+            // its 1/1 satisfies the invariant by construction.
+            void validate() const;
+            static void requireFiniteCoefficients(const Polynomial<T>& polynomial, const char* which);
+            [[nodiscard]] static std::string coefficientText(Complex value);
             Complex getResponseAt(double w) const;
             void normalize();
             double samplingFrequency_;
