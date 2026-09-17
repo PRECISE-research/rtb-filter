@@ -8,6 +8,7 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
                    rtb/Filter/Filter.h
                    rtb/Filter/Polynomial.h
                    rtb/Filter/SosFilter.h
+                   rtb/Filter/SosFilterBank.h
                    rtb/Filter/StateSpaceFilter.h
                    rtb/Filter/TransferFunction.h
                    rtb/Filter/Types.h)
@@ -18,6 +19,7 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Designer.tpp
                                    rtb/Filter/DirectFormFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/SosFilter.tpp
+                                   rtb/Filter/SosFilterBank.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/TransferFunction.tpp)
 
