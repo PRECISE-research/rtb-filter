@@ -96,17 +96,22 @@ namespace rtb {
             order_ = size_ - 1;
         }
 
+        // Whether a top coefficient is zero is a property of that coefficient, not of the sum of all
+        // of them. The sum guard let {1, -1, 0} through untrimmed -- its coefficients cancel, so the
+        // sum is zero -- and it reported order 2 for a polynomial of order 1, while the neighbouring
+        // {1, -2, 0} was trimmed to order 1. It also protected the one case the guard was presumably
+        // written for, the all-zero polynomial, by keeping every zero rather than one; the loop below
+        // stops at one coefficient instead, so the zero polynomial has order 0 like any other
+        // constant. Nothing a downstream pastes in from MATLAB moves: a designed numerator ends in a
+        // non-zero coefficient, and a band-pass numerator whose coefficients sum to exactly zero
+        // (b = {g, 0, -3g, 0, 3g, 0, -g}) was untouched under the old rule and is untouched under
+        // this one.
         template <std::floating_point T>
         void Polynomial<T>::removeHighOrderZeroCoefficients() {
 
-            Complex sum(0);
-            for (auto c : coefficients_)
-                sum += c;
+            while (coefficients_.size() > 1 && coefficients_.back() == Complex{ 0 })
+                coefficients_.pop_back();
 
-            if (coefficients_.size() > 1 && std::abs(sum) != 0) {
-                auto it = std::find_if(coefficients_.rbegin(), coefficients_.rend(), [](Complex v){ return std::abs(v) != 0;      });
-                coefficients_.erase(it.base(), coefficients_.end());
-            }
             updateOrderAndSize();
         }
 
@@ -158,12 +163,6 @@ namespace rtb {
             for (std::size_t i{ 0 }; i < p1.getSize(); ++i)
                 for (std::size_t j{ 0 }; j < p2.getSize(); ++j)
                     product.at(i + j) += p1.coefficients_.at(i)*p2.coefficients_.at(j);
-
-            // Trimmed here rather than left to the constructor, whose guard still refuses to trim a
-            // coefficient set that sums to zero: the zero product sums to zero, and one coefficient
-            // is what the non-empty invariant asks for.
-            while (product.size() > 1 && product.back() == Complex{ 0 })
-                product.pop_back();
 
             return Polynomial<T>(product);
         }

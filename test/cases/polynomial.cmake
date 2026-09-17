@@ -7,4 +7,6 @@ filter_add_test_suite(testPolynomial
             rejectsEmptyCoefficients
             multiplyMatchesConvolve
             multiplyByZeroPolynomial
-            streamsEveryCoefficient)
+            streamsEveryCoefficient
+            trimsTrailingZeros
+            keepsPastedMatlabCoefficients)

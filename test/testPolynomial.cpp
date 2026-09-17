@@ -24,6 +24,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -309,6 +310,162 @@ namespace {
         return failed ? 1 : 0;
     }
 
+
+    int runTrimsTrailingZeros() {
+        bool failed{ false };
+        // The degree of a polynomial is the index of its highest NON-ZERO coefficient. The previous
+        // rule looked at the sum of every coefficient instead, and skipped trimming entirely when
+        // that sum was zero, so two polynomials that differ only in a sign disagreed about their
+        // own order: {1, -2, 0} was trimmed to order 1 and {1, -1, 0} stayed at order 2.
+        struct Trim {
+            std::vector<double> coefficients;
+            std::size_t order;
+            std::size_t size;
+            const char* what;
+        };
+        const Trim trims[]{
+            { { 1.0, -2.0, 0.0 }, 1, 2, "{1, -2, 0} has order 1" },
+            { { 1.0, -1.0, 0.0 }, 1, 2, "{1, -1, 0} has order 1, whatever its coefficients sum to" },
+            { { 1.0, -1.0, 0.0, 0.0, 0.0 }, 1, 2, "and so does {1, -1, 0, 0, 0}" },
+            { { 0.0, 0.0, 0.0 }, 0, 1, "{0, 0, 0} collapses to the single coefficient 0" },
+            { { 0.0 }, 0, 1, "{0} is already that polynomial" },
+            { { 5.0 }, 0, 1, "{5} has order 0" },
+            { { 0.0, 1.0 }, 1, 2, "a zero constant term is not a trailing zero" },
+            { { 1.0, 0.0, 1.0 }, 2, 3, "and neither is a zero in the middle" },
+        };
+        for (const Trim& trim : trims) {
+            const Polynomial<double> polynomial(trim.coefficients);
+            failed |= check(polynomial.getOrder() == trim.order && polynomial.getSize() == trim.size,
+                            std::string(trim.what) + ", got order " + std::to_string(polynomial.getOrder())
+                                + " and size " + std::to_string(polynomial.getSize()));
+        }
+
+        // Trimming must not change what the polynomial IS, only how many coefficients it is stored
+        // in, so the value at a point has to survive it. p(z) = 1 - z has p(2) = -1 whether or not a
+        // zero z^2 term is written down.
+        const Polynomial<double> trimmed({ 1.0, -1.0, 0.0 });
+        failed |= checkClose(trimmed.evaluateAt(Complex(2.0, 0.0)).real(), -1.0, 0.0,
+                             "1 - z still evaluates to -1 at z = 2 after the trailing zero is dropped");
+        failed |= checkClose(trimmed.evaluateAt(Complex(0.0, 1.0)).imag(), -1.0, 0.0,
+                             "and to 1 - i at z = i, imaginary part");
+
+        // The same rule, reached through complex coefficients: an exactly zero complex coefficient
+        // goes, a coefficient with a tiny non-zero imaginary part stays, because it is not zero.
+        const Polynomial<double> complexTrim(std::vector<Complex>{ Complex(1.0, 1.0), Complex(0.0, 0.0) });
+        failed |= check(complexTrim.getSize() == 1, "a trailing (0, 0) is trimmed");
+        const Polynomial<double> keeps(std::vector<Complex>{ Complex(1.0, 0.0), Complex(0.0, 1e-300) });
+        failed |= check(keeps.getSize() == 2, "a trailing (0, 1e-300) is not");
+        return failed ? 1 : 0;
+    }
+
+    int runKeepsPastedMatlabCoefficients() {
+        bool failed{ false };
+        // The coefficient arrays downstream users paste in from MATLAB, up to the 7 taps of a 6th
+        // order design. Nothing here may be trimmed: every array ends in a non-zero coefficient, so
+        // the polynomial has to keep every tap it was given, and the assertions below are properties
+        // of the design rather than of this library -- a band-stop passes DC and stops its own
+        // centre frequency, a band-pass does the opposite -- so a dropped tap shows up as a filter
+        // that no longer does its job and not merely as a different number.
+        //
+        // The 6th-order band-pass numerator is what the old sum-of-coefficients guard turned on:
+        // {g, 0, -3g, 0, 3g, 0, -g} is antisymmetric and its coefficients cancel, so the guard was
+        // deciding whether to trim on a number that is round-off and nothing else -- measured
+        // 1.1102230246251565e-16, one ulp of the largest term, and it could as easily have been 0.
+        // Under the rule that replaces it the question does not arise: the array ends in -g.
+        const std::vector<double> bandPassNumerator{
+            0.64178696497079313, 0.0, -1.9253608949123793, 0.0, 1.9253608949123793, 0.0,
+            -0.64178696497079313 };
+        const std::vector<double> bandPassDenominator{
+            1.0, -0.37677362280313598, -2.06288708521905, 0.45339360080785263, 1.5640831500659751,
+            -0.15543608632371608, -0.4118391329500829 };
+        const std::vector<double> bandStopNumerator{
+            0.99754863962644047, -5.9824797689221523, 14.951983961438474, -19.934105663457874,
+            14.951983961438478, -5.9824797689221567, 0.99754863962644136 };
+        const std::vector<double> bandStopDenominator{
+            1.0, -5.9922745898118759, 14.96421352073793, -19.934093650769078, 14.939748392971325,
+            -5.9726969607212164, 0.99510328842056206 };
+        // The three 3-tap arrays the survey quotes verbatim: a 4 Hz high-pass at 50 Hz, an EMG
+        // high-pass at 2 kHz, and a 20 Hz high-pass at 2 kHz.
+        const std::vector<double> highPassNumerators[]{
+            { 0.6998, -1.3995, 0.6998 },
+            { 0.87518309243813475, -1.7503661848762695, 0.87518309243813475 },
+            { 0.9565, -1.9131, 0.9565 } };
+        const std::vector<double> highPassDenominators[]{
+            { 1.0, -1.3073, 0.4918 },
+            { 1.0, -1.734725768809275, 0.76600660094326378 },
+            { 1.0, -1.9112, 0.9150 } };
+
+        const Polynomial<double> bandPassB(bandPassNumerator);
+        const Polynomial<double> bandPassA(bandPassDenominator);
+        const Polynomial<double> bandStopB(bandStopNumerator);
+        const Polynomial<double> bandStopA(bandStopDenominator);
+        failed |= check(bandPassB.getSize() == 7 && bandPassA.getSize() == 7,
+                        "a 6th-order band-pass keeps all 7 numerator and 7 denominator taps");
+        failed |= check(bandStopB.getSize() == 7 && bandStopA.getSize() == 7,
+                        "and so does a 6th-order band-stop");
+
+        // The sum of the numerator's coefficients IS its value at z = 1, and it is zero to within
+        // one ulp: the number the discarded guard was branching on.
+        failed |= checkClose(bandPassB.evaluateAt(Complex(1.0, 0.0)).real(), 0.0, 1e-15,
+                             "the band-pass numerator's coefficients sum to zero to within one ulp");
+
+        // H(z) on the unit circle. A band-pass is at unit gain in its passband and stops DC; a
+        // band-stop is at unit gain at DC and stops its centre. Both hold only if every tap is
+        // there, because dropping one changes the order of the filter.
+        const double bandPassCentre{ 2.0 * std::numbers::pi * std::sqrt(20.0 * 450.0) / 1000.0 };
+        const Complex atBandPassCentre{ std::polar(1.0, -bandPassCentre) };
+        const double bandPassPassbandGain{
+            std::abs(bandPassB.evaluateAt(atBandPassCentre) / bandPassA.evaluateAt(atBandPassCentre)) };
+        const double bandPassDcGain{
+            std::abs(bandPassB.evaluateAt(Complex(1.0, 0.0)) / bandPassA.evaluateAt(Complex(1.0, 0.0))) };
+        failed |= checkClose(bandPassPassbandGain, 1.0, 1e-4,
+                             "the band-pass is at unit gain at the geometric centre of its band");
+        failed |= checkClose(bandPassDcGain, 0.0, 1e-12, "and stops DC");
+
+        const double bandStopCentre{ 2.0 * std::numbers::pi * 50.0 / 10240.0 };
+        const Complex atBandStopCentre{ std::polar(1.0, -bandStopCentre) };
+        const double bandStopNotchGain{
+            std::abs(bandStopB.evaluateAt(atBandStopCentre) / bandStopA.evaluateAt(atBandStopCentre)) };
+        const double bandStopDcGain{
+            std::abs(bandStopB.evaluateAt(Complex(1.0, 0.0)) / bandStopA.evaluateAt(Complex(1.0, 0.0))) };
+        failed |= checkClose(bandStopDcGain, 1.0, 1e-4, "the band-stop passes DC");
+        // Not zero, and not a reproducible number either. A 48-52 Hz notch at 10240 Hz has poles at
+        // radius 0.9988, and the seven-tap numerator evaluated at the notch centre is an alternating
+        // sum of terms of order 20 that cancels down to 1.7e-15 -- below one ulp of its own largest
+        // term, so what is left is round-off and nothing else. Measured on these same coefficients:
+        // 0.00138 from this Horner evaluation, 0.00287 from numpy.polyval, 0.00399 in 60-digit
+        // arithmetic. The assertion is therefore a band and not a value, and 0.01 is above all
+        // three; the printed number is the one this build got. What the case is really pinning is
+        // that all seven taps are there, because dropping one changes the order of the filter and
+        // moves the notch by far more than this.
+        failed |= check(bandStopNotchGain < 0.01 && bandStopDcGain > 0.99,
+                        "and stops 50 Hz, got " + atFullPrecision(bandStopNotchGain));
+
+        for (std::size_t i = 0; i < 3; ++i) {
+            const Polynomial<double> numerator(highPassNumerators[i]);
+            const Polynomial<double> denominator(highPassDenominators[i]);
+            const std::string label = "3-tap high-pass " + std::to_string(i);
+            failed |= check(numerator.getSize() == 3 && denominator.getSize() == 3,
+                            label + ": keeps all 3 taps");
+            // A high-pass has a double zero at z = 1, so its numerator is nearly zero there and its
+            // gain at Nyquist is one. Both are properties of the pasted design.
+            //
+            // "Nearly" is set by how many digits the consumer pasted, not by this library: the
+            // 4-decimal arrays leave a DC gain of 5.4e-4 and 2.6e-2 (-31.6 dB), while the one
+            // pasted at 17 digits lands at exactly 0. Asserting 1e-3 would fail on a design that is
+            // doing exactly what its author asked for, so the bound is 3e-2 and the measured value
+            // is printed.
+            const double dcGain{
+                std::abs(numerator.evaluateAt(Complex(1.0, 0.0)) / denominator.evaluateAt(Complex(1.0, 0.0))) };
+            const double nyquistGain{
+                std::abs(numerator.evaluateAt(Complex(-1.0, 0.0)) / denominator.evaluateAt(Complex(-1.0, 0.0))) };
+            failed |= check(dcGain < 3e-2, label + ": stops DC, got " + atFullPrecision(dcGain));
+            failed |= checkClose(nyquistGain, 1.0, 1e-3,
+                                 label + ": and passes Nyquist at unit gain");
+        }
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -323,6 +480,8 @@ namespace {
         { "multiplyMatchesConvolve", &runMultiplyMatchesConvolve },
         { "multiplyByZeroPolynomial", &runMultiplyByZeroPolynomial },
         { "streamsEveryCoefficient", &runStreamsEveryCoefficient },
+        { "trimsTrailingZeros", &runTrimsTrailingZeros },
+        { "keepsPastedMatlabCoefficients", &runKeepsPastedMatlabCoefficients },
     };
 
     int usage(const char* program) {
