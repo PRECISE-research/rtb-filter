@@ -21,8 +21,10 @@
 #include <ostream>
 #include <vector>
 
+#include "DeprecatedNamespace.h"
+
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
         template <std::floating_point T = double>
         class StateSpaceFilter {
@@ -54,8 +56,14 @@ namespace rtb {
             T lastFirstDerivative_;
             T lastSecondDerivative_;
         };
-    }
-} // namespace
+    }// namespace filter
+
+    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h carries the attribute and the
+    // message; this reopening is plain, so including our own headers does not warn.
+    namespace Filter {
+        using filter::StateSpaceFilter;
+    }// namespace Filter
+}// namespace rtb
 
 // The definitions. They sit in a .tpp so that this header stays the interface; it is included
 // here, inside the guard, because a class template has no separate translation unit.

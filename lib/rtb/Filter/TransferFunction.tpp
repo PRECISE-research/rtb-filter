@@ -26,7 +26,7 @@
 #include "TransferFunction.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
         template <std::floating_point T>
         void  TransferFunction<T>::normalize() {
@@ -87,7 +87,7 @@ namespace rtb {
             os << "Den: " << tf.denominator_ << std::endl;
             return os;
         }
-    }
-} // namespace
+    }// namespace filter
+}// namespace rtb
 
 #endif

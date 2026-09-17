@@ -26,7 +26,7 @@
 #include "Polynomial.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
         template <std::floating_point T>
         Polynomial<T>::Polynomial(const std::vector<Complex>& coefficients) :
@@ -202,7 +202,7 @@ namespace rtb {
 
             return os;
         }
-    }
-} // namespace
+    }// namespace filter
+}// namespace rtb
 
 #endif

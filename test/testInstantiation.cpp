@@ -56,11 +56,11 @@
 // else, and disabling C4100 around that block is what keeps the MSVC build at zero warnings. It is
 // scoped to the block so that nothing else in this file loses C4100.
 //
-// clang-cl diagnoses the DEFINITION: four -Wunused-parameter at StateSpaceFilter.cpp:86 from every
-// translation unit that includes the header -- testInstantiation, testLegacyBehaviour and
-// testRealTimeSafety, twelve lines in all -- which this pragma silences in none of them, this one
-// included. Only the fix to resetState will. GCC never emits them: -Wunused-parameter is in
-// -Wextra, which the test targets do not turn on.
+// clang-cl diagnoses the DEFINITION: four -Wunused-parameter in StateSpaceFilter.tpp from every
+// translation unit that includes the header and is compiled at /W4, which clang-cl maps to
+// -Wall -Wextra. This pragma silences them in none of those, this one included; only the fix to
+// resetState will. GCC never emits them: -Wunused-parameter is in -Wextra, which the test targets
+// do not turn on, and MSVC's C4100 is what the pragma above answers.
 //
 // Answering any of it by editing the library here would mean fixing an unrelated defect inside a
 // commit whose job is compile coverage.
@@ -70,7 +70,7 @@
 #endif
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
         template class Polynomial<double>;
         template class Polynomial<float>;
         template class TransferFunction<double>;
@@ -79,14 +79,14 @@ namespace rtb {
         template class Filter<float>;
         template class StateSpaceFilter<double>;
         template class StateSpaceFilter<float>;
-    }// namespace Filter
+    }// namespace filter
 }// namespace rtb
 
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
 
-using namespace rtb::Filter;
+using namespace rtb::filter;
 using namespace rtb::test;
 
 namespace {

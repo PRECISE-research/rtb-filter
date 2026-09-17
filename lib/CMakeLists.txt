@@ -1,6 +1,7 @@
 #Author: Elena Ceseracciu
 
-set(Filter_HEADERS rtb/Filter/Filter.h
+set(Filter_HEADERS rtb/Filter/DeprecatedNamespace.h
+                   rtb/Filter/Filter.h
                    rtb/Filter/StateSpaceFilter.h
                    rtb/Filter/TransferFunction.h
                    rtb/Filter/Polynomial.h

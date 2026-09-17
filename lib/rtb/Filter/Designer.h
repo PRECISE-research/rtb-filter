@@ -20,11 +20,12 @@
 #include <concepts>
 #include <numbers>
 
+#include "DeprecatedNamespace.h"
 #include "Polynomial.h"
 #include "TransferFunction.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
         enum class Type { LowPass, HighPass, BandPass };
 
         template <std::floating_point T = double>
@@ -64,7 +65,15 @@ namespace rtb {
             tf.setSamplingFrequency(fs);
             return tf;
         }
-    }
-} // namespace
+    }// namespace filter
+
+    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h carries the attribute and the
+    // message; this reopening is plain, so including our own headers does not warn.
+    namespace Filter {
+        using filter::Type;
+        using filter::butter2ndOrder;
+        using filter::butter;
+    }// namespace Filter
+}// namespace rtb
 
 #endif

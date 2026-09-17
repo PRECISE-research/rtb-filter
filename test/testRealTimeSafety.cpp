@@ -161,7 +161,7 @@ void operator delete[](void* memory, std::size_t, std::align_val_t) noexcept { c
 void operator delete(void* memory, std::align_val_t, const std::nothrow_t&) noexcept { countedFreeAligned(memory); }
 void operator delete[](void* memory, std::align_val_t, const std::nothrow_t&) noexcept { countedFreeAligned(memory); }
 
-using namespace rtb::Filter;
+using namespace rtb::filter;
 using namespace rtb::test;
 
 namespace {

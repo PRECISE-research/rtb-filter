@@ -24,7 +24,7 @@
 #include "Filter.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
         template <std::floating_point T>
         Filter<T>::Filter() :
@@ -131,7 +131,7 @@ namespace rtb {
 
             return os;
         }
-    }
-}// namespace
+    }// namespace filter
+}// namespace rtb
 
 #endif

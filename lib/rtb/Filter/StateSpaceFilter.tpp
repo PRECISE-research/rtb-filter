@@ -26,7 +26,7 @@
 #include "StateSpaceFilter.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
         template <std::floating_point T>
         StateSpaceFilter<T>::StateSpaceFilter() :
@@ -118,7 +118,7 @@ namespace rtb {
 
             return os;
         }
-    }
-} // namespace
+    }// namespace filter
+}// namespace rtb
 
 #endif

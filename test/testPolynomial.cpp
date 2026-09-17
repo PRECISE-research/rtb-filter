@@ -36,7 +36,7 @@
 #include "support/Check.h"
 #include "support/goldens/Polynomial.h"
 
-using namespace rtb::Filter;
+using namespace rtb::filter;
 using namespace rtb::test;
 
 namespace {

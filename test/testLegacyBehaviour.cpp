@@ -47,7 +47,7 @@
 #include "support/goldens/ResponseGrid.h"
 #include "support/goldens/StateSpace.h"
 
-using namespace rtb::Filter;
+using namespace rtb::filter;
 using namespace rtb::test;
 
 namespace {
