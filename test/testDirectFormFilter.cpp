@@ -529,6 +529,173 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runSteadyStateInitReproducesAConstant() {
+        bool failed{ false };
+        // The behaviour scipy.signal.lfilter_zi exists for, asserted as behaviour: a filter seeded
+        // for a constant input produces that constant's settled value from the very first sample and
+        // never moves off it. The oracle is the analytic one -- the settled value is x0 times the DC
+        // gain, which is the ratio of the two coefficient sums -- so nothing here is compared
+        // against this library's own output.
+        //
+        // Measured worst |y[i] - x0*H(1)| over 400 samples of a constant 700, MSVC 14.44 and
+        // GCC 11.4 agreeing to the digit:
+        //
+        //   butterworth order 2, 6 Hz at 1000 Hz      4.5e-13    6.5e-16 of 700
+        //   butterworth order 4, 6 Hz at 1000 Hz      9.6e-08    1.4e-10 of 700
+        //   20-tap moving average                     1.1e-13    1.6e-16 of 700
+        //   single-tap fir, gain 0.7                  0
+        //   6th-order 50 Hz notch at 10240 Hz         2.3e-02    3.3e-05 of 700
+        //
+        // The bands below are those with a factor of ten. They widen with the conditioning of the
+        // polynomial and not with anything about the seeding: the closed form solves the fixed point
+        // exactly and the recursion then walks it, and the two round differently by as much as the
+        // coefficients allow. A cascade of second-order sections holds the same constant to 4.4e-10.
+        const double band[]{ 1e-11, 1e-6, 1e-11, 1e-12, 2e-1 };
+        static_assert(std::size(band) == goldens::transferFunctionCaseCount);
+
+        const double level = 700.0;
+        for (std::size_t index = 0; index < goldens::transferFunctionCaseCount; ++index) {
+            const goldens::TransferFunctionCase& golden = goldens::transferFunctionCases[index];
+            DirectFormFilter<double> filter(designFromGolden<double>(golden));
+
+            double numeratorSum{ 0.0 };
+            double denominatorSum{ 0.0 };
+            for (std::size_t i = 0; i < golden.numeratorSize; ++i)
+                numeratorSum += golden.numerator[i];
+            for (std::size_t i = 0; i < golden.denominatorSize; ++i)
+                denominatorSum += golden.denominator[i];
+            const double settled = level * numeratorSum / denominatorSum;
+
+            filter.resetState(level);
+            double worst{ 0.0 };
+            for (std::size_t i = 0; i < 400; ++i)
+                worst = std::max(worst, std::abs(filter.filter(level) - settled));
+            failed |= checkClose(worst, 0.0, band[index],
+                                 std::string("a seeded filter reproduces a constant 700 from the first sample "
+                                             "for ")
+                                     + golden.name);
+        }
+
+        // The negative control, and the transient this removes: from rest the same order-2 design
+        // starts at 0.24 N and is 281.53 N out on average over the first hundred samples of a 700 N
+        // constant. Without this the assertions above would pass for a seed that did nothing and an
+        // input that happened to be zero.
+        DirectFormFilter<double> fromRest(designFromGolden<double>(goldens::transferFunctionCases[0]));
+        const std::vector<double> constant(makeConstant<double>(400, level));
+        const std::vector<double> zeroState(fromRest.pass(constant, InitialState::Zero));
+        double meanError{ 0.0 };
+        for (std::size_t i = 0; i < 100; ++i)
+            meanError += std::abs(zeroState[i] - level) / 100.0;
+        std::cout << "\tfrom rest the first output is " << atFullPrecision(zeroState.front())
+                  << " and the mean error over the first 100 samples is " << atFullPrecision(meanError)
+                  << std::endl;
+        failed |= check(std::abs(zeroState.front() - level) > 600.0,
+                        "while from rest the first output is nowhere near 700");
+        failed |= checkClose(meanError, 281.53, 0.1,
+                             "and the zero-state start-up transient costs 281.5 N of mean error over the "
+                             "first 100 samples");
+        return failed ? 1 : 0;
+    }
+
+    int runPassDefaultsToZeroState() {
+        bool failed{ false };
+        // The default must not move: every surveyed consumer's first hundred samples depend on it.
+        // Asserted as an identity rather than as a number -- the two-argument call with Zero and the
+        // one-argument call have to be the same doubles, and both have to be the sample loop from
+        // rest.
+        const TransferFunction<double> design(fourStateDesign());
+        const std::vector<double> input(makeConstant<double>(500, 700.0));
+        const std::vector<double> reference(sampleBySample(design, input));
+
+        DirectFormFilter<double> filter(design);
+        const std::vector<double> defaulted(filter.pass(input));
+        const std::vector<double> explicitZero(filter.pass(input, InitialState::Zero));
+        const std::vector<double> seeded(filter.pass(input, InitialState::SteadyState));
+
+        std::size_t defaultDifferences{ 0 };
+        std::size_t zeroDifferences{ 0 };
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            if (defaulted[i] != reference[i])
+                ++defaultDifferences;
+            if (explicitZero[i] != defaulted[i])
+                ++zeroDifferences;
+        }
+        failed |= check(defaultDifferences == 0,
+                        "pass(values) is bit-for-bit the sample loop from rest, differing samples "
+                            + std::to_string(defaultDifferences));
+        failed |= check(zeroDifferences == 0,
+                        "and pass(values, InitialState::Zero) is bit-for-bit pass(values), differing samples "
+                            + std::to_string(zeroDifferences));
+
+        // And that the option is not a no-op, which is the half a wrong default would still pass.
+        failed |= check(std::abs(seeded.front() - 700.0) < 1e-6,
+                        "while the seeded pass is at 700 from its first sample, "
+                            + atFullPrecision(seeded.front()));
+        failed |= check(std::abs(defaulted.front() - 700.0) > 600.0,
+                        "and the default pass is not, " + atFullPrecision(defaulted.front()));
+
+        // An empty signal is not an error, and must not read values.front().
+        const std::vector<double> empty;
+        failed |= check(filter.pass(empty, InitialState::SteadyState).empty(),
+                        "passing an empty signal returns an empty signal");
+        return failed ? 1 : 0;
+    }
+
+    int runNonFiniteSeedFallsBackToRest() {
+        bool failed{ false };
+        const TransferFunction<double> design(fourStateDesign());
+        const double notANumber = std::numeric_limits<double>::quiet_NaN();
+        const double infinity = std::numeric_limits<double>::infinity();
+        const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
+
+        // The oracle is the same filter reset to rest. A seed that cannot be used has to leave the
+        // filter where resetState() would have left it, not merely somewhere finite.
+        const std::vector<double> fromRest(sampleBySample(design, input));
+
+        const double seeds[]{ notANumber, infinity, -infinity };
+        const char* const seedNames[]{ "a NaN", "a positive infinity", "a negative infinity" };
+        for (std::size_t s = 0; s < 3; ++s) {
+            DirectFormFilter<double> filter(design);
+            filter.resetState(seeds[s]);
+            std::size_t notAtRest{ 0 };
+            for (double state : filter.getState()) {
+                if (state != 0.0)
+                    ++notAtRest;
+            }
+            failed |= check(notAtRest == 0,
+                            std::string("resetState(") + seedNames[s]
+                                + ") leaves every state word at rest, words holding something else "
+                                + std::to_string(notAtRest));
+            std::size_t differences{ 0 };
+            for (std::size_t i = 0; i < input.size(); ++i) {
+                if (filter.filter(input[i]) != fromRest[i])
+                    ++differences;
+            }
+            failed |= check(differences == 0,
+                            "and everything filtered after it is bit-for-bit a zero-state pass, differing "
+                            "samples " + std::to_string(differences));
+        }
+
+        // The offline path, which is where a first-sample dropout actually arrives: SteadyState is
+        // the option a caller picks precisely because the first sample is trusted.
+        std::vector<double> dropout(makeConstant<double>(50, 700.0));
+        dropout.front() = notANumber;
+        DirectFormFilter<double> offline(design);
+        const std::vector<double> filtered(offline.pass(dropout, InitialState::SteadyState));
+        std::size_t nonFinite{ 0 };
+        for (double value : filtered) {
+            if (!std::isfinite(value))
+                ++nonFinite;
+        }
+        failed |= check(nonFinite == 0,
+                        "a pass seeded from a dropout produces no non-finite sample at all, measured "
+                            + std::to_string(nonFinite));
+        failed |= check(std::abs(filtered[1]) < 1.0,
+                        "and starts from rest rather than from the dropout, second sample "
+                            + atFullPrecision(filtered[1]));
+        return failed ? 1 : 0;
+    }
+
     int runLinearityAndTimeInvariance() {
         bool failed{ false };
         // Two identities that hold for every linear time-invariant filter and for no filter with a
@@ -740,6 +907,9 @@ namespace {
         { "processDoesNotResetState", &runProcessDoesNotResetState },
         { "processIsInPlaceSafe", &runProcessIsInPlaceSafe },
         { "chunkedProcessEqualsOnePass", &runChunkedProcessEqualsOnePass },
+        { "steadyStateInitReproducesAConstant", &runSteadyStateInitReproducesAConstant },
+        { "passDefaultsToZeroState", &runPassDefaultsToZeroState },
+        { "nonFiniteSeedFallsBackToRest", &runNonFiniteSeedFallsBackToRest },
         { "linearityAndTimeInvariance", &runLinearityAndTimeInvariance },
         { "holdsLastOutputOnNonFiniteInput", &runHoldsLastOutputOnNonFiniteInput },
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },

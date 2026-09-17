@@ -241,6 +241,7 @@ namespace {
                                                                             std::span<double>())));
     static_assert(noexcept(std::declval<DirectFormFilter<double>&>().process(std::span<double>())));
     static_assert(noexcept(std::declval<DirectFormFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<DirectFormFilter<double>&>().resetState(1.0)));
     static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getOrder()));
     static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getState()));
     static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().getNumeratorCoefficients()));

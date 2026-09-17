@@ -24,6 +24,7 @@
 
 #include "DeprecatedNamespace.h"
 #include "TransferFunction.h"
+#include "Types.h"
 
 namespace rtb {
     namespace filter {
@@ -132,9 +133,40 @@ namespace rtb {
 
             void resetState() noexcept;
 
+            // Seed the state with the fixed point of the recursion for a constant input, so that the
+            // very first output is already the settled one and there is no start-up transient at
+            // all. Setting y[n] = y[n-1] = ... = y and x[n] = x0 in the three equations at the top
+            // and solving downwards:
+            //
+            //     y    = x0 * sum(b) / sum(a)          the DC gain times the input
+            //     s[k] = sum over j > k of (b[j]*x0 - a[j]*y)
+            //
+            // For x0 = 1 this is scipy.signal.lfilter_zi for the same coefficients, BIT FOR BIT:
+            // measured 0 on every golden design that has a state -- the order-2 and order-4
+            // Butterworths, the 20-tap moving average and the ill-conditioned 6th-order notch --
+            // against a closed form where scipy solves a linear system instead. The single-tap FIR
+            // has no state at all, and neither has lfilter_zi for it.
+            //
+            // A seed that cannot be used resets to rest instead, because it would go straight into
+            // the recursion and there is no guard downstream that would catch it. That covers a
+            // NON-FINITE steadyValue -- which is what makes pass(values, SteadyState) safe when the
+            // first sample of a recording is a sensor dropout -- and a filter whose sum(a) is zero,
+            // which has a pole at z = 1 and no finite steady state to seed with.
+            void resetState(T steadyValue) noexcept;
+
             // Offline convenience: reset, filter the whole signal, return it. Allocates, so it is
             // not part of the real-time contract.
-            [[nodiscard]] std::vector<T> pass(const std::vector<T>& values);
+            //
+            // The default is a ZERO state, and it stays the default. Seeding from the first sample
+            // is almost always the better answer for a recording -- it removes a transient that is
+            // 281 N wide on a 700 N force plate -- but changing the default silently would move the
+            // first hundred samples of every result every surveyed consumer has ever produced. The
+            // choice is the caller's, and it has to be written down.
+            //
+            // SteadyState seeds from values.front(). When that sample is not finite the seeding is
+            // skipped and the pass starts from rest.
+            [[nodiscard]] std::vector<T> pass(const std::vector<T>& values,
+                                              InitialState initialState = InitialState::Zero);
 
             // False when the last sample offered to filter() was a NaN or an infinity, true again
             // after the next finite sample. Reset by resetState() and by setTransferFunction.

@@ -216,8 +216,45 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        std::vector<T> DirectFormFilter<T>::pass(const std::vector<T>& values) {
-            resetState();
+        void DirectFormFilter<T>::resetState(T steadyValue) noexcept {
+            T numeratorSum{};
+            T denominatorSum{};
+            for (std::size_t i = 0; i < b_.size(); ++i) {
+                numeratorSum += b_[i];
+                denominatorSum += a_[i];
+            }
+            const T settled = steadyValue * numeratorSum / denominatorSum;
+            // One test for both ways a seed can be unusable, because both arrive here as a
+            // non-finite settled value: a steadyValue that is itself a NaN or an infinity, which is
+            // what a first-sample sensor dropout looks like, and a finite one through a filter whose
+            // coefficient sums make the DC gain infinite. Either would be written straight into the
+            // state and from there into every later output, while filter() saw nothing but finite
+            // samples and isLastInputFinite() went on reporting true -- the one failure the
+            // non-finite input policy exists to prevent, arriving through the door marked "I trust
+            // this sample". A seed that cannot be used is no seed, so this falls back to rest.
+            if (!std::isfinite(settled)) {
+                resetState();
+                return;
+            }
+            // Accumulated from the far end inwards, so that the sum over j > k is built once rather
+            // than recomputed for every k: s[k] is s[k+1] plus this tap's own contribution.
+            T running{};
+            for (std::size_t k = s_.size(); k-- > 0;) {
+                running += b_[k + 1] * steadyValue - a_[k + 1] * settled;
+                s_[k] = running;
+            }
+            // The held output for a non-finite first sample is the settled one, not zero: a filter
+            // that was told what it is starting from should not answer a dropout with 0.
+            lastOutput_ = settled;
+            lastInputFinite_ = true;
+        }
+
+        template <std::floating_point T>
+        std::vector<T> DirectFormFilter<T>::pass(const std::vector<T>& values, InitialState initialState) {
+            if (initialState == InitialState::SteadyState && !values.empty())
+                resetState(values.front());
+            else
+                resetState();
             std::vector<T> filtered;
             filtered.reserve(values.size());
             for (T value : values)

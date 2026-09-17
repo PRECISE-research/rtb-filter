@@ -12,6 +12,9 @@ filter_add_test_suite(testDirectFormFilter
             processDoesNotResetState
             processIsInPlaceSafe
             chunkedProcessEqualsOnePass
+            steadyStateInitReproducesAConstant
+            passDefaultsToZeroState
+            nonFiniteSeedFallsBackToRest
             linearityAndTimeInvariance
             holdsLastOutputOnNonFiniteInput
             floatAgreesWithDouble
