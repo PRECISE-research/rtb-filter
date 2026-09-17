@@ -17,6 +17,7 @@
 #define rtb_Filter_Designer_tpp
 
 #include <cmath>
+#include <complex>
 #include <concepts>
 #include <cstddef>
 #include <iomanip>
@@ -58,9 +59,15 @@ namespace rtb {
                 return stream.str();
             }
 
-            inline void validateOrder(const char* designer, std::size_t order) {
+            // The argument NAME is a parameter for the same reason validateSectionCount exists: the
+            // band designers count prototype poles and call their argument prototypeOrder, and a
+            // message that says "order=0" sends the reader looking for an argument they never
+            // passed.
+            inline void validateOrder(const char* designer, std::size_t order,
+                                      const char* argumentName = "order") {
                 if (order < 1)
-                    throw std::invalid_argument(std::string(designer) + ": order must be at least 1, got order="
+                    throw std::invalid_argument(std::string(designer) + ": " + argumentName
+                                                + " must be at least 1, got " + argumentName + "="
                                                 + std::to_string(order));
             }
 
@@ -94,6 +101,17 @@ namespace rtb {
                     throw std::invalid_argument(std::string(designer)
                                                 + ": qualityFactor must be finite and positive, got qualityFactor="
                                                 + designerText(qualityFactor));
+            }
+
+            inline void validateBandEdges(const char* designer, double lowHz, double highHz,
+                                          double sampleRateHz) {
+                const double nyquistHz = 0.5 * sampleRateHz;
+                if (!(lowHz > 0.0 && lowHz < highHz && highHz < nyquistHz))
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": the band must satisfy 0 < lowHz < highHz < sampleRateHz/2,"
+                                                  " got lowHz=" + designerText(lowHz) + ", highHz="
+                                                + designerText(highHz) + ", sampleRateHz="
+                                                + designerText(sampleRateHz));
             }
 
             // The last check, and the one that is not about the arguments: what came out. A design
@@ -193,6 +211,204 @@ namespace rtb {
                 design.sections.push_back(lowPassBiquad<T>(cutoffHz, sampleRateHz, qualityFactor));
             detail::validateDesign("butterworthLowPass", design);
             return design;
+        }
+
+        template <std::floating_point T>
+        BiquadCoefficients<T> highPassBiquad(double cutoffHz, double sampleRateHz, double qualityFactor) {
+            detail::validateSampleRate("highPassBiquad", sampleRateHz);
+            detail::validateCutoff("highPassBiquad", cutoffHz, sampleRateHz);
+            detail::validateQualityFactor("highPassBiquad", qualityFactor);
+            const double k = std::tan(std::numbers::pi * cutoffHz / sampleRateHz);
+            const double kSquared = k * k;
+            const double normalisation = 1.0 / (1.0 + k / qualityFactor + kSquared);
+            BiquadCoefficients<T> section;
+            section.b0 = static_cast<T>(normalisation);
+            section.b1 = static_cast<T>(-2.0 * normalisation);
+            section.b2 = section.b0;
+            section.a1 = static_cast<T>(2.0 * (kSquared - 1.0) * normalisation);
+            section.a2 = static_cast<T>((1.0 - k / qualityFactor + kSquared) * normalisation);
+            return section;
+        }
+
+        template <std::floating_point T>
+        BiquadCoefficients<T> firstOrderHighPassBiquad(double cutoffHz, double sampleRateHz) {
+            detail::validateSampleRate("firstOrderHighPassBiquad", sampleRateHz);
+            detail::validateCutoff("firstOrderHighPassBiquad", cutoffHz, sampleRateHz);
+            const double k = std::tan(std::numbers::pi * cutoffHz / sampleRateHz);
+            const double normalisation = 1.0 / (k + 1.0);
+            BiquadCoefficients<T> section;
+            section.b0 = static_cast<T>(normalisation);
+            section.b1 = static_cast<T>(-normalisation);
+            section.b2 = T{ 0 };
+            section.a1 = static_cast<T>((k - 1.0) * normalisation);
+            section.a2 = T{ 0 };
+            return section;
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> butterworthHighPass(std::size_t order, double cutoffHz, double sampleRateHz) {
+            detail::validateOrder("butterworthHighPass", order);
+            detail::validateSampleRate("butterworthHighPass", sampleRateHz);
+            detail::validateCutoff("butterworthHighPass", cutoffHz, sampleRateHz);
+            SosParameters<T> design;
+            design.sampleRateHz = sampleRateHz;
+            design.sections.reserve(order / 2 + order % 2);
+            if (order % 2 == 1)
+                design.sections.push_back(firstOrderHighPassBiquad<T>(cutoffHz, sampleRateHz));
+            for (double qualityFactor : butterworthQualityFactors(order))
+                design.sections.push_back(highPassBiquad<T>(cutoffHz, sampleRateHz, qualityFactor));
+            detail::validateDesign("butterworthHighPass", design);
+            return design;
+        }
+
+        namespace detail {
+
+            // The analog Butterworth prototype poles with a strictly positive imaginary part:
+            // p_k = exp(j*pi*(2k + N + 1)/(2N)) for the k that land in the upper half plane. An odd
+            // order also has the single real pole at -1, which the callers handle separately,
+            // because its two transformed roots pair with EACH OTHER rather than with a conjugate.
+            //
+            // The upper-half test is against 1e-12 rather than against zero: for an odd order the
+            // real pole's angle is a double near pi, whose sine is about 1.2e-16 rather than 0. The
+            // nearest genuinely complex pole has imaginary part sin(pi/(2N)), which is 0.156 at
+            // N = 10, so the threshold separates the two by fourteen orders of magnitude.
+            [[nodiscard]] inline std::vector<std::complex<double>> butterworthPrototypePoles(std::size_t order) {
+                std::vector<std::complex<double>> poles;
+                poles.reserve(order / 2);
+                for (std::size_t k = 0; k < order; ++k) {
+                    const double angle = std::numbers::pi
+                                       * (2.0 * static_cast<double>(k) + static_cast<double>(order) + 1.0)
+                                       / (2.0 * static_cast<double>(order));
+                    const std::complex<double> pole(std::cos(angle), std::sin(angle));
+                    if (pole.imag() > 1e-12)
+                        poles.push_back(pole);
+                }
+                return poles;
+            }
+
+            // z = (1 + s)/(1 - s): the bilinear map, with the pre-warp already folded into the
+            // tangents the band edges were turned into.
+            [[nodiscard]] inline std::complex<double> bilinear(const std::complex<double>& s) {
+                return (1.0 + s) / (1.0 - s);
+            }
+
+            // One section, from a denominator {1, a1, a2} and the band numerator, normalised so
+            // that the cascade has unit gain where the response is meant to be flat: at the band
+            // centre for a band-pass, at DC for a band-stop. Each section is normalised on its own,
+            // which is what keeps the intermediate signals at the scale of the input.
+            template <std::floating_point T>
+            [[nodiscard]] BiquadCoefficients<T> bandSection(bool bandStop, double a1, double a2,
+                                                            double centreRadians) {
+                double b0{ 1.0 }, b1{ 0.0 }, b2{ -1.0 };
+                double gain{ 0.0 };
+                if (bandStop) {
+                    b1 = -2.0 * std::cos(centreRadians);
+                    b2 = 1.0;
+                    gain = (1.0 + a1 + a2) / (b0 + b1 + b2);
+                } else {
+                    const std::complex<double> zInverse(std::cos(centreRadians), -std::sin(centreRadians));
+                    const std::complex<double> numerator = b0 + zInverse * (b1 + zInverse * b2);
+                    const std::complex<double> denominator = 1.0 + zInverse * (a1 + zInverse * a2);
+                    gain = std::abs(denominator / numerator);
+                }
+                BiquadCoefficients<T> section;
+                section.b0 = static_cast<T>(b0 * gain);
+                section.b1 = static_cast<T>(b1 * gain);
+                section.b2 = static_cast<T>(b2 * gain);
+                section.a1 = static_cast<T>(a1);
+                section.a2 = static_cast<T>(a2);
+                return section;
+            }
+
+            // The shared body of butterworthBandPass and butterworthBandStop. The two differ only
+            // in how a prototype pole is transformed and in the numerator, and writing them out
+            // twice would be two places for the odd-order pairing to be wrong in.
+            template <std::floating_point T>
+            [[nodiscard]] SosParameters<T> butterworthBand(const char* designer, bool bandStop,
+                                                           std::size_t prototypeOrder, double lowHz,
+                                                           double highHz, double sampleRateHz) {
+                validateOrder(designer, prototypeOrder, "prototypeOrder");
+                validateSampleRate(designer, sampleRateHz);
+                validateBandEdges(designer, lowHz, highHz, sampleRateHz);
+
+                const double warpedLow = std::tan(std::numbers::pi * lowHz / sampleRateHz);
+                const double warpedHigh = std::tan(std::numbers::pi * highHz / sampleRateHz);
+                const double centreSquared = warpedLow * warpedHigh;
+                const double bandwidth = warpedHigh - warpedLow;
+                const double centreRadians = 2.0 * std::atan(std::sqrt(centreSquared));
+
+                SosParameters<T> design;
+                design.sampleRateHz = sampleRateHz;
+                design.sections.reserve(prototypeOrder);
+
+                // The real prototype pole first, so that an odd-order band design is laid out like
+                // an odd-order low-pass: the section carrying the unpaired pole at the head. The
+                // band-pass transform BW*p/2 and the band-stop transform BW/(2p) agree at p = -1,
+                // so this shift is the same for both.
+                if (prototypeOrder % 2 == 1) {
+                    const std::complex<double> shift(-0.5 * bandwidth, 0.0);
+                    const std::complex<double> halfWidth(std::sqrt(shift * shift - centreSquared));
+                    const std::complex<double> first(bilinear(shift + halfWidth));
+                    const std::complex<double> second(bilinear(shift - halfWidth));
+                    // BOTH roots, in ONE section. The header says what dropping one of them costs.
+                    design.sections.push_back(bandSection<T>(bandStop, -(first + second).real(),
+                                                             (first * second).real(), centreRadians));
+                }
+                for (const std::complex<double>& pole : butterworthPrototypePoles(prototypeOrder)) {
+                    const std::complex<double> shift(bandStop ? bandwidth / (2.0 * pole)
+                                                              : bandwidth * pole / 2.0);
+                    const std::complex<double> halfWidth(std::sqrt(shift * shift - centreSquared));
+                    // A complex prototype pole gives two roots that belong to two DIFFERENT
+                    // sections: each pairs with the conjugate root coming from the conjugate pole,
+                    // which is not in the list, so each conjugate pair is written out directly as
+                    // {1, -2 Re z, |z|^2} rather than multiplied out.
+                    const std::complex<double> roots[]{ shift + halfWidth, shift - halfWidth };
+                    for (const std::complex<double>& root : roots) {
+                        const std::complex<double> z(bilinear(root));
+                        design.sections.push_back(
+                            bandSection<T>(bandStop, -2.0 * z.real(), std::norm(z), centreRadians));
+                    }
+                }
+                validateDesign(designer, design);
+                return design;
+            }
+        }// namespace detail
+
+        template <std::floating_point T>
+        SosParameters<T> butterworthBandPass(std::size_t prototypeOrder, double lowHz, double highHz,
+                                             double sampleRateHz) {
+            return detail::butterworthBand<T>("butterworthBandPass", false, prototypeOrder, lowHz, highHz,
+                                              sampleRateHz);
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> butterworthBandStop(std::size_t prototypeOrder, double lowHz, double highHz,
+                                             double sampleRateHz) {
+            return detail::butterworthBand<T>("butterworthBandStop", true, prototypeOrder, lowHz, highHz,
+                                              sampleRateHz);
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> butterworth(Response response, std::size_t order, double firstHz, double secondHz,
+                                     double sampleRateHz) {
+            switch (response) {
+            case Response::LowPass:
+                return butterworthLowPass<T>(order, firstHz, sampleRateHz);
+            case Response::HighPass:
+                return butterworthHighPass<T>(order, firstHz, sampleRateHz);
+            case Response::BandPass:
+                return butterworthBandPass<T>(order, firstHz, secondHz, sampleRateHz);
+            case Response::BandStop:
+                return butterworthBandStop<T>(order, firstHz, secondHz, sampleRateHz);
+            }
+            // Not a default label: with all four enumerators listed and every one of them
+            // returning, a fifth added to Response is a compiler warning here. The throw is for
+            // what the compiler cannot see -- a value that is not an enumerator at all, which is
+            // what a cast from an integer read out of a configuration file produces, and this
+            // overload exists for exactly the caller who does that.
+            throw std::invalid_argument("butterworth: response is not one of the four Response "
+                                        "enumerators, got response="
+                                        + std::to_string(static_cast<int>(response)));
         }
 
         template <std::floating_point T>

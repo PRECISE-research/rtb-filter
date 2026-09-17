@@ -116,6 +116,76 @@ namespace rtb {
         [[nodiscard]] SosParameters<T> butterworthLowPass(std::size_t order, double cutoffHz,
                                                           double sampleRateHz);
 
+        // One second-order high-pass section: the same denominator as lowPassBiquad, because a
+        // high-pass and a low-pass at the same cutoff and Q have the same poles, with the numerator
+        // b = {1, -2, 1}/(1 + K/Q + K^2). Its zeros sit at z = 1, so it is exactly zero at DC.
+        //
+        // Verified against scipy.signal.butter(..., btype='highpass', output='sos') for N = 1..10
+        // over six cutoff to rate ratios: worst |H| difference 6.3e-11, gain at the cutoff
+        // -3.0103 dB, and an odd order has gain exactly 1.0 at Nyquist.
+        template <std::floating_point T = double>
+        [[nodiscard]] BiquadCoefficients<T> highPassBiquad(double cutoffHz, double sampleRateHz,
+                                                           double qualityFactor);
+
+        // The first-order high-pass, b = {1, -1, 0}/(K + 1), a = {1, (K - 1)/(K + 1), 0}.
+        template <std::floating_point T = double>
+        [[nodiscard]] BiquadCoefficients<T> firstOrderHighPassBiquad(double cutoffHz, double sampleRateHz);
+
+        // A Butterworth high-pass of any order, laid out exactly like butterworthLowPass: the
+        // first-order section first when the order is odd, then the pairs in increasing Q.
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> butterworthHighPass(std::size_t order, double cutoffHz,
+                                                           double sampleRateHz);
+
+        // Butterworth band-pass and band-stop between lowHz and highHz. prototypeOrder is the order
+        // of the LOW-PASS PROTOTYPE, so the design has 2*prototypeOrder poles and prototypeOrder
+        // sections -- the same convention as scipy.signal.butter(N, [low, high]).
+        //
+        // Both edges are 3.0103 dB down whatever the order, which is the definition of the band.
+        // The algorithm is the analog low-pass to band-pass pole transform followed by a per-section
+        // bilinear, never a polynomial expansion:
+        //
+        //   Wl = tan(pi*lowHz/fs), Wh = tan(pi*highHz/fs), w0^2 = Wl*Wh, BW = Wh - Wl
+        //   for each prototype pole p:  a = BW*p/2 (band-pass) or BW/(2p) (band-stop)
+        //                               d = sqrt(a^2 - w0^2),  the two roots are a +- d
+        //   bilinear z = (1 + s)/(1 - s); numerator {1, 0, -1} (band-pass) or
+        //   {1, -2cos(wc), 1} (band-stop), normalised at the band centre or at DC.
+        //
+        // THE ODD-ORDER CASE IS THE ONE TO GET RIGHT. Every complex prototype pole contributes two
+        // transformed roots that belong to two different sections, one each with its conjugate. The
+        // single REAL prototype pole of an odd order contributes two roots that belong to the SAME
+        // section: den = {1, -(z1 + z2), z1*z2}, which is real whether d came out real or
+        // imaginary. Taking only one of them -- which is what falls out of writing the loop the
+        // obvious way -- costs a pole, and on a wide band it is not subtle: at 0.5 to 6 Hz on a
+        // 100 Hz rate the dropped-root band-pass is +3.8997 dB at the lower edge and -9.9203 dB at
+        // the upper one, against -3.0103 dB at both for the design below. On a narrow band d comes
+        // out imaginary, z1 and z2 are already conjugates, and the two spellings agree exactly --
+        // which is why the mistake survives any test that only looks at narrow bands.
+        //
+        // Verified against scipy for prototype orders 1..5 over four bands from 0.5-6 Hz at 100 Hz
+        // to 100-300 Hz at 1 kHz: section denominators to 7.7e-15 relative, the full response to
+        // 7.1e-12, both edges -3.0103 dB to 5.8e-11 dB.
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> butterworthBandPass(std::size_t prototypeOrder, double lowHz,
+                                                           double highHz, double sampleRateHz);
+
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> butterworthBandStop(std::size_t prototypeOrder, double lowHz,
+                                                           double highHz, double sampleRateHz);
+
+        // The four designs behind one entry point, for a caller whose response is a run-time choice
+        // -- read from a configuration file, say. secondHz is the upper band edge for BandPass and
+        // BandStop, and is IGNORED for LowPass and HighPass, which have one edge: passing it a
+        // value there is not an error, because a caller looping over the four responses with one
+        // pair of frequencies is exactly who this overload is for.
+        //
+        // A response that is not one of the four enumerators -- a cast from an integer read out of
+        // that configuration file -- is rejected naming the value, not quietly designed as one of
+        // them.
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> butterworth(Response response, std::size_t order, double firstHz,
+                                                   double secondHz, double sampleRateHz);
+
         // scipy's and MATLAB's spelling for a low-pass, and this IS a true Nth-order Butterworth:
         // -3.0103 dB at cutoffHz whatever the order. It is butterworthLowPass under the name most
         // callers already know.

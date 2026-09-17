@@ -101,6 +101,15 @@ namespace {
         return denominators;
     }
 
+    // The band design a golden row describes, band-pass or band-stop.
+    [[nodiscard]] SosParameters<double> butterworthBand(const goldens::SosDesign& golden) {
+        if (std::strcmp(golden.response, "bandPass") == 0)
+            return butterworthBandPass<double>(golden.order, golden.firstHz, golden.secondHz,
+                                               golden.sampleRateHz);
+        return butterworthBandStop<double>(golden.order, golden.firstHz, golden.secondHz,
+                                           golden.sampleRateHz);
+    }
+
     [[nodiscard]] std::string describe(const goldens::SosDesign& golden) {
         return std::string(" for ") + golden.name;
     }
@@ -421,6 +430,234 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // Every golden row whose response column matches, compared against the design this library
+    // produces for the same arguments. Returns how many rows it compared, so that a filter string
+    // that matches nothing fails the case instead of passing it vacuously.
+    [[nodiscard]] std::size_t compareGoldens(const char* response, bool& failed, double denominatorTolerance,
+                                             double responseTolerance) {
+        std::size_t compared{ 0 };
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, response) != 0)
+                continue;
+            ++compared;
+            SosParameters<double> design;
+            if (std::strcmp(response, "highPass") == 0)
+                design = butterworthHighPass<double>(golden.order, golden.firstHz, golden.sampleRateHz);
+            else if (std::strcmp(response, "bandPass") == 0)
+                design = butterworthBandPass<double>(golden.order, golden.firstHz, golden.secondHz,
+                                                     golden.sampleRateHz);
+            else
+                design = butterworthBandStop<double>(golden.order, golden.firstHz, golden.secondHz,
+                                                     golden.sampleRateHz);
+            failed = matchesGolden(design, golden, denominatorTolerance, responseTolerance) || failed;
+        }
+        return compared;
+    }
+
+    int runHighPassMatchesScipy() {
+        bool failed{ false };
+        const std::size_t compared = compareGoldens("highPass", failed, 1e-12, 1e-9);
+        failed |= check(compared == 80, "eighty high-pass designs were compared, not none");
+        // A high-pass is exactly zero at DC -- its zeros sit on z = 1 -- and that is the one thing
+        // about it no tolerance can soften.
+        for (std::size_t order = 1; order <= 10; ++order) {
+            const SosParameters<double> design(butterworthHighPass<double>(order, 100.0, 1000.0));
+            failed |= checkClose(std::abs(responseAt(design, 0.0)), 0.0, 1e-15,
+                                 "the gain at DC is zero at order " + std::to_string(order));
+            failed |= checkCloseRel(std::abs(responseAt(design, pi)), 1.0, 1e-12,
+                                    "and the gain at Nyquist is 1 at order " + std::to_string(order));
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runBandPassMatchesScipy() {
+        bool failed{ false };
+        const std::size_t compared = compareGoldens("bandPass", failed, 1e-12, 1e-9);
+        failed |= check(compared == 20, "twenty band-pass designs were compared, not none");
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, "bandPass") != 0)
+                continue;
+            const SosParameters<double> design(butterworthBandPass<double>(
+                golden.order, golden.firstHz, golden.secondHz, golden.sampleRateHz));
+            // A band-pass has 2N poles in N sections, and is exactly zero at DC and at Nyquist.
+            failed |= check(design.sections.size() == golden.order,
+                            "a band-pass of prototype order N is N sections" + describe(golden));
+            failed |= checkClose(std::abs(responseAt(design, 0.0)), 0.0, 1e-14, "zero at DC" + describe(golden));
+            failed |= checkClose(std::abs(responseAt(design, pi)), 0.0, 1e-14,
+                                 "and zero at Nyquist" + describe(golden));
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runBandStopMatchesScipy() {
+        bool failed{ false };
+        const std::size_t compared = compareGoldens("bandStop", failed, 1e-12, 1e-9);
+        failed |= check(compared == 20, "twenty band-stop designs were compared, not none");
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, "bandStop") != 0)
+                continue;
+            const SosParameters<double> design(butterworthBandStop<double>(
+                golden.order, golden.firstHz, golden.secondHz, golden.sampleRateHz));
+            failed |= check(design.sections.size() == golden.order,
+                            "a band-stop of prototype order N is N sections" + describe(golden));
+            // A band-stop passes DC and Nyquist at unit gain: that is what makes it a stop band and
+            // not a notch that eats the signal around it.
+            failed |= checkCloseRel(std::abs(responseAt(design, 0.0)), 1.0, 1e-12,
+                                    "unit gain at DC" + describe(golden));
+            failed |= checkCloseRel(std::abs(responseAt(design, pi)), 1.0, 1e-9,
+                                    "and at Nyquist" + describe(golden));
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runBandEdgesAreMinusThreeDb() {
+        bool failed{ false };
+        // The definition of a band edge, asserted for every band design in the goldens and for the
+        // high-pass cutoff as well. magnitudeAtFirstHz and magnitudeAtSecondHz are scipy's own
+        // sosfreqz evaluated AT the edges, which the log-spaced grid never lands on, so this
+        // compares against scipy as well as against the -3.0103 dB identity.
+        std::size_t compared{ 0 };
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            const bool isBand = std::strcmp(golden.response, "bandPass") == 0
+                             || std::strcmp(golden.response, "bandStop") == 0;
+            if (!isBand && std::strcmp(golden.response, "highPass") != 0)
+                continue;
+            ++compared;
+            const SosParameters<double> design(
+                isBand ? butterworthBand(golden)
+                       : butterworthHighPass<double>(golden.order, golden.firstHz, golden.sampleRateHz));
+            failed |= checkClose(gainDbAt(design, golden.firstHz), goldens::minusThreeDecibels, 0.001,
+                                 "the lower edge is -3.0103 dB down" + describe(golden));
+            failed |= checkCloseRel(std::abs(responseAt(design, radiansPerSample(golden.firstHz,
+                                                                                golden.sampleRateHz))),
+                                    golden.magnitudeAtFirstHz, 1e-9,
+                                    "and it is scipy's own magnitude there" + describe(golden));
+            if (!isBand)
+                continue;
+            failed |= checkClose(gainDbAt(design, golden.secondHz), goldens::minusThreeDecibels, 0.001,
+                                 "the upper edge is -3.0103 dB down too" + describe(golden));
+            failed |= checkCloseRel(std::abs(responseAt(design, radiansPerSample(golden.secondHz,
+                                                                                golden.sampleRateHz))),
+                                    golden.magnitudeAtSecondHz, 1e-9,
+                                    "and scipy's magnitude there" + describe(golden));
+        }
+        failed |= check(compared == 120, "a hundred and twenty edges were measured, not none");
+        return failed ? 1 : 0;
+    }
+
+    int runOddPrototypeOrderKeepsBothRealPoleRoots() {
+        bool failed{ false };
+        // The band transform sends the single REAL prototype pole of an odd order to TWO roots that
+        // belong to the SAME section. Dropping one of them is what falls out of writing the loop
+        // the obvious way, and on a narrow band it makes no difference at all, because the two
+        // roots are already a conjugate pair there.
+        //
+        // 0.5 to 6 Hz at 100 Hz is the committed configuration where they are NOT: the half-width
+        // sqrt(a^2 - w0^2) comes out real, the two roots are two distinct real numbers, and keeping
+        // only one costs a pole. Measured on the dropped-root implementation in Python: +3.8997 dB
+        // at the lower edge and -9.9203 dB at the upper one, for every odd prototype order, against
+        // -3.0103 dB at both here. So the assertions below are the edges, at an order where the
+        // real pole exists, on the band where the shortcut shows.
+        for (std::size_t prototypeOrder : { std::size_t{ 1 }, std::size_t{ 3 }, std::size_t{ 5 } }) {
+            const std::string label = " at prototype order " + std::to_string(prototypeOrder);
+            const SosParameters<double> wide(butterworthBandPass<double>(prototypeOrder, 0.5, 6.0, 100.0));
+            failed |= check(wide.sections.size() == prototypeOrder,
+                            "the wide band-pass has one section per prototype pole" + label);
+            failed |= checkClose(gainDbAt(wide, 0.5), goldens::minusThreeDecibels, 0.001,
+                                 "the lower edge of the wide band is -3.0103 dB, not +3.90" + label);
+            failed |= checkClose(gainDbAt(wide, 6.0), goldens::minusThreeDecibels, 0.001,
+                                 "and the upper edge is -3.0103 dB, not -9.92" + label);
+            failed |= check(isStable(wide), "and every section of it is stable" + label);
+
+            // The same shape for the band-stop, whose real pole takes the reciprocal transform.
+            const SosParameters<double> stop(butterworthBandStop<double>(prototypeOrder, 0.5, 6.0, 100.0));
+            failed |= checkClose(gainDbAt(stop, 0.5), goldens::minusThreeDecibels, 0.001,
+                                 "the band-stop lower edge too" + label);
+            failed |= checkClose(gainDbAt(stop, 6.0), goldens::minusThreeDecibels, 0.001,
+                                 "and its upper edge" + label);
+
+            // The narrow band is where the shortcut hides: assert it as well, so that the case says
+            // which configurations discriminate and which do not.
+            const SosParameters<double> narrow(
+                butterworthBandPass<double>(prototypeOrder, 48.0, 52.0, 10240.0));
+            failed |= checkClose(gainDbAt(narrow, 48.0), goldens::minusThreeDecibels, 0.001,
+                                 "the narrow 48-52 Hz band-pass is -3.0103 dB at its lower edge" + label);
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runResponseSelectorDesignsAllFour() {
+        bool failed{ false };
+        // butterworth(Response, ...) has to be the four designers and nothing else, so each pair is
+        // compared at zero tolerance rather than by its response.
+        const double sampleRateHz = 1000.0;
+        const SosParameters<double> lowPass(butterworth<double>(Response::LowPass, 4, 6.0, 0.0, sampleRateHz));
+        const SosParameters<double> highPass(butterworth<double>(Response::HighPass, 3, 20.0, 0.0, sampleRateHz));
+        const SosParameters<double> bandPass(butterworth<double>(Response::BandPass, 3, 4.0, 20.0, sampleRateHz));
+        const SosParameters<double> bandStop(butterworth<double>(Response::BandStop, 2, 4.0, 20.0, sampleRateHz));
+        const SosParameters<double> wantLowPass(butterworthLowPass<double>(4, 6.0, sampleRateHz));
+        const SosParameters<double> wantHighPass(butterworthHighPass<double>(3, 20.0, sampleRateHz));
+        const SosParameters<double> wantBandPass(butterworthBandPass<double>(3, 4.0, 20.0, sampleRateHz));
+        const SosParameters<double> wantBandStop(butterworthBandStop<double>(2, 4.0, 20.0, sampleRateHz));
+
+        const SosParameters<double>* got[]{ &lowPass, &highPass, &bandPass, &bandStop };
+        const SosParameters<double>* want[]{ &wantLowPass, &wantHighPass, &wantBandPass, &wantBandStop };
+        const char* names[]{ "LowPass", "HighPass", "BandPass", "BandStop" };
+        for (std::size_t i = 0; i < 4; ++i) {
+            const std::string label = std::string(" for Response::") + names[i];
+            failed |= check(got[i]->sections.size() == want[i]->sections.size(),
+                            "the selector designs the same number of sections" + label);
+            for (std::size_t k = 0; k < got[i]->sections.size() && k < want[i]->sections.size(); ++k) {
+                failed |= checkClose(got[i]->sections[k].a1, want[i]->sections[k].a1, 0.0,
+                                     "and section " + std::to_string(k) + " denominator" + label);
+                failed |= checkClose(got[i]->sections[k].b1, want[i]->sections[k].b1, 0.0,
+                                     "and its numerator" + label);
+            }
+        }
+        // secondHz is documented as ignored for the two single-edge responses, so a caller looping
+        // over all four with one pair of frequencies gets the same low-pass either way.
+        const SosParameters<double> withSecond(
+            butterworth<double>(Response::LowPass, 4, 6.0, 20.0, sampleRateHz));
+        failed |= checkClose(withSecond.sections.front().a1, lowPass.sections.front().a1, 0.0,
+                             "secondHz is ignored for a low-pass, as documented");
+        // A response read from a configuration file arrives as an integer and is cast. A value
+        // that is not one of the four has to be rejected, not designed as whichever branch the
+        // switch happens to fall out of.
+        failed |= checkThrows([] {
+            return butterworth<double>(static_cast<Response>(99), 2, 4.0, 20.0, 1000.0);
+        }, "response=99", "a response that is not an enumerator is rejected naming its value");
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsInvertedBand() {
+        bool failed{ false };
+        failed |= checkThrows([] { return butterworthBandPass<double>(2, 20.0, 4.0, 1000.0); },
+                              "lowHz=20", "an inverted band is rejected naming the lower edge");
+        failed |= checkThrows([] { return butterworthBandPass<double>(2, 20.0, 4.0, 1000.0); },
+                              "highHz=4", "and the upper edge it is above");
+        failed |= checkThrows([] { return butterworthBandStop<double>(2, 20.0, 20.0, 1000.0); },
+                              "highHz=20", "so is a band of zero width");
+        failed |= checkThrows([] { return butterworthBandStop<double>(2, 0.0, 20.0, 1000.0); },
+                              "lowHz=0", "and a band that starts at DC");
+        failed |= checkThrows([] { return butterworthBandPass<double>(2, 100.0, 500.0, 1000.0); },
+                              "highHz=500", "an upper edge at Nyquist is rejected");
+        // "prototypeOrder=0" and not "order=0": the band designers take the order of the LOW-PASS
+        // PROTOTYPE and the message has to name the argument the caller wrote. "order=0" would
+        // pass this assertion as a substring, which is why the whole name is asserted.
+        failed |= checkThrows([] { return butterworthBandPass<double>(0, 4.0, 20.0, 1000.0); },
+                              "prototypeOrder=0", "and a zero prototype order, named as the caller spells it");
+        failed |= checkThrows([] { return butterworthBandStop<double>(0, 4.0, 20.0, 1000.0); },
+                              "prototypeOrder=0", "the band-stop names it the same way");
+        failed |= checkThrows([] { return butterworthHighPass<double>(4, 500.0, 1000.0); },
+                              "cutoffHz=500", "the high-pass rejects a cutoff at Nyquist too");
+        failed |= checkThrows([] { return highPassBiquad<double>(6.0, 1000.0, 0.0); },
+                              "qualityFactor=0", "and the high-pass section a zero quality factor");
+        // The message names the sample rate the Nyquist limit came from, as the low-pass one does.
+        failed |= checkThrows([] { return butterworthBandPass<double>(2, 100.0, 500.0, 1000.0); },
+                              "sampleRateHz=1000", "the band message names the sample rate");
+        return failed ? 1 : 0;
+    }
+
     int runButterIsATrueNthOrderButterworth() {
         bool failed{ false };
         // The commit that made this case pass is the one that changed what butter means. Before it,
@@ -524,6 +761,13 @@ namespace {
         { "rejectsCutoffAtOrAboveNyquist", &runRejectsCutoffAtOrAboveNyquist },
         { "rejectsNonPositiveSampleRate", &runRejectsNonPositiveSampleRate },
         { "butterIsATrueNthOrderButterworth", &runButterIsATrueNthOrderButterworth },
+        { "highPassMatchesScipy", &runHighPassMatchesScipy },
+        { "bandPassMatchesScipy", &runBandPassMatchesScipy },
+        { "bandStopMatchesScipy", &runBandStopMatchesScipy },
+        { "bandEdgesAreMinusThreeDb", &runBandEdgesAreMinusThreeDb },
+        { "oddPrototypeOrderKeepsBothRealPoleRoots", &runOddPrototypeOrderKeepsBothRealPoleRoots },
+        { "responseSelectorDesignsAllFour", &runResponseSelectorDesignsAllFour },
+        { "rejectsInvertedBand", &runRejectsInvertedBand },
         { "cascadedMatchesLegacyGain", &runCascadedMatchesLegacyGain },
     };
 

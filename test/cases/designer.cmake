@@ -11,4 +11,11 @@ filter_add_test_suite(testDesigner
             rejectsCutoffAtOrAboveNyquist
             rejectsNonPositiveSampleRate
             butterIsATrueNthOrderButterworth
-            cascadedMatchesLegacyGain)
+            cascadedMatchesLegacyGain
+            highPassMatchesScipy
+            bandPassMatchesScipy
+            bandStopMatchesScipy
+            bandEdgesAreMinusThreeDb
+            oddPrototypeOrderKeepsBothRealPoleRoots
+            responseSelectorDesignsAllFour
+            rejectsInvertedBand)
