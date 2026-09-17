@@ -97,6 +97,18 @@ namespace rtb {
 using namespace rtb::filter;
 using namespace rtb::test;
 
+// butter2ndOrder and the pre-1.0 butter live only in the deprecated namespace now, and compile
+// coverage for them -- butter<float> not compiling at all was one of the defects this refresh
+// started from -- means calling them, so the diagnostic is off for the rest of this file and back
+// on at its foot. The warnings themselves are asserted by compatibilityShim.oldSpellingWarns.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 namespace {
 
     [[nodiscard]] bool contains(const std::string& text, const std::string& phrase) {
@@ -153,18 +165,25 @@ namespace {
         failed |= checkCloseRel(static_cast<double>(halved.getCoefficient(0).real()), 1.0,
                                 coefficientTolerance, "and divideByScalar puts it back" + suffix);
 
-        // Both butter2ndOrder overloads and butter. A low-pass passes DC at unit gain, whatever the
-        // sample type, which is the one thing that has to survive the narrowing to float.
+        // Both deprecated butter2ndOrder overloads, the deprecated butter, and the two designers
+        // that replaced them. A low-pass passes DC at unit gain, whatever the sample type, which is
+        // the one thing that has to survive the narrowing to float.
         const double cutoffHz = 100.0;
         const double sampleRateHz = 1000.0;
-        TransferFunction<T> fromAngle(butter2ndOrder<T>(std::tan(pi * cutoffHz / sampleRateHz)));
-        TransferFunction<T> design(butter2ndOrder<T>(cutoffHz, sampleRateHz));
-        TransferFunction<T> cascade(butter<T>(4, cutoffHz, sampleRateHz));
+        TransferFunction<T> fromAngle(rtb::Filter::butter2ndOrder<T>(std::tan(pi * cutoffHz / sampleRateHz)));
+        TransferFunction<T> design(rtb::Filter::butter2ndOrder<T>(cutoffHz, sampleRateHz));
+        TransferFunction<T> cascade(rtb::Filter::butter<T>(4, cutoffHz, sampleRateHz));
+        SosParameters<T> sections(butter<T>(5, cutoffHz, sampleRateHz));
+        SosParameters<T> identicalSections(cascadedButterworthLowPass<T>(2, cutoffHz, sampleRateHz));
         failed |= checkClose(fromAngle.getGainAt(0.0), 0.0, dcTolerance,
                              "butter2ndOrder from a pre-warped angle passes DC" + suffix);
         failed |= checkClose(design.getGainAt(0.0), 0.0, dcTolerance,
                              "butter2ndOrder from a cutoff and a rate passes DC" + suffix);
         failed |= checkClose(cascade.getGainAt(0.0), 0.0, dcTolerance, "and so does butter(4)" + suffix);
+        failed |= check(sections.sections.size() == 3 && isStable(sections),
+                        "butter designs an odd order as three stable sections" + suffix);
+        failed |= check(identicalSections.sections.size() == 2 && isStable(identicalSections),
+                        "and cascadedButterworthLowPass designs the two identical ones" + suffix);
         failed |= checkClose(design.getSamplingFrequency(), sampleRateHz, 0.0,
                              "the design carries its sampling frequency" + suffix);
         failed |= check(design.getNumeratorSize() == 3 && design.getDenominatorSize() == 3,
@@ -338,7 +357,7 @@ namespace {
         failed |= check(contains(polynomialText, "[("), "the polynomial stream opens with a bracket");
         failed |= check(contains(polynomialText, "(3,0)]"), "and ends on its leading coefficient");
 
-        TransferFunction<double> design(butter2ndOrder<double>(100.0, 1000.0));
+        TransferFunction<double> design(rtb::Filter::butter2ndOrder<double>(100.0, 1000.0));
         std::ostringstream designStream;
         designStream << design;
         const std::string designText(designStream.str());
@@ -400,7 +419,7 @@ namespace {
         // The same four, instantiated for float, because a friend operator<< is a separate
         // specialisation for every sample type and only the one that is called gets compiled.
         Polynomial<float> floatPolynomial({ 1.0f, 2.0f, 3.0f });
-        TransferFunction<float> floatDesign(butter2ndOrder<float>(100.0, 1000.0));
+        TransferFunction<float> floatDesign(rtb::Filter::butter2ndOrder<float>(100.0, 1000.0));
         DirectFormFilter<float> floatFilter(floatDesign);
         floatFilter.filter(1.0f);
         StateSpaceFilter<float> floatStateSpace;
@@ -528,3 +547,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "unknown case: " << argv[1] << "\n";
     return usage(argv[0]);
 }
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif

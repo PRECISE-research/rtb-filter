@@ -16,10 +16,8 @@
 #ifndef rtb_Filter_Designer_h
 #define rtb_Filter_Designer_h
 
-#include <cmath>
 #include <concepts>
 #include <cstddef>
-#include <numbers>
 #include <vector>
 
 #include "DeprecatedNamespace.h"
@@ -29,7 +27,6 @@
 
 namespace rtb {
     namespace filter {
-        enum class Type { LowPass, HighPass, BandPass };
 
         // THE DESIGNERS.
         //
@@ -119,52 +116,106 @@ namespace rtb {
         [[nodiscard]] SosParameters<T> butterworthLowPass(std::size_t order, double cutoffHz,
                                                           double sampleRateHz);
 
+        // scipy's and MATLAB's spelling for a low-pass, and this IS a true Nth-order Butterworth:
+        // -3.0103 dB at cutoffHz whatever the order. It is butterworthLowPass under the name most
+        // callers already know.
+        //
+        // BEFORE 1.0 THIS FUNCTION DID SOMETHING ELSE. It cascaded ceil(order/2) IDENTICAL
+        // Q = 1/sqrt(2) sections, so it was 3.0103 dB down per section -- -6.02 dB at order 4,
+        // -9.03 dB at order 6 -- and it rounded an odd order up to the next even one. That
+        // behaviour is still available, under cascadedButterworthLowPass below, and the old
+        // spelling with the old expanded-polynomial return type is still available as the
+        // deprecated rtb::Filter::butter. doc/migration.md has the numbers.
         template <std::floating_point T = double>
-        TransferFunction<T> butter2ndOrder(double wc) {
-            double const k1{ std::numbers::sqrt2*wc };
-            double const k2{ wc*wc };
-            double const b0{ k2 / (1 + k1 + k2) };
-            double const b1{ 2 * b0 };
-            double const b2{ b0 };
-            double const a0{ 1 };
-            double const a1{ -2 * b0*(1. / k2 - 1.) };
-            double const a2{ b0 + b1 + b2 - a1 - 1. };
-            // The coefficients are derived in double whatever T is, so that a float design is the
-            // double design rounded once at the end rather than a cascade of single-precision
-            // intermediates. The conversion has to be written out: a braced initialiser list does
-            // not narrow, so { b0, b1, b2 } is ill-formed for Polynomial<float> and butter2ndOrder
-            // could not be instantiated for float at all.
-            Polynomial<T> num({ static_cast<T>(b0), static_cast<T>(b1), static_cast<T>(b2) });
-            Polynomial<T> den({ static_cast<T>(a0), static_cast<T>(a1), static_cast<T>(a2) });
-            return TransferFunction<T>(num, den);
-        }
+        [[nodiscard]] SosParameters<T> butter(std::size_t order, double cutoffHz, double sampleRateHz);
 
+        // The pre-1.0 behaviour under an honest name: `sections` IDENTICAL Q = 1/sqrt(2) biquads,
+        // so |H(cutoffHz)| is -3.0103 dB TIMES sections, and the -3 dB point is well below the
+        // cutoff that was asked for -- 4.81 Hz for two sections at 6 Hz, 4.28 Hz for three.
+        //
+        // It is kept, rather than deleted as a defect, because a repeated identical low-pass is a
+        // real idiom -- Winter's biomechanics textbook filtering is written this way -- and because
+        // published results were produced with it. What it is NOT is a Butterworth of order
+        // 2*sections, and the name now says so.
         template <std::floating_point T = double>
-        TransferFunction<T> butter2ndOrder(double fc, double fs) {
+        [[nodiscard]] SosParameters<T> cascadedButterworthLowPass(std::size_t sections, double cutoffHz,
+                                                                  double sampleRateHz);
 
-            double const wc{ std::tan((std::numbers::pi*fc) / fs) };
-            TransferFunction<T> tf(butter2ndOrder<T>(wc));
-            tf.setSamplingFrequency(fs);
-            return tf;
-        }
+        namespace detail {
 
-        template <std::floating_point T = double>
-        TransferFunction<T> butter(unsigned order, double fc, double fs) {
-            TransferFunction<T> tf(butter2ndOrder<T>(fc, fs));
-            for (unsigned i{ 2 }; i < order; i += 2)
-                tf = tf*butter2ndOrder<T>(fc, fs);
-            tf.setSamplingFrequency(fs);
-            return tf;
-        }
+            // The pre-1.0 arithmetic, kept so that the deprecated rtb::Filter spellings return the
+            // numbers they returned before 1.0 -- bit for bit, not to some tolerance. The bodies
+            // are the pre-1.0 ones moved, not rewritten: the order of the operations IS the
+            // specification here, because that is what the committed LegacyCascade goldens and
+            // every downstream result were produced with.
+            //
+            // In rtb::filter::detail and not in rtb::Filter, because a deprecated namespace is not
+            // a place to put an implementation: the forwarders in rtb::Filter are one line each and
+            // vanish with the namespace in 2.0, and a test that wants the old numbers without the
+            // deprecation warning can name these.
+            template <std::floating_point T = double>
+            [[nodiscard]] TransferFunction<T> legacyPrewarpedSecondOrder(double wc);
+
+            template <std::floating_point T = double>
+            [[nodiscard]] TransferFunction<T> legacySecondOrder(double fc, double fs);
+
+            template <std::floating_point T = double>
+            [[nodiscard]] TransferFunction<T> legacyExpandedCascade(unsigned order, double fc, double fs);
+        }// namespace detail
     }// namespace filter
 
     // The pre-1.0 spelling of the names above. DeprecatedNamespace.h says why the attribute is
     // repeated here; declaring names inside the namespace is not a use of it, so our own headers do
     // not warn.
     namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {
-        using filter::Type;
-        using filter::butter2ndOrder;
-        using filter::butter;
+
+        // The pre-1.0 designer enum. Nothing in the library or in any surveyed consumer names it,
+        // and a Response enum with four cases has taken over its job in Types.h, so it lives here
+        // and only here: it was public, which is enough reason not to delete it outright.
+        enum class Type { LowPass, HighPass, BandPass };
+
+        // NOT using-declarations of filter::butter and filter::butter2ndOrder, because those names
+        // now mean something else. Nine surveyed files write "using namespace rtb::Filter;" and
+        // then call butter unqualified; a using-declaration here would put the new butter, which
+        // returns SosParameters, into the same overload set as this one and make every one of those
+        // calls ambiguous. So these are separate function templates that forward into
+        // rtb::filter::detail, and after "using namespace rtb::Filter;" ALONE unqualified lookup
+        // finds exactly one butter: this one.
+        //
+        // MIGRATE BY QUALIFYING, NOT BY OPENING BOTH. A file that keeps its "using namespace
+        // rtb::Filter;" and adds "using namespace rtb::filter;" puts both butters in scope and the
+        // call is ambiguous again -- MSVC 19.44 says "error C2668: ambiguous call to overloaded
+        // function 'butter'". Write rtb::filter::butter(...) at the call site instead.
+        //
+        // The attribute is on each function as well as on the namespace because the SEMANTICS
+        // changed, not just the spelling: a caller who moves to rtb::filter::butter gets a
+        // different filter, and the message has to say so where the call is.
+        template <std::floating_point T = double>
+        [[nodiscard]] [[deprecated("rtb::filter::butter now returns a true Nth-order Butterworth as "
+                                   "second-order sections; this overload keeps the pre-1.0 "
+                                   "identical-section cascade and its expanded-polynomial numbers. Use "
+                                   "rtb::filter::cascadedButterworthLowPass for the old filter or "
+                                   "rtb::filter::butter for a true Butterworth; see doc/migration.md")]]
+        filter::TransferFunction<T> butter(unsigned order, double fc, double fs) {
+            return filter::detail::legacyExpandedCascade<T>(order, fc, fs);
+        }
+
+        // butter2ndOrder's numbers were already right -- they match scipy to 2 ulp -- so these two
+        // are deprecated for their spelling and their return type only, and forward to the pre-1.0
+        // arithmetic so that not even the last digit moves.
+        template <std::floating_point T = double>
+        [[nodiscard]] [[deprecated("use rtb::filter::butterworthLowPass(2, fc, fs), which returns "
+                                   "second-order sections; see doc/migration.md")]]
+        filter::TransferFunction<T> butter2ndOrder(double fc, double fs) {
+            return filter::detail::legacySecondOrder<T>(fc, fs);
+        }
+
+        template <std::floating_point T = double>
+        [[nodiscard]] [[deprecated("use rtb::filter::lowPassBiquad(fc, fs, 1/sqrt(2)); this overload "
+                                   "took an already pre-warped tan(pi*fc/fs); see doc/migration.md")]]
+        filter::TransferFunction<T> butter2ndOrder(double wc) {
+            return filter::detail::legacyPrewarpedSecondOrder<T>(wc);
+        }
     }// namespace Filter
 }// namespace rtb
 

@@ -22,7 +22,10 @@
 // asserting anything, so the probe that answers it is a separate target and a separate CTest test,
 // compatibilityShim.oldSpellingWarns.
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -38,6 +41,7 @@
 #include "rtb/Filter/Polynomial.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "support/Check.h"
+#include "support/goldens/LegacyCascade.h"
 
 // The old namespace is deprecated on purpose and this translation unit exists to use it, so the
 // diagnostic is turned off for the whole of it and turned back on at the foot of the file. Scoped
@@ -186,10 +190,21 @@ namespace {
         failed |= checkClose(fromBracedNumerator.getNumeratorCoefficient(0).imag(), 2.0, 0.0,
                              "TransferFunction<double>({ { 1, 2 } }, p) keeps the imaginary part");
 
-        // The enum was public API even though nothing in the survey names it.
-        const rtb::Filter::Type lowPass{ rtb::Filter::Type::LowPass };
-        failed |= check(lowPass == rtb::filter::Type::LowPass,
-                        "rtb::Filter::Type still names the enumerators");
+        // The enum was public API even though nothing in the survey names it. It has no
+        // counterpart in rtb::filter: it moved into the deprecated namespace whole when butter
+        // stopped returning a transfer function, because Response in Types.h does its job and has
+        // a fourth case.
+        //
+        // What is asserted is the UNDERLYING VALUES, not that the enumerators differ from each
+        // other. A consumer that wrote one of these to a configuration file or a database column
+        // reads back an integer, so reordering the three would break it silently; comparing the
+        // enumerators against each other could not fail for any spelling of the enum.
+        failed |= check(static_cast<int>(rtb::Filter::Type::LowPass) == 0,
+                        "rtb::Filter::Type::LowPass is still 0");
+        failed |= check(static_cast<int>(rtb::Filter::Type::HighPass) == 1,
+                        "HighPass is still 1");
+        failed |= check(static_cast<int>(rtb::Filter::Type::BandPass) == 2,
+                        "and BandPass is still 2");
         return failed ? 1 : 0;
     }
 
@@ -198,8 +213,13 @@ namespace {
 
         // The old name and the new name have to be the same entity, not two that happen to agree, so
         // every pair below is asserted at zero tolerance.
+        // rtb::Filter::butter and rtb::filter::butter are deliberately NOT the same filter any
+        // more -- the new one is a true 4th-order Butterworth -- so the pair asserted here is the
+        // deprecated spelling against the implementation it forwards to, which must stay one
+        // entity. oldButterMatchesLegacyCascadeGoldens is what pins the numbers themselves.
         rtb::Filter::TransferFunction<> oldDesign(rtb::Filter::butter<double>(4, cutoffHz, sampleRateHz));
-        rtb::filter::TransferFunction<> newDesign(rtb::filter::butter<double>(4, cutoffHz, sampleRateHz));
+        rtb::filter::TransferFunction<> newDesign(
+            rtb::filter::detail::legacyExpandedCascade<double>(4, cutoffHz, sampleRateHz));
 
         rtb::Filter::Filter<double> oldFilter(oldDesign);
         rtb::filter::DirectFormFilter<double> newFilter(newDesign);
@@ -286,7 +306,7 @@ namespace {
         failed |= checkClose(fromOldName.imag(), fromNewName.imag(), 0.0,
                              "and imaginary part");
 
-        rtb::filter::TransferFunction<> design(rtb::filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
+        rtb::filter::TransferFunction<> design(rtb::Filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
         for (unsigned i{ 0 }; i < 3; ++i) {
             const std::string index{ std::to_string(i) };
             failed |= checkClose(design.b(i).real(), design.getNumeratorCoefficient(i).real(), 0.0,
@@ -318,6 +338,64 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // butter is the one entry point whose MEANING changed: rtb::filter::butter is now a true
+    // Nth-order Butterworth, and the pre-1.0 cascade of identical sections survives only as this
+    // deprecated overload. So the old spelling is pinned against an oracle that is not this
+    // library -- tools/goldens/legacyCascade.py replicates the pre-1.0 arithmetic operation for
+    // operation in Python -- and at ZERO tolerance, because "bit-identical to what it returned
+    // before" is the whole of the promise being kept here.
+    int runOldButterMatchesLegacyCascadeGoldens() {
+        bool failed{ false };
+        std::size_t compared{ 0 };
+        for (const goldens::LegacyCascade& golden : goldens::legacyCascades) {
+            const rtb::Filter::TransferFunction<> design(
+                rtb::Filter::butter<double>(static_cast<unsigned>(golden.order), golden.cutoffHz,
+                                            golden.sampleRateHz));
+            const std::string label = " for butter(" + std::to_string(golden.order) + ", "
+                                    + std::to_string(static_cast<int>(golden.cutoffHz)) + ", "
+                                    + std::to_string(static_cast<int>(golden.sampleRateHz)) + ")";
+            failed |= check(design.getNumeratorSize() == golden.coefficientCount
+                                && design.getDenominatorSize() == golden.coefficientCount,
+                            "the expanded polynomials are " + std::to_string(golden.coefficientCount)
+                                + " coefficients long" + label);
+            if (design.getNumeratorSize() != golden.coefficientCount
+                || design.getDenominatorSize() != golden.coefficientCount)
+                continue;
+            ++compared;
+            double worstNumerator{ 0.0 };
+            double worstDenominator{ 0.0 };
+            for (std::size_t i = 0; i < golden.coefficientCount; ++i) {
+                worstNumerator = std::max(
+                    worstNumerator,
+                    std::abs(design.getNumeratorCoefficient(static_cast<unsigned>(i)).real() - golden.numerator[i]));
+                worstDenominator = std::max(
+                    worstDenominator,
+                    std::abs(design.getDenominatorCoefficient(static_cast<unsigned>(i)).real() - golden.denominator[i]));
+            }
+            failed |= checkClose(worstNumerator, 0.0, 0.0,
+                                 "every numerator coefficient is element-wise identical" + label);
+            failed |= checkClose(worstDenominator, 0.0, 0.0, "and every denominator coefficient too" + label);
+        }
+        failed |= check(compared == goldens::legacyCascadeCount,
+                        "all twenty-four golden cascades were compared, not none");
+
+        // float has to go on compiling, which it did not before 1.0: the narrowing is explicit now.
+        const rtb::Filter::TransferFunction<float> single(rtb::Filter::butter<float>(4, 6.0f, 1000.0f));
+        failed |= check(single.getDenominatorSize() == 5, "and butter<float> still designs a cascade");
+
+        // The new spelling is a DIFFERENT filter, and this is the number that says so: four
+        // identical sections are 4 * -3.0103 dB down at the cutoff where a true 8th-order
+        // Butterworth is -3.0103 dB down. If these two ever agreed, one of them would be wrong.
+        const rtb::filter::SosParameters<> trueEighthOrder(rtb::filter::butter<double>(8, cutoffHz, sampleRateHz));
+        const rtb::filter::SosParameters<> oldCascade(
+            rtb::filter::cascadedButterworthLowPass<double>(4, cutoffHz, sampleRateHz));
+        failed |= check(trueEighthOrder.sections.size() == 4 && oldCascade.sections.size() == 4,
+                        "both designs are four sections, so the difference is not the section count");
+        failed |= check(trueEighthOrder.sections.front().a1 != oldCascade.sections.front().a1,
+                        "but they are not the same filter, which is what the deprecation message says");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -330,6 +408,7 @@ namespace {
         { "oldSpellingsGiveTheSameNumbers", &runOldSpellingsGiveTheSameNumbers },
         { "oldClassAliasStillResolves", &runOldClassAliasStillResolves },
         { "deprecatedMembersStillForward", &runDeprecatedMembersStillForward },
+        { "oldButterMatchesLegacyCascadeGoldens", &runOldButterMatchesLegacyCascadeGoldens },
     };
 
     int usage(const char* program) {

@@ -9,4 +9,6 @@ filter_add_test_suite(testDesigner
             rejectsZeroOrder
             rejectsNonPositiveCutoff
             rejectsCutoffAtOrAboveNyquist
-            rejectsNonPositiveSampleRate)
+            rejectsNonPositiveSampleRate
+            butterIsATrueNthOrderButterworth
+            cascadedMatchesLegacyGain)

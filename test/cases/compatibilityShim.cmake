@@ -5,7 +5,8 @@ filter_add_test_suite(testCompatibilityShim
             oldFreeFunctionsStillResolve
             oldSpellingsGiveTheSameNumbers
             oldClassAliasStillResolves
-            deprecatedMembersStillForward)
+            deprecatedMembersStillForward
+            oldButterMatchesLegacyCascadeGoldens)
 
 # The positive controls that the shim actually warns. testCompatibilityShim.cpp proves the old
 # spellings still compile and still give the same numbers, and it has to switch the diagnostic off

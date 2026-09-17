@@ -50,9 +50,36 @@
 using namespace rtb::filter;
 using namespace rtb::test;
 
+// The pre-1.0 designers this file characterises now live only in the deprecated namespace, and this
+// translation unit exists to call them, so the diagnostic is turned off for the whole of it and
+// turned back on at the foot of the file -- the same push/pop testCompatibilityShim.cpp uses, and
+// for the same reason.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 namespace {
 
     constexpr double pi = 3.14159265358979323846;
+
+    // butter and butter2ndOrder moved into the deprecated namespace when butter became a true
+    // Nth-order Butterworth, so these two shims give the cases below the spelling they were written
+    // with. They are in this anonymous namespace on purpose: an unqualified butter inside it finds
+    // this one and stops, where a using-declaration at file scope would put it in the same overload
+    // set as rtb::filter::butter and make butter<double>(2, 6.0, 1000.0) ambiguous on the literal.
+    template <typename T>
+    [[nodiscard]] TransferFunction<T> butter(unsigned order, double fc, double fs) {
+        return rtb::Filter::butter<T>(order, fc, fs);
+    }
+
+    template <typename T>
+    [[nodiscard]] TransferFunction<T> butter2ndOrder(double fc, double fs) {
+        return rtb::Filter::butter2ndOrder<T>(fc, fs);
+    }
 
     [[nodiscard]] double radiansPerSample(double frequencyHz, double sampleRateHz) {
         return 2.0 * pi * frequencyHz / sampleRateHz;
@@ -421,3 +448,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "unknown case: " << argv[1] << "\n";
     return usage(argv[0]);
 }
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif

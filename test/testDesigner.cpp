@@ -421,6 +421,92 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runButterIsATrueNthOrderButterworth() {
+        bool failed{ false };
+        // The commit that made this case pass is the one that changed what butter means. Before it,
+        // butter returned an expanded TransferFunction of ceil(order/2) identical sections and this
+        // case did not compile at all; the numbers it would have asserted were -6.02 dB at order 4
+        // and -9.03 dB at order 6 where a Butterworth is -3.01 dB, and an odd order silently gave
+        // the design of the next even one.
+        //
+        // butter is butterworthLowPass under scipy's name, so the sections are compared at ZERO
+        // tolerance: two spellings of one design, not two designs that agree.
+        for (std::size_t order = 1; order <= 10; ++order) {
+            const SosParameters<double> viaButter(butter<double>(order, 6.0, 1000.0));
+            const SosParameters<double> viaLongName(butterworthLowPass<double>(order, 6.0, 1000.0));
+            const std::string label = " at order " + std::to_string(order);
+            failed |= check(viaButter.sections.size() == viaLongName.sections.size()
+                                && viaButter.sections.size() == order / 2 + order % 2,
+                            "butter designs ceil(order/2) sections" + label);
+            for (std::size_t k = 0; k < viaButter.sections.size() && k < viaLongName.sections.size(); ++k) {
+                failed |= checkClose(viaButter.sections[k].a1, viaLongName.sections[k].a1, 0.0,
+                                     "and section " + std::to_string(k) + " is butterworthLowPass' own" + label);
+                failed |= checkClose(viaButter.sections[k].b0, viaLongName.sections[k].b0, 0.0,
+                                     "numerator included" + label);
+            }
+            failed |= checkClose(gainDbAt(viaButter, 6.0), goldens::minusThreeDecibels, 0.001,
+                                 "and it is 3.0103 dB down at the cutoff, not a multiple of it" + label);
+            failed |= checkClose(viaButter.sampleRateHz, 1000.0, 0.0, "the design carries its sample rate" + label);
+        }
+        // Consecutive odd and even orders are now DIFFERENT filters. Before 1.0 they were the same
+        // one, because the odd order was rounded up.
+        for (std::size_t order : { std::size_t{ 3 }, std::size_t{ 5 }, std::size_t{ 7 } }) {
+            const SosParameters<double> odd(butter<double>(order, 6.0, 1000.0));
+            const SosParameters<double> even(butter<double>(order + 1, 6.0, 1000.0));
+            // Same SECTION COUNT -- ceil(3/2) and 4/2 are both 2 -- so what says they are different
+            // filters is the coefficients, and the -3 dB point they share with nothing.
+            failed |= check(odd.sections.back().a1 != even.sections.back().a1,
+                            "order " + std::to_string(order) + " and order " + std::to_string(order + 1)
+                                + " are no longer the same design");
+            failed |= check(odd.sections.front().a2 == 0.0 && even.sections.front().a2 != 0.0,
+                            "the odd one carries a first-order section and the even one does not, at order "
+                                + std::to_string(order));
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runCascadedMatchesLegacyGain() {
+        bool failed{ false };
+        // The pre-1.0 behaviour, now named for what it is. Each section is 3.0103 dB down at the
+        // cutoff, and the sections are identical, so n of them are n times that -- which is the
+        // defect butter no longer has and this function exists to keep available.
+        //
+        // The oracle is the closed form of one Q = 1/sqrt(2) section raised to the nth power, not
+        // the pre-1.0 library and not its goldens: what is asserted is that this design IS n
+        // identical Butterworth sections. testCompatibilityShim pins the pre-1.0 NUMBERS, in their
+        // expanded form, against the Python replica.
+        for (double cutoffHz : { 6.0, 100.0 }) {
+            const double sampleRateHz = 1000.0;
+            for (std::size_t sections = 1; sections <= 5; ++sections) {
+                const SosParameters<double> design(
+                    cascadedButterworthLowPass<double>(sections, cutoffHz, sampleRateHz));
+                const std::string label = " for " + std::to_string(sections) + " sections at "
+                                        + std::to_string(static_cast<int>(cutoffHz)) + " Hz";
+                failed |= check(design.sections.size() == sections, "the cascade has that many sections" + label);
+                // Identical, at zero tolerance: "identical sections" is the definition, not an
+                // approximation, and a per-section redesign that drifted would fail here.
+                for (std::size_t k = 1; k < design.sections.size(); ++k) {
+                    failed |= checkClose(design.sections[k].a1, design.sections.front().a1, 0.0,
+                                         "section " + std::to_string(k) + " has the same a1 as the first" + label);
+                    failed |= checkClose(design.sections[k].b0, design.sections.front().b0, 0.0,
+                                         "and the same b0" + label);
+                }
+                failed |= checkClose(gainDbAt(design, cutoffHz),
+                                     static_cast<double>(sections) * goldens::minusThreeDecibels, 1e-9,
+                                     "and it is that many times -3.0103 dB down at the cutoff" + label);
+                failed |= check(isStable(design), "every section is stable" + label);
+            }
+            // The one section count where the old behaviour and a true Butterworth agree.
+            const SosParameters<double> single(cascadedButterworthLowPass<double>(1, cutoffHz, sampleRateHz));
+            const SosParameters<double> secondOrder(butterworthLowPass<double>(2, cutoffHz, sampleRateHz));
+            failed |= checkClose(single.sections.front().a1, secondOrder.sections.front().a1, 0.0,
+                                 "one section is exactly the second-order Butterworth");
+        }
+        failed |= checkThrows([] { return cascadedButterworthLowPass<double>(0, 6.0, 1000.0); }, "sections=0",
+                              "and zero sections is rejected naming the argument the caller passed");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -437,6 +523,8 @@ namespace {
         { "rejectsNonPositiveCutoff", &runRejectsNonPositiveCutoff },
         { "rejectsCutoffAtOrAboveNyquist", &runRejectsCutoffAtOrAboveNyquist },
         { "rejectsNonPositiveSampleRate", &runRejectsNonPositiveSampleRate },
+        { "butterIsATrueNthOrderButterworth", &runButterIsATrueNthOrderButterworth },
+        { "cascadedMatchesLegacyGain", &runCascadedMatchesLegacyGain },
     };
 
     int usage(const char* program) {

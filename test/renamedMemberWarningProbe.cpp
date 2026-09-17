@@ -31,7 +31,10 @@
 
 int main() {
     const rtb::filter::Polynomial<double> polynomial({ 1.0, 2.0 });
-    const rtb::filter::TransferFunction<> design(rtb::filter::butter2ndOrder<double>(6.0, 1000.0));
+    // Built from coefficients rather than from a designer: every pre-1.0 designer spelling is
+    // deprecated now, and a second warning here would be the other probe's subject, not this one's.
+    const rtb::filter::TransferFunction<> design(rtb::filter::Polynomial<double>({ 1.0, 2.0 }),
+                                                 rtb::filter::Polynomial<double>({ 1.0, 0.5 }));
 
     const double evaluated{ polynomial.solveFor(0.0).real() };
     const double denominator{ design.a(0).real() };

@@ -64,6 +64,15 @@ namespace rtb {
                                                 + std::to_string(order));
             }
 
+            // cascadedButterworthLowPass counts sections, not poles, so its diagnostic has to name
+            // the argument the caller passed and not one it has never heard of.
+            inline void validateSectionCount(const char* designer, std::size_t sections) {
+                if (sections < 1)
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": sections must be at least 1, got sections="
+                                                + std::to_string(sections));
+            }
+
             inline void validateSampleRate(const char* designer, double sampleRateHz) {
                 if (!(sampleRateHz > 0.0) || !std::isfinite(sampleRateHz))
                     throw std::invalid_argument(std::string(designer)
@@ -185,6 +194,84 @@ namespace rtb {
             detail::validateDesign("butterworthLowPass", design);
             return design;
         }
+
+        template <std::floating_point T>
+        SosParameters<T> butter(std::size_t order, double cutoffHz, double sampleRateHz) {
+            return butterworthLowPass<T>(order, cutoffHz, sampleRateHz);
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> cascadedButterworthLowPass(std::size_t sections, double cutoffHz,
+                                                    double sampleRateHz) {
+            detail::validateSectionCount("cascadedButterworthLowPass", sections);
+            detail::validateSampleRate("cascadedButterworthLowPass", sampleRateHz);
+            detail::validateCutoff("cascadedButterworthLowPass", cutoffHz, sampleRateHz);
+            // Designed once and copied, because that is what "identical sections" means: computing
+            // it per section would be the same arithmetic on the same inputs, but nothing would say
+            // the sections have to stay identical if somebody edits one of them later.
+            const BiquadCoefficients<T> section(
+                lowPassBiquad<T>(cutoffHz, sampleRateHz, 1.0 / std::numbers::sqrt2));
+            SosParameters<T> design;
+            design.sampleRateHz = sampleRateHz;
+            design.sections.assign(sections, section);
+            detail::validateDesign("cascadedButterworthLowPass", design);
+            return design;
+        }
+
+        namespace detail {
+
+            // MOVED VERBATIM from the pre-1.0 rtb::filter::butter2ndOrder(double), including the
+            // roundabout a1 and a2 -- a1 = -2*b0*(1/k2 - 1) rather than 2*(k2 - 1)*norm, and a2 as
+            // the residual b0 + b1 + b2 - a1 - 1 -- because floating-point addition does not
+            // associate and the committed goldens were produced with these expressions. It agrees
+            // with scipy to 2 ulp, which is why nothing here needed correcting; only the spelling
+            // and the return type did.
+            template <std::floating_point T>
+            TransferFunction<T> legacyPrewarpedSecondOrder(double wc) {
+                double const k1{ std::numbers::sqrt2 * wc };
+                double const k2{ wc * wc };
+                double const b0{ k2 / (1 + k1 + k2) };
+                double const b1{ 2 * b0 };
+                double const b2{ b0 };
+                double const a0{ 1 };
+                double const a1{ -2 * b0 * (1. / k2 - 1.) };
+                double const a2{ b0 + b1 + b2 - a1 - 1. };
+                // Derived in double whatever T is, so that a float design is the double design
+                // rounded once at the end rather than a cascade of single-precision intermediates.
+                // The conversion has to be written out: a braced initialiser list does not narrow,
+                // so { b0, b1, b2 } is ill-formed for Polynomial<float> and this could not be
+                // instantiated for float at all.
+                Polynomial<T> num({ static_cast<T>(b0), static_cast<T>(b1), static_cast<T>(b2) });
+                Polynomial<T> den({ static_cast<T>(a0), static_cast<T>(a1), static_cast<T>(a2) });
+                return TransferFunction<T>(num, den);
+            }
+
+            template <std::floating_point T>
+            TransferFunction<T> legacySecondOrder(double fc, double fs) {
+                double const wc{ std::tan((std::numbers::pi * fc) / fs) };
+                TransferFunction<T> tf(legacyPrewarpedSecondOrder<T>(wc));
+                tf.setSamplingFrequency(fs);
+                return tf;
+            }
+
+            // The pre-1.0 butter(order, fc, fs). One section for order 1 and 2, then one more for
+            // every even index below order -- so orders 2k-1 and 2k give the same filter and an odd
+            // order is silently rounded up -- multiplied out into a single expanded polynomial by
+            // repeated Polynomial convolution.
+            //
+            // No validation, and that is deliberate: this reproduces a pre-1.0 entry point that had
+            // none, and adding a throw would make code that has been running for nine years start
+            // failing at a call it already survives. The new designers validate; this one does what
+            // it did.
+            template <std::floating_point T>
+            TransferFunction<T> legacyExpandedCascade(unsigned order, double fc, double fs) {
+                TransferFunction<T> tf(legacySecondOrder<T>(fc, fs));
+                for (unsigned i{ 2 }; i < order; i += 2)
+                    tf = tf * legacySecondOrder<T>(fc, fs);
+                tf.setSamplingFrequency(fs);
+                return tf;
+            }
+        }// namespace detail
     }// namespace filter
 }// namespace rtb
 

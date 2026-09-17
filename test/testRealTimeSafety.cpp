@@ -325,8 +325,8 @@ namespace {
     int runFilterDoesNotAllocate() {
         bool failed{ false };
 
-        DirectFormFilter<double> secondOrder(butter<double>(2, 6.0, 1000.0));
-        DirectFormFilter<double> sixthOrder(butter<double>(6, 6.0, 1000.0));
+        DirectFormFilter<double> secondOrder(SosFilter<double>(lowPassDesign(1)).toTransferFunction());
+        DirectFormFilter<double> sixthOrder(SosFilter<double>(lowPassDesign(3)).toTransferFunction());
         DirectFormFilter<double> fir(movingAverage(20));
         const std::vector<double> input(makeInput());
 
@@ -410,7 +410,7 @@ namespace {
         // the CRT's definition first -- makes the two cases above pass for the wrong reason and
         // keeps passing while somebody adds a std::vector to the sample loop. So this case asserts
         // the opposite: set-up DOES allocate, and it is a failure if it appears not to.
-        TransferFunction<double> design(butter<double>(2, 6.0, 1000.0));
+        TransferFunction<double> design(SosFilter<double>(lowPassDesign(1)).toTransferFunction());
         warmUp("the counter itself");
 
         const std::size_t beforeConstruction = allocationCount;
@@ -428,7 +428,7 @@ namespace {
         const std::size_t setAllocations = allocationCount - beforeSet;
 
         const std::size_t beforeDesign = allocationCount;
-        TransferFunction<double> another(butter<double>(6, 6.0, 1000.0));
+        TransferFunction<double> another(SosFilter<double>(lowPassDesign(3)).toTransferFunction());
         const std::size_t designAllocations = allocationCount - beforeDesign;
 
         const std::size_t beforeCascade = allocationCount;
@@ -448,7 +448,7 @@ namespace {
                         "and so does SosFilter::setParameters, which is why it is not in the sample loop");
 
         std::cout << "\tmeasured: constructing a DirectFormFilter " << constructionAllocations
-                  << " allocations, setTransferFunction " << setAllocations << ", butter(6) "
+                  << " allocations, setTransferFunction " << setAllocations << ", a 6th-order design "
                   << designAllocations << ", denominator size " << another.getDenominatorSize()
                   << std::endl;
         failed |= check(constructionAllocations > 0,
