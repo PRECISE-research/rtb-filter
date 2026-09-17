@@ -34,8 +34,13 @@ namespace rtb {
             double const a0{ 1 };
             double const a1{ -2 * b0*(1. / k2 - 1.) };
             double const a2{ b0 + b1 + b2 - a1 - 1. };
-            Polynomial<T> num({ b0, b1, b2 });
-            Polynomial<T> den({ a0, a1, a2 });
+            // The coefficients are derived in double whatever T is, so that a float design is the
+            // double design rounded once at the end rather than a cascade of single-precision
+            // intermediates. The conversion has to be written out: a braced initialiser list does
+            // not narrow, so { b0, b1, b2 } is ill-formed for Polynomial<float> and butter2ndOrder
+            // could not be instantiated for float at all.
+            Polynomial<T> num({ static_cast<T>(b0), static_cast<T>(b1), static_cast<T>(b2) });
+            Polynomial<T> den({ static_cast<T>(a0), static_cast<T>(a1), static_cast<T>(a2) });
             return TransferFunction<T>(num, den);
         }
 
