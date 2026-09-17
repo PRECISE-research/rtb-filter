@@ -1,0 +1,8 @@
+filter_add_test_suite(testDesigner
+    SOURCES testDesigner.cpp
+    CASES   lowPassMatchesScipy
+            gainAtCutoffIsMinusThreeDb
+            oddOrdersAreSupported
+            allSectionsAreStable
+            passbandIsMaximallyFlat
+            floatDesignsAreUsable)

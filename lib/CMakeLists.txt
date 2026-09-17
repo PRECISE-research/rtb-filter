@@ -14,7 +14,8 @@ set(Filter_HEADERS rtb/Filter/Biquad.h
 
 # Template definitions, included by their own headers. Marked HEADER_FILE_ONLY so that no
 # generator tries to compile them on their own.
-set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/DirectFormFilter.tpp
+set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Designer.tpp
+                                   rtb/Filter/DirectFormFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/SosFilter.tpp
                                    rtb/Filter/StateSpaceFilter.tpp

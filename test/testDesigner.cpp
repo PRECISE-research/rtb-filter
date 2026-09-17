@@ -1,0 +1,375 @@
+/* -------------------------------------------------------------------------- *
+ * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ *                                                                            *
+ * Licensed under the Apache License, Version 2.0 (the "License");            *
+ * you may not use this file except in compliance with the License.           *
+ * You may obtain a copy of the License at:                                   *
+ * http://www.apache.org/licenses/LICENSE-2.0                                 *
+ *                                                                            *
+ * Unless required by applicable law or agreed to in writing, software        *
+ * distributed under the License is distributed on an "AS IS" BASIS,          *
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.   *
+ * See the License for the specific language governing permissions and        *
+ * limitations under the License.                                             *
+ * -------------------------------------------------------------------------- */
+
+// The designers. Every oracle here is either scipy -- committed as goldens by
+// tools/goldens/designer.py and never recomputed from this library -- or a closed-form identity
+// that holds for a Butterworth whatever the implementation: -3.0103 dB at the cutoff, the
+// maximally flat magnitude 1/sqrt(1 + (w/wc)^(2N)), the Jury stability condition.
+//
+// The golden sections are compared SORTED. scipy orders the sections of a cascade by its own
+// pole-pairing rule and this library orders them lowest Q first, so a pairwise comparison in
+// storage order would be asserting an ordering convention rather than a design. What is being
+// asserted is the multiset of second-order sections, which is what the cascade is.
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "rtb/Filter/Designer.h"
+#include "rtb/Filter/Types.h"
+#include "support/Check.h"
+#include "support/goldens/Designer.h"
+#include "support/goldens/ResponseGrid.h"
+
+using namespace rtb::filter;
+using namespace rtb::test;
+
+namespace {
+
+    constexpr double pi = 3.14159265358979323846;
+
+    [[nodiscard]] double radiansPerSample(double frequencyHz, double sampleRateHz) {
+        return 2.0 * pi * frequencyHz / sampleRateHz;
+    }
+
+    // H(z) of a whole cascade at z = exp(j*w), as the product of the section responses. Never as an
+    // expanded polynomial: Designer.h says what that costs.
+    template <std::floating_point T>
+    [[nodiscard]] std::complex<double> responseAt(const SosParameters<T>& design, double radians) {
+        const std::complex<double> zInverse(std::cos(radians), -std::sin(radians));
+        std::complex<double> response(1.0, 0.0);
+        for (const BiquadCoefficients<T>& section : design.sections) {
+            const std::complex<double> numerator =
+                static_cast<double>(section.b0)
+                + zInverse * (static_cast<double>(section.b1) + zInverse * static_cast<double>(section.b2));
+            const std::complex<double> denominator =
+                1.0 + zInverse * (static_cast<double>(section.a1) + zInverse * static_cast<double>(section.a2));
+            response *= numerator / denominator;
+        }
+        return response;
+    }
+
+    template <std::floating_point T>
+    [[nodiscard]] double gainDbAt(const SosParameters<T>& design, double frequencyHz) {
+        return 20.0 * std::log10(std::abs(responseAt(design, radiansPerSample(frequencyHz, design.sampleRateHz))));
+    }
+
+    // scipy lays an sos row out as b0, b1, b2, a0, a1, a2. testBiquad.cpp and testSosFilter.cpp
+    // each carry their own reader of the same layout, on purpose: a shared one would be a fifth
+    // place for the column order to be wrong in, and it is the one thing a golden reader has to get
+    // right.
+    [[nodiscard]] std::pair<double, double> goldenDenominator(const goldens::SosDesign& golden, std::size_t k) {
+        return { golden.sections[6 * k + 4], golden.sections[6 * k + 5] };
+    }
+
+    // The sections of a cascade as (a1, a2) pairs, sorted, so that two orderings of the same design
+    // compare equal.
+    template <std::floating_point T>
+    [[nodiscard]] std::vector<std::pair<double, double>> sortedDenominators(const SosParameters<T>& design) {
+        std::vector<std::pair<double, double>> denominators;
+        denominators.reserve(design.sections.size());
+        for (const BiquadCoefficients<T>& section : design.sections)
+            denominators.emplace_back(static_cast<double>(section.a1), static_cast<double>(section.a2));
+        std::sort(denominators.begin(), denominators.end());
+        return denominators;
+    }
+
+    [[nodiscard]] std::vector<std::pair<double, double>> sortedGoldenDenominators(const goldens::SosDesign& golden) {
+        std::vector<std::pair<double, double>> denominators;
+        denominators.reserve(golden.sectionCount);
+        for (std::size_t k = 0; k < golden.sectionCount; ++k)
+            denominators.push_back(goldenDenominator(golden, k));
+        std::sort(denominators.begin(), denominators.end());
+        return denominators;
+    }
+
+    [[nodiscard]] std::string describe(const goldens::SosDesign& golden) {
+        return std::string(" for ") + golden.name;
+    }
+
+    // Both arguments of a phase difference come back from std::arg in (-pi, pi], so two phases a
+    // round-off apart that straddle pi differ by 2*pi as plain numbers. No golden grid point does
+    // that today, which is exactly why the wrap has to be written rather than discovered.
+    [[nodiscard]] double wrappedPhaseDifference(double a, double b) {
+        double difference = std::fmod(a - b, 2.0 * pi);
+        if (difference > pi)
+            difference -= 2.0 * pi;
+        if (difference < -pi)
+            difference += 2.0 * pi;
+        return difference;
+    }
+
+    // Compares one design against one golden row: the section denominators, then the magnitude and
+    // the phase over the whole committed frequency grid.
+    //
+    // The magnitude is compared as an ABSOLUTE difference, not a relative one. The grid runs to
+    // 0.4999 of the sample rate, where an order-10 low-pass is at 1e-40 and a relative comparison
+    // would be asserting the last digits of a number no arithmetic reproduces. The phase is
+    // compared only where the magnitude is large enough for it to mean anything: the argument of a
+    // number of magnitude 1e-40 is round-off.
+    template <std::floating_point T>
+    [[nodiscard]] bool matchesGolden(const SosParameters<T>& design, const goldens::SosDesign& golden,
+                                     double denominatorTolerance, double responseTolerance) {
+        bool failed{ false };
+        const std::string label = describe(golden);
+        failed |= check(design.sections.size() == golden.sectionCount,
+                        "the design has " + std::to_string(golden.sectionCount) + " sections" + label);
+        if (design.sections.size() != golden.sectionCount)
+            return failed;
+
+        const std::vector<std::pair<double, double>> got(sortedDenominators(design));
+        const std::vector<std::pair<double, double>> want(sortedGoldenDenominators(golden));
+        double worstDenominator{ 0.0 };
+        for (std::size_t k = 0; k < got.size(); ++k) {
+            const double scaleA1 = std::max(std::abs(want[k].first), 1.0);
+            const double scaleA2 = std::max(std::abs(want[k].second), 1.0);
+            worstDenominator = std::max(worstDenominator, std::abs(got[k].first - want[k].first) / scaleA1);
+            worstDenominator = std::max(worstDenominator, std::abs(got[k].second - want[k].second) / scaleA2);
+        }
+        failed |= check(worstDenominator <= denominatorTolerance,
+                        "the section denominators match scipy to " + atFullPrecision(denominatorTolerance)
+                            + ", worst " + atFullPrecision(worstDenominator) + label);
+
+        double worstMagnitude{ 0.0 };
+        double worstPhase{ 0.0 };
+        for (std::size_t i = 0; i < goldens::responseGridPointCount; ++i) {
+            const double frequencyHz = goldens::responseGridNormalised[i] * golden.sampleRateHz;
+            const std::complex<double> response(
+                responseAt(design, radiansPerSample(frequencyHz, golden.sampleRateHz)));
+            worstMagnitude = std::max(worstMagnitude, std::abs(std::abs(response) - golden.magnitude[i]));
+            if (golden.magnitude[i] > 1e-6) {
+                worstPhase = std::max(
+                    worstPhase, std::abs(wrappedPhaseDifference(std::arg(response), golden.phaseRad[i])));
+            }
+        }
+        failed |= check(worstMagnitude <= responseTolerance,
+                        "the magnitude matches sosfreqz to " + atFullPrecision(responseTolerance)
+                            + ", worst " + atFullPrecision(worstMagnitude) + label);
+        failed |= check(worstPhase <= responseTolerance,
+                        "and the phase does too, worst " + atFullPrecision(worstPhase) + label);
+        return failed;
+    }
+
+    int runLowPassMatchesScipy() {
+        bool failed{ false };
+        // 1e-12 relative on the denominators is 350 times the 2.9e-15 measured over these eighty
+        // designs against scipy in Python. The response band is far wider, 1e-9 absolute against a
+        // worst measured 5.4e-11, and the width is the EVALUATION and not the design: at 0.5 Hz on
+        // a 1000 Hz rate a section has a1 = -1.99686 and a2 = 0.99686, so 1 + a1 + a2 at DC cancels
+        // eleven digits away. Every one of the worst cases is that configuration; at 6 Hz and above
+        // the same designs agree to 4e-14. Neither band is wide enough to let a mis-paired pole
+        // through, which moves a denominator coefficient in the third digit.
+        std::size_t compared{ 0 };
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, "lowPass") != 0)
+                continue;
+            ++compared;
+            failed |= matchesGolden(butterworthLowPass<double>(golden.order, golden.firstHz, golden.sampleRateHz),
+                                    golden, 1e-12, 1e-9);
+        }
+        failed |= check(compared == 80, "eighty low-pass designs were compared, not none");
+        return failed ? 1 : 0;
+    }
+
+    int runGainAtCutoffIsMinusThreeDb() {
+        bool failed{ false };
+        // The one exact statement there is about a Butterworth, and the one the pre-1.0 cascade got
+        // wrong for every order above 2. Asserted for ODD orders as well, because that is where the
+        // damping-ratio formula earns the (N mod 2) term.
+        std::size_t compared{ 0 };
+        double worst{ 0.0 };
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, "lowPass") != 0)
+                continue;
+            ++compared;
+            const SosParameters<double> design(
+                butterworthLowPass<double>(golden.order, golden.firstHz, golden.sampleRateHz));
+            const double gotDb = gainDbAt(design, golden.firstHz);
+            worst = std::max(worst, std::abs(gotDb - goldens::minusThreeDecibels));
+            failed |= checkClose(gotDb, goldens::minusThreeDecibels, 0.001,
+                                 "the gain at the cutoff is -3.0103 dB" + describe(golden));
+        }
+        failed |= check(compared == 80, "eighty low-pass designs were measured");
+        std::cout << "\tworst deviation from -3.0103 dB over the eighty designs: "
+                  << atFullPrecision(worst) << " dB" << std::endl;
+        return failed ? 1 : 0;
+    }
+
+    int runOddOrdersAreSupported() {
+        bool failed{ false };
+        // An odd order is ceil(N/2) sections and the first one is first order: b2 and a2 are
+        // exactly zero. An implementation that rounded the order up -- which is what the pre-1.0
+        // butter did -- would have floor(N/2) + 1 sections all of them second order, and would pass
+        // the section count while failing this.
+        for (std::size_t order : { std::size_t{ 1 }, std::size_t{ 3 }, std::size_t{ 5 },
+                                   std::size_t{ 7 }, std::size_t{ 9 } }) {
+            const SosParameters<double> design(butterworthLowPass<double>(order, 6.0, 1000.0));
+            const std::string label = " at order " + std::to_string(order);
+            failed |= check(design.sections.size() == order / 2 + 1,
+                            "an odd order has ceil(order/2) sections" + label);
+            if (design.sections.empty())
+                continue;
+            failed |= checkClose(design.sections.front().b2, 0.0, 0.0,
+                                 "the leading section has b2 == 0" + label);
+            failed |= checkClose(design.sections.front().a2, 0.0, 0.0,
+                                 "and a2 == 0, so it is genuinely first order" + label);
+            // The remaining sections must NOT be first order, or the design has lost a pole pair.
+            for (std::size_t k = 1; k < design.sections.size(); ++k) {
+                failed |= check(design.sections[k].a2 != 0.0,
+                                "section " + std::to_string(k) + " is second order" + label);
+            }
+            failed |= check(butterworthDampingRatios(order).size() == order / 2,
+                            "and the prototype reports order/2 damping ratios" + label);
+        }
+        // An even order has no first-order section at all.
+        for (std::size_t order : { std::size_t{ 2 }, std::size_t{ 4 }, std::size_t{ 6 },
+                                   std::size_t{ 8 }, std::size_t{ 10 } }) {
+            const SosParameters<double> design(butterworthLowPass<double>(order, 6.0, 1000.0));
+            const std::string label = " at order " + std::to_string(order);
+            failed |= check(design.sections.size() == order / 2, "an even order is order/2 sections" + label);
+            bool anyFirstOrder{ false };
+            for (const BiquadCoefficients<double>& section : design.sections)
+                anyFirstOrder = anyFirstOrder || (section.a2 == 0.0);
+            failed |= check(!anyFirstOrder, "and none of them is first order" + label);
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runAllSectionsAreStable() {
+        bool failed{ false };
+        // Every committed low-pass configuration, including 0.0005 and 0.449 of the sample rate,
+        // which are the two ends where a bilinear design is worst conditioned.
+        std::size_t compared{ 0 };
+        for (const goldens::SosDesign& golden : goldens::sosDesigns) {
+            if (std::strcmp(golden.response, "lowPass") != 0)
+                continue;
+            ++compared;
+            const SosParameters<double> design(
+                butterworthLowPass<double>(golden.order, golden.firstHz, golden.sampleRateHz));
+            failed |= check(isStable(design), "every section passes the Jury condition" + describe(golden));
+            // A design whose DC gain is not 1 is not a low-pass, whatever its poles do. 1e-9 for
+            // the same reason the response band is 1e-9 in lowPassMatchesScipy: evaluating
+            // 1 + a1 + a2 at 0.5 Hz on a 1000 Hz rate cancels eleven digits, worst measured 4.9e-11
+            // at order 9. At 6 Hz and above the same designs give 1 to 2e-16.
+            failed |= checkCloseRel(std::abs(responseAt(design, 0.0)), 1.0, 1e-9,
+                                    "and the DC gain is 1" + describe(golden));
+        }
+        failed |= check(compared == 80, "eighty low-pass designs were checked");
+        return failed ? 1 : 0;
+    }
+
+    int runPassbandIsMaximallyFlat() {
+        bool failed{ false };
+        // |H(w)| = 1/sqrt(1 + (W/Wc)^(2N)) with W = tan(pi*f/fs) and Wc = tan(pi*fc/fs): the
+        // Butterworth magnitude, written in the PRE-WARPED frequency, which is what the bilinear
+        // transform makes exact. This is a closed form, not a golden, so it catches a design that
+        // matches scipy's sections and then mis-multiplies them just as well as one that does not.
+        for (double cutoffHz : { 6.0, 100.0 }) {
+            const double sampleRateHz = 1000.0;
+            const double warpedCutoff = std::tan(pi * cutoffHz / sampleRateHz);
+            for (std::size_t order = 1; order <= 10; ++order) {
+                const SosParameters<double> design(butterworthLowPass<double>(order, cutoffHz, sampleRateHz));
+                double worst{ 0.0 };
+                for (std::size_t i = 0; i < 100; ++i) {
+                    // Log spaced from a hundredth of the cutoff to ten times it, stopping short of
+                    // Nyquist so that the tangent stays finite.
+                    const double fraction = static_cast<double>(i) / 99.0;
+                    const double frequencyHz =
+                        std::min(0.01 * cutoffHz * std::pow(1000.0, fraction), 0.499 * sampleRateHz);
+                    const double warped = std::tan(pi * frequencyHz / sampleRateHz);
+                    const double want =
+                        1.0 / std::sqrt(1.0 + std::pow(warped / warpedCutoff, 2.0 * static_cast<double>(order)));
+                    const double got = std::abs(responseAt(design, radiansPerSample(frequencyHz, sampleRateHz)));
+                    worst = std::max(worst, std::abs(20.0 * std::log10(got) - 20.0 * std::log10(want)));
+                }
+                failed |= check(worst < 0.01,
+                                "order " + std::to_string(order) + " at " + std::to_string(static_cast<int>(cutoffHz))
+                                    + " Hz is the maximally flat magnitude to 0.01 dB, worst "
+                                    + atFullPrecision(worst));
+            }
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runFloatDesignsAreUsable() {
+        bool failed{ false };
+        // A float design has to be the double design rounded once, not a chain of single-precision
+        // intermediates, and it has to stay stable. 6 Hz at 2 kHz is the narrowest committed ratio
+        // above 0.0005, which is where a float cascade is worst off.
+        for (std::size_t order = 1; order <= 10; ++order) {
+            const SosParameters<float> single(butterworthLowPass<float>(order, 6.0, 2000.0));
+            const SosParameters<double> twice(butterworthLowPass<double>(order, 6.0, 2000.0));
+            const std::string label = " at order " + std::to_string(order);
+            failed |= check(single.sections.size() == twice.sections.size(),
+                            "the float design has the same sections as the double one" + label);
+            failed |= check(isStable(single), "and every float section is stable" + label);
+            double worst{ 0.0 };
+            for (std::size_t k = 0; k < single.sections.size() && k < twice.sections.size(); ++k) {
+                const BiquadCoefficients<float>& f = single.sections[k];
+                const BiquadCoefficients<double>& d = twice.sections[k];
+                const float wanted[]{ static_cast<float>(d.b0), static_cast<float>(d.b1),
+                                      static_cast<float>(d.b2), static_cast<float>(d.a1),
+                                      static_cast<float>(d.a2) };
+                const float got[]{ f.b0, f.b1, f.b2, f.a1, f.a2 };
+                for (std::size_t i = 0; i < 5; ++i)
+                    worst = std::max(worst, static_cast<double>(std::abs(got[i] - wanted[i])));
+            }
+            failed |= checkClose(worst, 0.0, 0.0,
+                                 "and each coefficient is the double coefficient rounded once" + label);
+            // 4.4e-4 is the DC-gain spread measured on float sections at this ratio for orders 2 to
+            // 10; the band is 1e-3 so that it describes the type rather than one compiler.
+            failed |= checkClose(std::abs(responseAt(single, 0.0)), 1.0, 1e-3,
+                                 "the float design still passes DC at unit gain" + label);
+        }
+        return failed ? 1 : 0;
+    }
+
+    struct Case {
+        const char* name;
+        int (*run)();
+    };
+
+    constexpr Case cases[]{
+        { "lowPassMatchesScipy", &runLowPassMatchesScipy },
+        { "gainAtCutoffIsMinusThreeDb", &runGainAtCutoffIsMinusThreeDb },
+        { "oddOrdersAreSupported", &runOddOrdersAreSupported },
+        { "allSectionsAreStable", &runAllSectionsAreStable },
+        { "passbandIsMaximallyFlat", &runPassbandIsMaximallyFlat },
+        { "floatDesignsAreUsable", &runFloatDesignsAreUsable },
+    };
+
+    int usage(const char* program) {
+        std::cerr << "usage: " << program << " <case>\ncases:\n";
+        for (const Case& c : cases)
+            std::cerr << "    " << c.name << "\n";
+        return 2;
+    }
+}// namespace
+
+int main(int argc, char* argv[]) {
+    if (argc != 2)
+        return usage(argv[0]);
+    for (const Case& c : cases) {
+        if (std::strcmp(argv[1], c.name) == 0)
+            return c.run();
+    }
+    std::cerr << "unknown case: " << argv[1] << "\n";
+    return usage(argv[0]);
+}
