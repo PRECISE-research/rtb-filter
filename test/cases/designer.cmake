@@ -5,4 +5,8 @@ filter_add_test_suite(testDesigner
             oddOrdersAreSupported
             allSectionsAreStable
             passbandIsMaximallyFlat
-            floatDesignsAreUsable)
+            floatDesignsAreUsable
+            rejectsZeroOrder
+            rejectsNonPositiveCutoff
+            rejectsCutoffAtOrAboveNyquist
+            rejectsNonPositiveSampleRate)

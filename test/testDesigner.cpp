@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -341,6 +342,85 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The set-up contract: every designer throws std::invalid_argument and the message NAMES the
+    // offending value. checkThrows insists on both -- it catches std::invalid_argument and nothing
+    // else, and it fails unless the message contains the phrase -- so a design that throws
+    // std::runtime_error, or one that throws the right type from the wrong line, fails here.
+    //
+    // The phrases asserted are the offending value AS PRINTED, "cutoffHz=500", not the prose around
+    // it. That is the half of the message a reader needs and the half a rewording must not lose.
+
+    int runRejectsZeroOrder() {
+        bool failed{ false };
+        failed |= checkThrows([] { return butterworthLowPass<double>(0, 6.0, 1000.0); }, "order=0",
+                              "butterworthLowPass rejects order 0 and says so");
+        failed |= checkThrows([] { return butterworthLowPass<float>(0, 6.0, 1000.0); }, "order=0",
+                              "and the float design rejects it too");
+        // Order 1 is the smallest order there is, and it must NOT throw: a check written as
+        // order <= 1 would pass every assertion above and quietly lose the first-order design.
+        const SosParameters<double> smallest(butterworthLowPass<double>(1, 6.0, 1000.0));
+        failed |= check(smallest.sections.size() == 1, "and order 1 designs one section rather than throwing");
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsNonPositiveCutoff() {
+        bool failed{ false };
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 0.0, 1000.0); }, "cutoffHz=0",
+                              "a zero cutoff is rejected");
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, -6.0, 1000.0); }, "cutoffHz=-6",
+                              "and a negative one, named");
+        failed |= checkThrows([] { return lowPassBiquad<double>(-6.0, 1000.0, 0.7071); }, "cutoffHz=-6",
+                              "the single section rejects it as well");
+        failed |= checkThrows([] { return firstOrderLowPassBiquad<double>(0.0, 1000.0); }, "cutoffHz=0",
+                              "and so does the first-order section");
+        // A NaN cutoff produces a design made entirely of NaNs, which a filter turns into an output
+        // that never recovers, so it has to be rejected here and not discovered downstream.
+        failed |= checkThrows([] {
+            return butterworthLowPass<double>(4, std::numeric_limits<double>::quiet_NaN(), 1000.0);
+        }, "cutoffHz=nan", "a NaN cutoff is rejected, which a negated comparison would let through");
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsCutoffAtOrAboveNyquist() {
+        bool failed{ false };
+        // AT Nyquist as well as above it: the bilinear pre-warp tan(pi*fc/fs) is infinite at fs/2,
+        // and a design at 499.9999999 Hz on a 1000 Hz rate is representable but useless.
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 500.0, 1000.0); }, "cutoffHz=500",
+                              "a cutoff exactly at Nyquist is rejected");
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 600.0, 1000.0); }, "cutoffHz=600",
+                              "and one above it, named with its sample rate");
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 600.0, 1000.0); }, "sampleRateHz=1000",
+                              "the message names the sample rate the limit came from");
+        failed |= checkThrows([] { return lowPassBiquad<double>(500.0, 1000.0, 0.7071); }, "cutoffHz=500",
+                              "the single section rejects Nyquist too");
+        // Just below Nyquist is legal, and the committed goldens cover 449 Hz at 1000 Hz.
+        const SosParameters<double> nearNyquist(butterworthLowPass<double>(4, 499.0, 1000.0));
+        failed |= check(isStable(nearNyquist), "and a cutoff just below Nyquist still designs a stable filter");
+        return failed ? 1 : 0;
+    }
+
+    int runRejectsNonPositiveSampleRate() {
+        bool failed{ false };
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 6.0, 0.0); }, "sampleRateHz=0",
+                              "a zero sample rate is rejected");
+        failed |= checkThrows([] { return butterworthLowPass<double>(4, 6.0, -1000.0); }, "sampleRateHz=-1000",
+                              "and a negative one, named");
+        failed |= checkThrows([] {
+            return butterworthLowPass<double>(4, 6.0, std::numeric_limits<double>::infinity());
+        }, "sampleRateHz=inf", "an infinite sample rate is rejected");
+        failed |= checkThrows([] {
+            return butterworthLowPass<double>(4, 6.0, std::numeric_limits<double>::quiet_NaN());
+        }, "sampleRateHz=nan", "and a NaN one");
+        failed |= checkThrows([] { return firstOrderLowPassBiquad<double>(6.0, -1000.0); }, "sampleRateHz=-1000",
+                              "the first-order section rejects it as well");
+        // The quality factor is the third argument a caller can get wrong, and a zero one divides.
+        failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, 0.0); }, "qualityFactor=0",
+                              "a zero quality factor is rejected rather than dividing by zero");
+        failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, -1.0); }, "qualityFactor=-1",
+                              "and a negative one, which designs an unstable section");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -353,6 +433,10 @@ namespace {
         { "allSectionsAreStable", &runAllSectionsAreStable },
         { "passbandIsMaximallyFlat", &runPassbandIsMaximallyFlat },
         { "floatDesignsAreUsable", &runFloatDesignsAreUsable },
+        { "rejectsZeroOrder", &runRejectsZeroOrder },
+        { "rejectsNonPositiveCutoff", &runRejectsNonPositiveCutoff },
+        { "rejectsCutoffAtOrAboveNyquist", &runRejectsCutoffAtOrAboveNyquist },
+        { "rejectsNonPositiveSampleRate", &runRejectsNonPositiveSampleRate },
     };
 
     int usage(const char* program) {
