@@ -37,7 +37,11 @@ function(filter_add_warning_probe_test name target)
                      -D "probeTarget=${target}"
                      -D "configuration=$<CONFIG>"
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/runShimWarningProbe.cmake")
-    set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "C4996|deprecated")
+    # Each probe test runs the build tool in this build tree, and two of them at once contend for
+    # its log: under "ctest -j8" one run in five failed with "opening build log: Permission denied".
+    set_tests_properties(${name} PROPERTIES
+                         PASS_REGULAR_EXPRESSION "C4996|deprecated"
+                         RESOURCE_LOCK filterProbeBuildTree)
 endfunction()
 
 filter_add_warning_probe(shimWarningProbe shimWarningProbe.cpp)
