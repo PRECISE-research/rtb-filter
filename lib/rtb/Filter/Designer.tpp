@@ -87,11 +87,16 @@ namespace rtb {
                                                 + designerText(sampleRateHz));
             }
 
-            inline void validateCutoff(const char* designer, double cutoffHz, double sampleRateHz) {
+            // Same constraint whatever the frequency is called: the notches take a centreHz and the
+            // harmonic bank a fundamentalHz, and a message about a cutoffHz they have no argument
+            // for sends the reader looking for one in their own code.
+            inline void validateCutoff(const char* designer, double cutoffHz, double sampleRateHz,
+                                       const char* argumentName = "cutoffHz") {
                 const double nyquistHz = 0.5 * sampleRateHz;
                 if (!(cutoffHz > 0.0 && cutoffHz < nyquistHz))
-                    throw std::invalid_argument(std::string(designer)
-                                                + ": cutoffHz must satisfy 0 < cutoffHz < sampleRateHz/2, got cutoffHz="
+                    throw std::invalid_argument(std::string(designer) + ": " + argumentName
+                                                + " must satisfy 0 < " + argumentName
+                                                + " < sampleRateHz/2, got " + argumentName + "="
                                                 + designerText(cutoffHz) + ", sampleRateHz="
                                                 + designerText(sampleRateHz));
             }
@@ -101,6 +106,13 @@ namespace rtb {
                     throw std::invalid_argument(std::string(designer)
                                                 + ": qualityFactor must be finite and positive, got qualityFactor="
                                                 + designerText(qualityFactor));
+            }
+
+            inline void validateHarmonicCount(const char* designer, std::size_t harmonics) {
+                if (harmonics < 1)
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": harmonics must be at least 1, got harmonics="
+                                                + std::to_string(harmonics));
             }
 
             inline void validateBandEdges(const char* designer, double lowHz, double highHz,
@@ -409,6 +421,82 @@ namespace rtb {
             throw std::invalid_argument("butterworth: response is not one of the four Response "
                                         "enumerators, got response="
                                         + std::to_string(static_cast<int>(response)));
+        }
+
+        namespace detail {
+
+            // The three numbers the two RBJ sections share. Computed once so that the notch and the
+            // peak that answer the same (centreHz, qualityFactor, sampleRateHz) have bit-identical
+            // denominators, which is what makes their sum exactly 1 rather than 1 to a tolerance.
+            struct CookbookTerms {
+                double cosine;
+                double alpha;
+                double normalisation;
+            };
+
+            [[nodiscard]] inline CookbookTerms cookbookTerms(double centreHz, double qualityFactor,
+                                                             double sampleRateHz) {
+                const double radians = 2.0 * std::numbers::pi * centreHz / sampleRateHz;
+                const double alpha = std::sin(radians) / (2.0 * qualityFactor);
+                return CookbookTerms{ std::cos(radians), alpha, 1.0 / (1.0 + alpha) };
+            }
+        }// namespace detail
+
+        template <std::floating_point T>
+        BiquadCoefficients<T> notchBiquad(double centreHz, double qualityFactor, double sampleRateHz) {
+            detail::validateSampleRate("notchBiquad", sampleRateHz);
+            detail::validateCutoff("notchBiquad", centreHz, sampleRateHz, "centreHz");
+            detail::validateQualityFactor("notchBiquad", qualityFactor);
+            const detail::CookbookTerms terms(detail::cookbookTerms(centreHz, qualityFactor, sampleRateHz));
+            BiquadCoefficients<T> section;
+            section.b0 = static_cast<T>(terms.normalisation);
+            section.b1 = static_cast<T>(-2.0 * terms.cosine * terms.normalisation);
+            section.b2 = section.b0;
+            section.a1 = section.b1;
+            section.a2 = static_cast<T>((1.0 - terms.alpha) * terms.normalisation);
+            return section;
+        }
+
+        template <std::floating_point T>
+        BiquadCoefficients<T> peakBiquad(double centreHz, double qualityFactor, double sampleRateHz) {
+            detail::validateSampleRate("peakBiquad", sampleRateHz);
+            detail::validateCutoff("peakBiquad", centreHz, sampleRateHz, "centreHz");
+            detail::validateQualityFactor("peakBiquad", qualityFactor);
+            const detail::CookbookTerms terms(detail::cookbookTerms(centreHz, qualityFactor, sampleRateHz));
+            BiquadCoefficients<T> section;
+            section.b0 = static_cast<T>(terms.alpha * terms.normalisation);
+            section.b1 = T{ 0 };
+            section.b2 = static_cast<T>(-terms.alpha * terms.normalisation);
+            section.a1 = static_cast<T>(-2.0 * terms.cosine * terms.normalisation);
+            section.a2 = static_cast<T>((1.0 - terms.alpha) * terms.normalisation);
+            return section;
+        }
+
+        template <std::floating_point T>
+        SosParameters<T> harmonicNotchBank(double fundamentalHz, double qualityFactor, double sampleRateHz,
+                                           std::size_t harmonics) {
+            detail::validateSampleRate("harmonicNotchBank", sampleRateHz);
+            detail::validateCutoff("harmonicNotchBank", fundamentalHz, sampleRateHz, "fundamentalHz");
+            detail::validateQualityFactor("harmonicNotchBank", qualityFactor);
+            detail::validateHarmonicCount("harmonicNotchBank", harmonics);
+
+            SosParameters<T> design;
+            design.sampleRateHz = sampleRateHz;
+            design.sections.reserve(harmonics);
+            const double nyquistHz = 0.5 * sampleRateHz;
+            // The bank is never empty: harmonic 1 is the fundamental itself, and validateCutoff has
+            // already established that it is below Nyquist. So there is no "no harmonic fits at
+            // all" case to reject, only harmonics above the first that do not.
+            for (std::size_t harmonic = 1; harmonic <= harmonics; ++harmonic) {
+                // k*f0 computed as a product rather than accumulated, so that the hundredth
+                // harmonic of 49.87 Hz is 4987 Hz and not ninety-nine roundings of an addition.
+                const double centreHz = static_cast<double>(harmonic) * fundamentalHz;
+                if (!(centreHz < nyquistHz))
+                    break;
+                design.sections.push_back(notchBiquad<T>(centreHz, qualityFactor, sampleRateHz));
+            }
+            detail::validateDesign("harmonicNotchBank", design);
+            return design;
         }
 
         template <std::floating_point T>

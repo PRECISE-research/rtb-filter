@@ -186,6 +186,54 @@ namespace rtb {
         [[nodiscard]] SosParameters<T> butterworth(Response response, std::size_t order, double firstHz,
                                                    double secondHz, double sampleRateHz);
 
+        // A notch: unit gain everywhere except a null at centreHz, whose -3 dB width is about
+        // centreHz/qualityFactor. The RBJ audio-EQ cookbook form, with alpha = sin(w0)/(2Q),
+        //
+        //     b = {1, -2cos(w0), 1} / (1 + alpha),
+        //     a = {1, -2cos(w0), 1 - alpha} / (1 + alpha).
+        //
+        // Measured: |H(DC)| = 1 to 1.1e-15, |H(centreHz)| = 3.5e-14, |H(Nyquist)| = 1 to 2.2e-16.
+        // The width is the approximation, because alpha uses sin(w0) where the analog form uses the
+        // tangent: at 50 Hz on a 10240 Hz rate with Q = 30 the -3 dB width is 1.6664 Hz against
+        // f0/Q = 1.6667, and at 50 Hz on a 1000 Hz rate it is 1.6394, 1.7 per cent narrow.
+        //
+        // This is NOT a band-stop. butterworthBandStop takes the two edges of a band and rolls off
+        // over it; a notch takes a centre and a Q and is as narrow as Q makes it. Use the notch for
+        // a known interfering line, the band-stop for a region of the spectrum.
+        template <std::floating_point T = double>
+        [[nodiscard]] BiquadCoefficients<T> notchBiquad(double centreHz, double qualityFactor,
+                                                        double sampleRateHz);
+
+        // The complement of the notch: zero gain at DC and at Nyquist, unit gain at centreHz. Same
+        // denominator, numerator alpha*{1, 0, -1}/(1 + alpha), which is the RBJ constant-0-dB-peak
+        // band-pass. The two add up to exactly 1 at every frequency -- their numerators sum to
+        // their shared denominator -- so a signal split through both and added back is unchanged.
+        template <std::floating_point T = double>
+        [[nodiscard]] BiquadCoefficients<T> peakBiquad(double centreHz, double qualityFactor,
+                                                       double sampleRateHz);
+
+        // A bank of notches at fundamentalHz, 2*fundamentalHz, ... up to `harmonics` of them, and
+        // the tool for mains interference. DC gain is exactly 1 -- every section has unit DC gain,
+        // so their product does -- and so is the gain at Nyquist.
+        //
+        // NON-INTEGER sampleRateHz/fundamentalHz is fine, and is the reason to reach for this
+        // rather than for a comb filter: a comb needs an integer number of samples per period, so
+        // a 49.87 Hz mains at 1000 Hz cannot be notched with one. Each section here is placed at
+        // its own frequency with its own pre-warp, so nothing has to divide evenly.
+        //
+        // A harmonic at or above Nyquist is DROPPED rather than folded down or rejected: it is not
+        // in the signal, and a bank asked for eight harmonics of 50 Hz at 1000 Hz is the seven that
+        // fit. getSectionCount() on the filter says how many there are.
+        //
+        // ONE qualityFactor FOR EVERY HARMONIC, so every notch has the same RELATIVE width and the
+        // kth is k times as wide in hertz. REJECTED: scaling it as k*qualityFactor to give every
+        // notch the same width in hertz. Mains frequency drift is proportional -- a 0.2 per cent
+        // excursion at 50 Hz is 0.1 Hz there and 1.0 Hz at the tenth harmonic -- so a constant
+        // hertz width would let the high harmonics walk out of their own notches.
+        template <std::floating_point T = double>
+        [[nodiscard]] SosParameters<T> harmonicNotchBank(double fundamentalHz, double qualityFactor,
+                                                         double sampleRateHz, std::size_t harmonics);
+
         // scipy's and MATLAB's spelling for a low-pass, and this IS a true Nth-order Butterworth:
         // -3.0103 dB at cutoffHz whatever the order. It is butterworthLowPass under the name most
         // callers already know.

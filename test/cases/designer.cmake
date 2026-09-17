@@ -18,4 +18,7 @@ filter_add_test_suite(testDesigner
             bandEdgesAreMinusThreeDb
             oddPrototypeOrderKeepsBothRealPoleRoots
             responseSelectorDesignsAllFour
-            rejectsInvertedBand)
+            rejectsInvertedBand
+            notchMatchesAnalytic
+            harmonicNotchBankPreservesDc
+            harmonicNotchBankAcceptsNonIntegerFundamental)

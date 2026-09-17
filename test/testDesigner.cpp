@@ -658,6 +658,206 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The -3 dB width of a notch, by bisection outwards from the centre in each direction. The
+    // magnitude is monotone between the null and the shoulder, so bisection converges on the one
+    // crossing; 200 halvings takes the bracket below the resolution of a double.
+    [[nodiscard]] double notchWidthHz(const BiquadCoefficients<double>& section, double centreHz,
+                                      double sampleRateHz) {
+        SosParameters<double> design;
+        design.sampleRateHz = sampleRateHz;
+        design.sections.push_back(section);
+        const double halfPower = 1.0 / std::sqrt(2.0);
+        const double edges[]{ 0.0, 0.4999 * sampleRateHz };
+        double crossings[2]{ 0.0, 0.0 };
+        for (std::size_t side = 0; side < 2; ++side) {
+            double inside = centreHz;
+            double outside = edges[side];
+            for (int iteration = 0; iteration < 200; ++iteration) {
+                const double middle = 0.5 * (inside + outside);
+                if (std::abs(responseAt(design, radiansPerSample(middle, sampleRateHz))) < halfPower)
+                    inside = middle;
+                else
+                    outside = middle;
+            }
+            crossings[side] = 0.5 * (inside + outside);
+        }
+        return crossings[1] - crossings[0];
+    }
+
+    int runNotchMatchesAnalytic() {
+        bool failed{ false };
+        // Analytic oracles, not goldens: a notch passes DC and Nyquist at unit gain and is zero at
+        // its centre, exactly, for any Q and any centre. Those three are properties of the form, so
+        // an implementation that matched a committed table and got the algebra wrong fails here.
+        struct Configuration {
+            double centreHz;
+            double qualityFactor;
+            double sampleRateHz;
+            double widthTolerance;
+        };
+        // The width band is set from the measured disagreement with f0/Q, which is the price of
+        // RBJ's alpha = sin(w0)/(2Q) where the analog form has a tangent: 1.7 per cent at
+        // f0/fs = 0.05 and 0.016 per cent at f0/fs = 0.0049. The tolerance is per configuration and
+        // is roughly twice what was measured, so it describes the approximation rather than hiding
+        // a different one.
+        const Configuration configurations[]{
+            { 50.0, 30.0, 1000.0, 0.035 }, { 50.0, 30.0, 10240.0, 0.001 },
+            { 60.0, 10.0, 2000.0, 0.015 }, { 50.0, 5.0, 1000.0, 0.035 },
+            { 49.87, 25.0, 2048.0, 0.005 },
+        };
+        for (const Configuration& configuration : configurations) {
+            const BiquadCoefficients<double> notch(
+                notchBiquad<double>(configuration.centreHz, configuration.qualityFactor,
+                                    configuration.sampleRateHz));
+            const BiquadCoefficients<double> peak(
+                peakBiquad<double>(configuration.centreHz, configuration.qualityFactor,
+                                   configuration.sampleRateHz));
+            SosParameters<double> notchDesign;
+            notchDesign.sampleRateHz = configuration.sampleRateHz;
+            notchDesign.sections.push_back(notch);
+            SosParameters<double> peakDesign;
+            peakDesign.sampleRateHz = configuration.sampleRateHz;
+            peakDesign.sections.push_back(peak);
+
+            const std::string label = " at " + atFullPrecision(configuration.centreHz) + " Hz, Q="
+                                    + atFullPrecision(configuration.qualityFactor) + ", "
+                                    + std::to_string(static_cast<int>(configuration.sampleRateHz)) + " Hz";
+            const double centreRadians =
+                radiansPerSample(configuration.centreHz, configuration.sampleRateHz);
+            failed |= checkCloseRel(std::abs(responseAt(notchDesign, 0.0)), 1.0, 1e-12,
+                                    "the notch passes DC at unit gain" + label);
+            failed |= checkCloseRel(std::abs(responseAt(notchDesign, pi)), 1.0, 1e-12,
+                                    "and Nyquist at unit gain" + label);
+            failed |= checkClose(std::abs(responseAt(notchDesign, centreRadians)), 0.0, 1e-10,
+                                 "and is a null at its centre" + label);
+            failed |= check(isStable(notch), "the notch section is stable" + label);
+
+            failed |= checkClose(std::abs(responseAt(peakDesign, 0.0)), 0.0, 1e-15,
+                                 "the peak is zero at DC" + label);
+            failed |= checkClose(std::abs(responseAt(peakDesign, pi)), 0.0, 1e-15,
+                                 "and at Nyquist" + label);
+            failed |= checkCloseRel(std::abs(responseAt(peakDesign, centreRadians)), 1.0, 1e-12,
+                                    "and unit gain at the centre" + label);
+
+            // The identity that says the two are complements and not two designs that look like
+            // it: their numerators sum to their shared denominator, so H_notch + H_peak is exactly
+            // 1 at every frequency. Asserted on a spread of the committed grid.
+            double worstSum{ 0.0 };
+            for (std::size_t i = 0; i < goldens::responseGridPointCount; ++i) {
+                const double radians = 2.0 * pi * goldens::responseGridNormalised[i];
+                const std::complex<double> sum(responseAt(notchDesign, radians)
+                                               + responseAt(peakDesign, radians));
+                worstSum = std::max(worstSum, std::abs(sum - std::complex<double>(1.0, 0.0)));
+            }
+            // The identity is exact in algebra; the band is what EVALUATING it costs. The two
+            // responses are computed by separate divisions through a denominator whose a1 is near
+            // -2 and whose a2 is near 1, and at 50 Hz on a 10240 Hz rate that cancellation is worth
+            // 1.7e-12. Measured worst over these five configurations: 1.7e-12.
+            failed |= checkClose(worstSum, 0.0, 1e-11, "notch plus peak is exactly 1 everywhere" + label);
+
+            const double width = notchWidthHz(notch, configuration.centreHz, configuration.sampleRateHz);
+            const double wanted = configuration.centreHz / configuration.qualityFactor;
+            failed |= checkCloseRel(width, wanted, configuration.widthTolerance,
+                                    "and the -3 dB width is centreHz/Q" + label);
+        }
+        return failed ? 1 : 0;
+    }
+
+    int runHarmonicNotchBankPreservesDc() {
+        bool failed{ false };
+        // Mains at 50 Hz and its harmonics. What has to hold is that the bank is transparent
+        // everywhere except at the lines: unit gain at DC and at Nyquist, a null at every harmonic.
+        for (double sampleRateHz : { 1000.0, 2000.0, 10240.0 }) {
+            const std::size_t asked = 6;
+            const SosParameters<double> bank(harmonicNotchBank<double>(50.0, 30.0, sampleRateHz, asked));
+            const std::string label = " at " + std::to_string(static_cast<int>(sampleRateHz)) + " Hz";
+            std::size_t expected{ 0 };
+            while (expected < asked && 50.0 * static_cast<double>(expected + 1) < 0.5 * sampleRateHz)
+                ++expected;
+            failed |= check(bank.sections.size() == expected,
+                            "the bank holds the " + std::to_string(expected)
+                                + " harmonics that fit below Nyquist" + label);
+            failed |= checkCloseRel(std::abs(responseAt(bank, 0.0)), 1.0, 1e-12,
+                                    "DC comes through at unit gain" + label);
+            failed |= checkCloseRel(std::abs(responseAt(bank, pi)), 1.0, 1e-12,
+                                    "and so does Nyquist" + label);
+            failed |= check(isStable(bank), "every section is stable" + label);
+            for (std::size_t harmonic = 1; harmonic <= bank.sections.size(); ++harmonic) {
+                const double centreHz = 50.0 * static_cast<double>(harmonic);
+                failed |= checkClose(std::abs(responseAt(bank, radiansPerSample(centreHz, sampleRateHz))),
+                                     0.0, 1e-10,
+                                     "harmonic " + std::to_string(harmonic) + " is nulled" + label);
+            }
+            // Between the lines the bank has to be out of the way. 75 Hz is half way from the
+            // fundamental to its second harmonic, which is the worst place in the band for it: the
+            // skirts of both notches reach it. Measured 0.29 per cent down at Q = 30 with six
+            // notches, from 0.26 per cent at 1 kHz to 0.29 at 10240; the band is 0.5 per cent, and
+            // it is a statement about Q, not about the arithmetic.
+            failed |= checkCloseRel(std::abs(responseAt(bank, radiansPerSample(75.0, sampleRateHz))), 1.0,
+                                    5e-3, "and 75 Hz, between two notches, is left alone" + label);
+        }
+        // The bank asked for more harmonics than fit: it stops rather than folding them down.
+        const SosParameters<double> clipped(harmonicNotchBank<double>(50.0, 30.0, 1000.0, 40));
+        failed |= check(clipped.sections.size() == 9,
+                        "forty harmonics of 50 Hz at 1 kHz is the nine below Nyquist");
+        failed |= checkThrows([] { return harmonicNotchBank<double>(50.0, 30.0, 1000.0, 0); },
+                              "harmonics=0", "and zero harmonics is rejected naming the argument");
+        // "centreHz", not "cutoffHz": a notch has no cutoff argument, and neither does the bank.
+        failed |= checkThrows([] { return notchBiquad<double>(500.0, 30.0, 1000.0); }, "centreHz=500",
+                              "a notch at Nyquist is rejected, naming the argument the caller passed");
+        failed |= checkThrows([] { return peakBiquad<double>(500.0, 30.0, 1000.0); }, "centreHz=500",
+                              "and so is a peak there");
+        failed |= checkThrows([] { return harmonicNotchBank<double>(600.0, 30.0, 1000.0, 5); },
+                              "fundamentalHz=600", "a fundamental above Nyquist is rejected by its own name");
+        failed |= checkThrows([] { return peakBiquad<double>(50.0, 0.0, 1000.0); }, "qualityFactor=0",
+                              "and a peak with a zero quality factor");
+        return failed ? 1 : 0;
+    }
+
+    int runHarmonicNotchBankAcceptsNonIntegerFundamental() {
+        bool failed{ false };
+        // 49.87 Hz at 1000 Hz is 20.052... samples per period, so no comb filter can notch it: a
+        // comb needs an integer delay. Each section here is placed at its own frequency with its
+        // own pre-warp, so the ratio never has to divide evenly. This is the case that says the
+        // bank is not a comb in disguise.
+        struct Configuration {
+            double fundamentalHz;
+            double sampleRateHz;
+            std::size_t harmonics;
+        };
+        const Configuration configurations[]{ { 49.87, 1000.0, 5 }, { 49.87, 2048.0, 8 },
+                                              { 60.13, 2000.0, 6 }, { 50.0 / 3.0, 1000.0, 4 } };
+        for (const Configuration& configuration : configurations) {
+            const SosParameters<double> bank(harmonicNotchBank<double>(
+                configuration.fundamentalHz, 30.0, configuration.sampleRateHz, configuration.harmonics));
+            const std::string label = " for " + atFullPrecision(configuration.fundamentalHz) + " Hz at "
+                                    + std::to_string(static_cast<int>(configuration.sampleRateHz)) + " Hz";
+            failed |= check(bank.sections.size() == configuration.harmonics,
+                            "every harmonic asked for fits below Nyquist" + label);
+            failed |= checkCloseRel(std::abs(responseAt(bank, 0.0)), 1.0, 1e-12,
+                                    "the DC gain is still exactly 1" + label);
+            double worstNull{ 0.0 };
+            for (std::size_t harmonic = 1; harmonic <= bank.sections.size(); ++harmonic) {
+                const double centreHz = static_cast<double>(harmonic) * configuration.fundamentalHz;
+                worstNull = std::max(worstNull,
+                                     std::abs(responseAt(bank, radiansPerSample(
+                                                                   centreHz, configuration.sampleRateHz))));
+            }
+            failed |= checkClose(worstNull, 0.0, 1e-10, "and every harmonic is nulled" + label);
+        }
+        // The sample rate need not be a multiple of the fundamental for the SECTIONS to be right
+        // either: compare the bank against the notches it is made of, at zero tolerance.
+        const SosParameters<double> bank(harmonicNotchBank<double>(49.87, 25.0, 1000.0, 4));
+        for (std::size_t harmonic = 1; harmonic <= bank.sections.size(); ++harmonic) {
+            const BiquadCoefficients<double> alone(
+                notchBiquad<double>(static_cast<double>(harmonic) * 49.87, 25.0, 1000.0));
+            failed |= checkClose(bank.sections[harmonic - 1].a1, alone.a1, 0.0,
+                                 "section " + std::to_string(harmonic - 1) + " is notchBiquad's own a1");
+            failed |= checkClose(bank.sections[harmonic - 1].b1, alone.b1, 0.0, "and its own b1");
+        }
+        return failed ? 1 : 0;
+    }
+
     int runButterIsATrueNthOrderButterworth() {
         bool failed{ false };
         // The commit that made this case pass is the one that changed what butter means. Before it,
@@ -768,6 +968,9 @@ namespace {
         { "oddPrototypeOrderKeepsBothRealPoleRoots", &runOddPrototypeOrderKeepsBothRealPoleRoots },
         { "responseSelectorDesignsAllFour", &runResponseSelectorDesignsAllFour },
         { "rejectsInvertedBand", &runRejectsInvertedBand },
+        { "notchMatchesAnalytic", &runNotchMatchesAnalytic },
+        { "harmonicNotchBankPreservesDc", &runHarmonicNotchBankPreservesDc },
+        { "harmonicNotchBankAcceptsNonIntegerFundamental", &runHarmonicNotchBankAcceptsNonIntegerFundamental },
         { "cascadedMatchesLegacyGain", &runCascadedMatchesLegacyGain },
     };
 
