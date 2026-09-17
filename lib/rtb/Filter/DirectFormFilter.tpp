@@ -13,21 +13,21 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-#ifndef rtb_Filter_Filter_tpp
-#define rtb_Filter_Filter_tpp
+#ifndef rtb_Filter_DirectFormFilter_tpp
+#define rtb_Filter_DirectFormFilter_tpp
 
 #include <complex>
 #include <concepts>
 #include <ostream>
 #include <vector>
 
-#include "Filter.h"
+#include "DirectFormFilter.h"
 
 namespace rtb {
     namespace filter {
 
         template <std::floating_point T>
-        Filter<T>::Filter() :
+        DirectFormFilter<T>::DirectFormFilter() :
             tf_({ 1 }, { 1 }),
             x_(tf_.getNumeratorSize(), .0),
             y_(tf_.getDenominatorSize(), .0),
@@ -36,7 +36,7 @@ namespace rtb {
             m_(tf_.getNumeratorSize()) { }
 
         template <std::floating_point T>
-        void Filter<T>::setTransferFunction(const TransferFunction<T>& tf) {
+        void DirectFormFilter<T>::setTransferFunction(const TransferFunction<T>& tf) {
             tf_ = tf;
             n_ = tf_.getDenominatorSize();
             m_ = tf_.getNumeratorSize();
@@ -46,7 +46,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        Filter<T>::Filter(const TransferFunction<T>& tf) :
+        DirectFormFilter<T>::DirectFormFilter(const TransferFunction<T>& tf) :
             tf_(tf),
             x_(tf_.getNumeratorSize(), .0),
             y_(tf_.getDenominatorSize(), .0),
@@ -55,7 +55,7 @@ namespace rtb {
             m_(tf_.getNumeratorSize())  { }
 
         template <std::floating_point T>
-        T Filter<T>::filter(T value) {
+        T DirectFormFilter<T>::filter(T value) {
 
             pushInput(value);
             Complex result{ directCoefficientsProduct() + feedbackCoefficientsProduct() };
@@ -64,7 +64,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        typename Filter<T>::Complex Filter<T>::directCoefficientsProduct() const {
+        typename DirectFormFilter<T>::Complex DirectFormFilter<T>::directCoefficientsProduct() const {
 
             Complex result{ 0 };
             for (unsigned k{ 0 }; k < m_; ++k)
@@ -73,7 +73,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        typename Filter<T>::Complex Filter<T>::feedbackCoefficientsProduct() const {
+        typename DirectFormFilter<T>::Complex DirectFormFilter<T>::feedbackCoefficientsProduct() const {
 
             Complex result{ 0 };
             for (unsigned k{ 1 }; k < n_; ++k)
@@ -82,7 +82,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        void Filter<T>::pushInput(Complex valueX) {
+        void DirectFormFilter<T>::pushInput(Complex valueX) {
 
             ++count_;
             x_.at(count_ % m_) = valueX;
@@ -90,13 +90,13 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        void Filter<T>::updateOutputState(Complex valueY) {
+        void DirectFormFilter<T>::updateOutputState(Complex valueY) {
 
             y_.at(count_ % n_) = valueY;
         }
 
         template <std::floating_point T>
-        void Filter<T>::resetState() {
+        void DirectFormFilter<T>::resetState() {
             for (auto& element : x_)
                 element = 0;
             for (auto& element : y_)
@@ -106,7 +106,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        std::vector<T> Filter<T>::pass(const std::vector<T>& values) {
+        std::vector<T> DirectFormFilter<T>::pass(const std::vector<T>& values) {
             resetState();
             std::vector<T> filteredValues;
             for (auto val : values)
@@ -115,7 +115,7 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        std::ostream & operator<< (std::ostream& os, const Filter<T>& filter) {
+        std::ostream & operator<< (std::ostream& os, const DirectFormFilter<T>& filter) {
             os << filter.tf_ << std::endl;
 
             os << "State" << std::endl;

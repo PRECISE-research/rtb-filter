@@ -37,7 +37,7 @@
 #include <vector>
 
 #include "rtb/Filter/Designer.h"
-#include "rtb/Filter/Filter.h"
+#include "rtb/Filter/DirectFormFilter.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
 #include "support/Check.h"
@@ -137,7 +137,7 @@ namespace {
 
     [[nodiscard]] double directFormStepFinalValue(unsigned order, double cutoffHz, double sampleRateHz,
                                                   int sampleCount) {
-        Filter<double> filter(butter<double>(order, cutoffHz, sampleRateHz));
+        DirectFormFilter<double> filter(butter<double>(order, cutoffHz, sampleRateHz));
         double y{ 0.0 };
         for (int i = 0; i < sampleCount; ++i)
             y = filter.filter(1.0);
@@ -360,7 +360,7 @@ namespace {
         // first 100 samples is 281 N. This is the behaviour a steady-state initialisation changes,
         // and pass()'s default must NOT change with it, because every downstream's first hundred
         // samples would move.
-        Filter<double> filter(butter<double>(2, 6.0, 1000.0));
+        DirectFormFilter<double> filter(butter<double>(2, 6.0, 1000.0));
         const std::vector<double> input(1000, 700.0);
         const std::vector<double> output(filter.pass(input));
         failed |= check(output.size() == input.size(), "pass returns one sample per input sample");

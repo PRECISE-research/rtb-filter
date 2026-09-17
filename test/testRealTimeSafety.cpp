@@ -43,7 +43,7 @@
 #endif
 
 #include "rtb/Filter/Designer.h"
-#include "rtb/Filter/Filter.h"
+#include "rtb/Filter/DirectFormFilter.h"
 #include "rtb/Filter/Polynomial.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
@@ -197,9 +197,9 @@ namespace {
     int runFilterDoesNotAllocate() {
         bool failed{ false };
 
-        Filter<double> secondOrder(butter<double>(2, 6.0, 1000.0));
-        Filter<double> sixthOrder(butter<double>(6, 6.0, 1000.0));
-        Filter<double> fir(movingAverage(20));
+        DirectFormFilter<double> secondOrder(butter<double>(2, 6.0, 1000.0));
+        DirectFormFilter<double> sixthOrder(butter<double>(6, 6.0, 1000.0));
+        DirectFormFilter<double> fir(movingAverage(20));
         const std::vector<double> input(makeInput());
 
         // A few calls before the counter is read, so that anything allocated on the first call
@@ -210,7 +210,7 @@ namespace {
             sixthOrder.filter(input[i]);
             fir.filter(input[i]);
         }
-        warmUp("three Filter<double> designs");
+        warmUp("three DirectFormFilter<double> designs");
 
         const std::size_t allocationsBefore = allocationCount;
         const std::size_t deallocationsBefore = deallocationCount;
@@ -227,10 +227,10 @@ namespace {
         // sum is printed so that the calls cannot be optimised away as dead: without a use of the
         // result, a compiler that can see through filter() is free to delete the loop, and the
         // test would then measure nothing and pass.
-        std::cout << "\t" << 3 * callCount << " Filter<double>::filter calls, checksum "
+        std::cout << "\t" << 3 * callCount << " DirectFormFilter<double>::filter calls, checksum "
                   << atFullPrecision(sum) << std::endl;
         failed |= check(allocations == 0,
-                        "Filter<double>::filter allocates nothing across " + std::to_string(3 * callCount)
+                        "DirectFormFilter<double>::filter allocates nothing across " + std::to_string(3 * callCount)
                             + " calls, measured " + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and frees nothing either, measured " + std::to_string(deallocations));
@@ -287,14 +287,14 @@ namespace {
 
         const std::size_t beforeConstruction = allocationCount;
         {
-            Filter<double> filter(design);
+            DirectFormFilter<double> filter(design);
             // Used, so the object cannot be optimised out of existence along with its allocations.
             if (!std::isfinite(filter.filter(1.0)))
                 failed |= check(false, "the freshly constructed filter produced a finite sample");
         }
         const std::size_t constructionAllocations = allocationCount - beforeConstruction;
 
-        Filter<double> reused;
+        DirectFormFilter<double> reused;
         const std::size_t beforeSet = allocationCount;
         reused.setTransferFunction(design);
         const std::size_t setAllocations = allocationCount - beforeSet;
@@ -303,12 +303,12 @@ namespace {
         TransferFunction<double> another(butter<double>(6, 6.0, 1000.0));
         const std::size_t designAllocations = allocationCount - beforeDesign;
 
-        std::cout << "\tmeasured: constructing a Filter " << constructionAllocations
+        std::cout << "\tmeasured: constructing a DirectFormFilter " << constructionAllocations
                   << " allocations, setTransferFunction " << setAllocations << ", butter(6) "
                   << designAllocations << ", denominator size " << another.getDenominatorSize()
                   << std::endl;
         failed |= check(constructionAllocations > 0,
-                        "constructing a Filter allocates, so the counter is alive");
+                        "constructing a DirectFormFilter allocates, so the counter is alive");
         failed |= check(setAllocations > 0, "so does setTransferFunction");
         failed |= check(designAllocations > 0, "and so does designing a filter");
         return failed ? 1 : 0;

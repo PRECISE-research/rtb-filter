@@ -26,6 +26,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // Only these two headers to begin with, because three surveyed call sites include only these two
@@ -56,6 +57,12 @@ namespace {
 
     constexpr double cutoffHz{ 6.0 };
     constexpr double sampleRateHz{ 1000.0 };
+
+    // Takes the alias, not the class, so that the template argument has to be deduced through it.
+    template <typename T>
+    T firstSample(rtb::Filter::Filter<T>& filter) {
+        return filter.filter(T{ 1 });
+    }
 
     int runOldNamespaceStillResolves() {
         bool failed{ false };
@@ -161,7 +168,7 @@ namespace {
         rtb::filter::TransferFunction<> newDesign(rtb::filter::butter<double>(4, cutoffHz, sampleRateHz));
 
         rtb::Filter::Filter<double> oldFilter(oldDesign);
-        rtb::filter::Filter<double> newFilter(newDesign);
+        rtb::filter::DirectFormFilter<double> newFilter(newDesign);
 
         for (int i{ 0 }; i < 8; ++i) {
             const double sample{ (i == 0) ? 0.0 : 1.0 };
@@ -187,6 +194,49 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // rtb::Filter::Filter is no longer a class but an alias template for rtb::filter::DirectFormFilter,
+    // and an alias template is not a class name in every context. The forms below are the ones the
+    // survey shows, written out so that a restriction that does apply is a compile error here rather
+    // than in somebody's build.
+    int runOldClassAliasStillResolves() {
+        bool failed{ false };
+
+        rtb::Filter::TransferFunction<> design(rtb::Filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
+
+        // Construction from a TransferFunction (cometa_middleware) and the alias with its default
+        // argument, which is the class's default argument and not a second copy of it.
+        rtb::Filter::Filter<double> fromDesign(design);
+        rtb::Filter::Filter<> fromDefaultArgument(design);
+        failed |= checkClose(fromDesign.filter(1.0), fromDefaultArgument.filter(1.0), 0.0,
+                             "rtb::Filter::Filter<double> and rtb::Filter::Filter<> are the same type");
+
+        // Default construction and then setTransferFunction (biospine_ws).
+        rtb::Filter::Filter<double> lateInitialised;
+        lateInitialised.setTransferFunction(design);
+        failed |= check(lateInitialised.filter(1.0) > 0.0,
+                        "the alias default-constructs and takes a transfer function afterwards");
+
+        // A vector of them, and push_back of a temporary, which is how cometa_middleware builds one
+        // filter per EMG channel. A type that cannot be a template argument would fail here.
+        std::vector<rtb::Filter::Filter<double>> perChannel;
+        perChannel.push_back(rtb::Filter::Filter<double>(design));
+        perChannel.emplace_back(design);
+        failed |= check(perChannel.size() == 2, "std::vector<rtb::Filter::Filter<double>> holds them");
+        failed |= checkClose(perChannel.at(0).filter(1.0), perChannel.at(1).filter(1.0), 0.0,
+                             "and a pushed temporary filters the same as an emplaced one");
+
+        // The alias names exactly the renamed class, not a distinct type that behaves like it.
+        static_assert(std::is_same_v<rtb::Filter::Filter<double>, rtb::filter::DirectFormFilter<double>>);
+        static_assert(std::is_same_v<rtb::Filter::Filter<>, rtb::filter::DirectFormFilter<double>>);
+        failed |= check(std::is_same_v<rtb::Filter::Filter<double>, rtb::filter::DirectFormFilter<double>>,
+                        "rtb::Filter::Filter<double> is rtb::filter::DirectFormFilter<double>");
+
+        // Deduced through the alias in a function parameter, which is how the pre-1.0 demo's
+        // stepResponse helper is written.
+        failed |= check(firstSample(fromDesign) > 0.0, "and it deduces as a function parameter");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -197,6 +247,7 @@ namespace {
         { "usingNamespaceStillCompiles", &runUsingNamespaceStillCompiles },
         { "oldFreeFunctionsStillResolve", &runOldFreeFunctionsStillResolve },
         { "oldSpellingsGiveTheSameNumbers", &runOldSpellingsGiveTheSameNumbers },
+        { "oldClassAliasStillResolves", &runOldClassAliasStillResolves },
     };
 
     int usage(const char* program) {

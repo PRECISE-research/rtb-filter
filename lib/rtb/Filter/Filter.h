@@ -16,53 +16,13 @@
 #ifndef rtb_Filter_Filter_h
 #define rtb_Filter_Filter_h
 
-#include <complex>
-#include <concepts>
-#include <cstddef>
-#include <ostream>
-#include <vector>
-
-#include "DeprecatedNamespace.h"
-#include "TransferFunction.h"
-
-namespace rtb {
-    namespace filter {
-
-        template <std::floating_point T = double>
-        class Filter {
-
-        public:
-            typedef std::complex<T> Complex;
-            Filter();
-            Filter(const TransferFunction<T>& tf);
-            void setTransferFunction(const TransferFunction<T>& tf);
-            void resetState();
-            T filter(T value);
-            std::vector<T> pass(const std::vector<T>& values);
-            template <std::floating_point U>
-            friend std::ostream& operator<< (std::ostream& os, const Filter<U>& tf);
-        private:
-            Complex directCoefficientsProduct() const;
-            Complex feedbackCoefficientsProduct() const;
-            void pushInput(Complex valueX);
-            void updateOutputState(Complex valueY);
-            TransferFunction<T> tf_;
-            std::vector<Complex>  x_;
-            std::vector<Complex>  y_;
-            size_t count_;
-            size_t n_, m_;
-        };
-    }// namespace filter
-
-    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h carries the attribute and the
-    // message; this reopening is plain, so including our own headers does not warn.
-    namespace Filter {
-        using filter::Filter;
-    }// namespace Filter
-}// namespace rtb
-
-// The definitions. They sit in a .tpp so that this header stays the interface; it is included
-// here, inside the guard, because a class template has no separate translation unit.
-#include "Filter.tpp"
+// The class this header used to declare is now rtb::filter::DirectFormFilter, in
+// DirectFormFilter.h, and rtb::Filter::Filter is an alias template for it declared there. This file
+// stays because every surveyed consumer writes #include "rtb/Filter/Filter.h", and an include path
+// that stops resolving is a build break with nothing to migrate towards.
+//
+// It carries no [[deprecated]] of its own: there is no portable way to deprecate a header, and the
+// names it provides already warn through the namespace.
+#include "DirectFormFilter.h"
 
 #endif

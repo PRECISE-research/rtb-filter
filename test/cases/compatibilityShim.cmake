@@ -3,7 +3,8 @@ filter_add_test_suite(testCompatibilityShim
     CASES   oldNamespaceStillResolves
             usingNamespaceStillCompiles
             oldFreeFunctionsStillResolve
-            oldSpellingsGiveTheSameNumbers)
+            oldSpellingsGiveTheSameNumbers
+            oldClassAliasStillResolves)
 
 # The positive control that the shim actually warns. testCompatibilityShim.cpp proves the old
 # spellings still compile and still give the same numbers, and it has to switch the diagnostic off

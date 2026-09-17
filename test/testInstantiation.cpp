@@ -41,7 +41,7 @@
 #include <vector>
 
 #include "rtb/Filter/Designer.h"
-#include "rtb/Filter/Filter.h"
+#include "rtb/Filter/DirectFormFilter.h"
 #include "rtb/Filter/Polynomial.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
@@ -75,8 +75,8 @@ namespace rtb {
         template class Polynomial<float>;
         template class TransferFunction<double>;
         template class TransferFunction<float>;
-        template class Filter<double>;
-        template class Filter<float>;
+        template class DirectFormFilter<double>;
+        template class DirectFormFilter<float>;
         template class StateSpaceFilter<double>;
         template class StateSpaceFilter<float>;
     }// namespace filter
@@ -194,8 +194,8 @@ namespace {
 
         // Filter: both constructors, setTransferFunction, filter, pass, resetState. A constant in
         // gives that constant out once the transient is over.
-        Filter<T> filter(design);
-        Filter<T> defaultFilter;
+        DirectFormFilter<T> filter(design);
+        DirectFormFilter<T> defaultFilter;
         defaultFilter.setTransferFunction(design);
         const std::vector<T> constantInput(400, static_cast<T>(700));
         const std::vector<T> filtered(filter.pass(constantInput));
@@ -271,7 +271,7 @@ namespace {
         failed |= check(contains(designText, "Num: "), "the transfer function stream names its numerator");
         failed |= check(contains(designText, "Den: "), "and its denominator");
 
-        Filter<double> filter(design);
+        DirectFormFilter<double> filter(design);
         filter.filter(1.0);
         std::ostringstream filterStream;
         filterStream << filter;
@@ -300,7 +300,7 @@ namespace {
         // specialisation for every sample type and only the one that is called gets compiled.
         Polynomial<float> floatPolynomial({ 1.0f, 2.0f, 3.0f });
         TransferFunction<float> floatDesign(butter2ndOrder<float>(100.0, 1000.0));
-        Filter<float> floatFilter(floatDesign);
+        DirectFormFilter<float> floatFilter(floatDesign);
         floatFilter.filter(1.0f);
         StateSpaceFilter<float> floatStateSpace;
         floatStateSpace.filter(0.5f, 0.0, 6.0);
@@ -329,7 +329,7 @@ namespace {
     concept CanInstantiateTransferFunction = requires { typename TransferFunction<T>; };
 
     template <typename T>
-    concept CanInstantiateFilter = requires { typename Filter<T>; };
+    concept CanInstantiateDirectFormFilter = requires { typename DirectFormFilter<T>; };
 
     template <typename T>
     concept CanInstantiateStateSpaceFilter = requires { typename StateSpaceFilter<T>; };
@@ -342,7 +342,7 @@ namespace {
     static_assert(!CanInstantiatePolynomial<int> && !CanInstantiatePolynomial<unsigned>);
     static_assert(!CanInstantiatePolynomial<std::complex<double>>);
     static_assert(CanInstantiateTransferFunction<double> && !CanInstantiateTransferFunction<int>);
-    static_assert(CanInstantiateFilter<double> && !CanInstantiateFilter<int>);
+    static_assert(CanInstantiateDirectFormFilter<double> && !CanInstantiateDirectFormFilter<int>);
     static_assert(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>);
     static_assert(CanDesignButterworth<double> && !CanDesignButterworth<int>);
 
@@ -356,8 +356,8 @@ namespace {
                         "and rejects a complex sample type, which the run-time path never supported");
         failed |= check(CanInstantiateTransferFunction<double> && !CanInstantiateTransferFunction<int>,
                         "TransferFunction takes double and rejects int");
-        failed |= check(CanInstantiateFilter<double> && !CanInstantiateFilter<int>,
-                        "Filter takes double and rejects int");
+        failed |= check(CanInstantiateDirectFormFilter<double> && !CanInstantiateDirectFormFilter<int>,
+                        "DirectFormFilter takes double and rejects int");
         failed |= check(CanInstantiateStateSpaceFilter<double> && !CanInstantiateStateSpaceFilter<int>,
                         "StateSpaceFilter takes double and rejects int");
         failed |= check(CanDesignButterworth<double> && !CanDesignButterworth<int>,

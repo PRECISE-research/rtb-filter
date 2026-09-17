@@ -1,6 +1,7 @@
 #Author: Elena Ceseracciu
 
 set(Filter_HEADERS rtb/Filter/DeprecatedNamespace.h
+                   rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
                    rtb/Filter/StateSpaceFilter.h
                    rtb/Filter/TransferFunction.h
@@ -9,7 +10,7 @@ set(Filter_HEADERS rtb/Filter/DeprecatedNamespace.h
 
 # Template definitions, included by their own headers. Marked HEADER_FILE_ONLY so that no
 # generator tries to compile them on their own.
-set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/Filter.tpp
+set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/DirectFormFilter.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/TransferFunction.tpp)
