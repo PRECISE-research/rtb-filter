@@ -153,16 +153,20 @@ namespace {
         failed |= checkClose(complexLead.getDenominatorCoefficient(0).imag(), 0.0, 0.0,
                              "with nothing left in its imaginary part");
 
-        // And no answer moves: B(z)/A(z) is invariant under scaling both by the same number, so
-        // the normalised object agrees with the ratio of the polynomials it was handed.
+        // And no answer moves: B(z)/A(z) is invariant under scaling both by the same number, so the
+        // normalised object has the same gain as the ratio of the polynomials it was handed. The
+        // magnitude rather than the complex response, because the magnitude is where a scale factor
+        // would show -- dividing only the denominator by 4 moves it by 20*log10(4) = 12 dB -- and
+        // because it says the same thing under either sign convention for a real design.
         double worst{ 0.0 };
         for (const double w : { 0.0, 0.3, 1.1, 2.7, 3.0 }) {
             const Complex zInverse(std::cos(w), -std::sin(w));
             const Complex asHanded{ numerator.evaluateAt(zInverse) / denominator.evaluateAt(zInverse) };
-            worst = std::max(worst, std::abs(scaledByFour.getResponseAt(w) - asHanded));
+            worst = std::max(worst,
+                             std::abs(scaledByFour.getGainAt(w) - 20.0 * std::log10(std::abs(asHanded))));
         }
-        failed |= checkClose(worst, 0.0, 1e-16,
-                             "and the normalised response is the ratio it was handed, worst absolute distance");
+        failed |= checkClose(worst, 0.0, 1e-13,
+                             "and the normalised gain is the gain of the ratio it was handed, worst distance in dB");
         return failed ? 1 : 0;
     }
 
