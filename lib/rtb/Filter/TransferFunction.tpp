@@ -118,14 +118,32 @@ namespace rtb {
         template <std::floating_point T>
         double TransferFunction<T>::combineSamplingFrequencies(double left, double right) {
 
-            if (left == right)
-                return left;
+            // A NaN or an infinity first, and separately, because it is not a disagreement: two
+            // NaNs are not two different rates, they are one unusable value on each side, and
+            // "must agree ..., got nan and nan" said the opposite of what is wrong.
+            if (!std::isfinite(left) || !std::isfinite(right)) {
+                std::ostringstream text;
+                text << std::setprecision(std::numeric_limits<double>::max_digits10)
+                     << "TransferFunction: a sampling frequency must be a finite number, got "
+                     << left << " and " << right;
+                throw std::invalid_argument(text.str());
+            }
             // Zero is "not stated": it is what the two-argument constructor leaves behind, and what
             // the pasted-coefficient consumers never set. The rate that IS stated wins, rather than
             // the two of them counting as a disagreement.
             if (left == 0.)
                 return right;
             if (right == 0.)
+                return left;
+
+            // Compared with a relative tolerance and not with ==, because a sampling rate is as
+            // often computed as written: 1.0 / 0.0005 is 2000.0000000000005 and the literal on the
+            // other side of a cascade is 2000, and one part in 1e16 is not a disagreement about
+            // anything. 1e-9 relative is a millihertz at 1 MHz, far below the closest two rates
+            // anyone would cascade and far above what arithmetic on the same rate can move it by.
+            // The left one is returned, so the answer does not depend on which of two equal rates
+            // the comparison happened to look at.
+            if (std::abs(left - right) <= 1e-9 * std::max(std::abs(left), std::abs(right)))
                 return left;
 
             std::ostringstream text;

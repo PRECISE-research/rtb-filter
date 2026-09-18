@@ -28,6 +28,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -237,6 +238,18 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // The cascade's sampling frequency, or a NaN when operator* refused the pair. Spelled out so
+    // that an assertion about a cascade that should NOT throw fails by name rather than terminating
+    // the case with an uncaught exception, which says far less about what moved.
+    [[nodiscard]] double cascadedSamplingFrequency(const TransferFunction<double>& left,
+                                                   const TransferFunction<double>& right) {
+        try {
+            return (left * right).getSamplingFrequency();
+        } catch (const std::invalid_argument&) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+    }
+
     int runMultiplyRejectsMismatchedSamplingFrequency() {
         bool failed{ false };
         // Two designs at different rates are not a cascade of anything: the coefficients of one of
@@ -259,6 +272,53 @@ namespace {
                                    static_cast<void>(product.getSamplingFrequency()); },
                               "got 2000 and 1000",
                               "in the order they were multiplied");
+
+        // One rate computed and one written is the same rate. A consumer that recovers its rate
+        // from a recording's own timestamps has 2000.0000000001094 on one side of a cascade and the
+        // literal 2000 on the other, and an == comparison called that a disagreement and threw.
+        // The drift is built here rather than pasted: a single division is correctly rounded and
+        // comes back exact, so it takes an accumulated sum to produce one.
+        double elapsed{ 0.0 };
+        for (std::size_t i = 0; i < 2000; ++i)
+            elapsed += 0.0005;
+        const TransferFunction<double> computedRate(numerator, denominator, 2000.0 / elapsed);
+        const TransferFunction<double> writtenRate(numerator, denominator, 2000.0);
+        failed |= check(computedRate.getSamplingFrequency() != writtenRate.getSamplingFrequency(),
+                        "2000 samples of 0.0005 s summed give a rate that is not bitwise 2000, got "
+                            + atFullPrecision(computedRate.getSamplingFrequency()));
+        const double leftFirst{ cascadedSamplingFrequency(computedRate, writtenRate) };
+        failed |= check(leftFirst == computedRate.getSamplingFrequency(),
+                        "and cascading the two keeps the left operand's rate rather than throwing, got "
+                            + atFullPrecision(leftFirst));
+        const double rightFirst{ cascadedSamplingFrequency(writtenRate, computedRate) };
+        failed |= check(rightFirst == 2000.0,
+                        "whichever way round they are written, got " + atFullPrecision(rightFirst));
+
+        // Where the line is. 1e-9 relative apart is the same rate; 1e-8 apart is two rates, and
+        // pinning both sides keeps the tolerance from growing into one that hides a real mismatch.
+        const TransferFunction<double> justInside(numerator, denominator, 2000.0 * (1.0 + 5e-10));
+        const double inside{ cascadedSamplingFrequency(writtenRate, justInside) };
+        failed |= check(inside == 2000.0,
+                        "half a part in 1e9 is the same rate, got " + atFullPrecision(inside));
+        const TransferFunction<double> justOutside(numerator, denominator, 2000.0 * (1.0 + 1e-8));
+        failed |= checkThrows([&]{ const TransferFunction<double> product(writtenRate * justOutside);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "must agree",
+                              "and ten parts in 1e9 are two rates");
+
+        // A non-finite rate is neither an agreement nor a disagreement, and saying "must agree ...,
+        // got nan and nan" named the wrong problem: two NaNs do not differ, they are unusable.
+        const double notANumber{ std::numeric_limits<double>::quiet_NaN() };
+        TransferFunction<double> noRate(numerator, denominator);
+        noRate.setSamplingFrequency(notANumber);
+        failed |= checkThrows([&]{ const TransferFunction<double> product(noRate * noRate);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "must be a finite number",
+                              "a NaN rate is refused for being unusable, not for disagreeing");
+        failed |= checkThrows([&]{ const TransferFunction<double> product(writtenRate * noRate);
+                                   static_cast<void>(product.getSamplingFrequency()); },
+                              "must be a finite number",
+                              "and so is a NaN against a good rate");
         return failed ? 1 : 0;
     }
 
