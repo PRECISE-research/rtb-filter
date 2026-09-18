@@ -368,15 +368,16 @@ namespace {
             },
             "must not be empty", "an empty numerator is rejected");
 
-        // a[0] == 0 divides through by zero. TransferFunction's own normalisation skips the division
-        // when the leading coefficient is zero rather than throwing, so the polynomial arrives here
-        // unnormalised and this is the check that stops it.
+        // a[0] == 0 divides through by zero. TransferFunction refuses such a denominator itself, so
+        // the polynomial never reaches this class; the check in setTransferFunction stays as a second
+        // line for a transfer function that was built some other way, and the phrase asserted is the
+        // one both refusals share.
         failed |= checkThrows(
             [&] {
                 const std::vector<double> zeroLeading{ 0.0, 1.0 };
                 DirectFormFilter<double> filter(designFrom(one, zeroLeading));
             },
-            "a[0]=0", "a zero leading denominator coefficient is rejected, naming it");
+            "coefficient must not be zero", "a zero leading denominator coefficient is rejected");
         return failed ? 1 : 0;
     }
 
