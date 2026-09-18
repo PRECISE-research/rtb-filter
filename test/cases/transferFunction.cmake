@@ -3,6 +3,7 @@ filter_add_test_suite(testTransferFunction
     CASES   rejectsZeroLeadingDenominator
             rejectsTinyLeadingDenominator
             rejectsNonFiniteCoefficients
+            normalisesToA0
             multiplyPropagatesSamplingFrequency
             multiplyRejectsMismatchedSamplingFrequency
             responseMatchesScipyReal

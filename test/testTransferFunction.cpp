@@ -105,13 +105,64 @@ namespace {
                               "must not be zero",
                               "and so does {0, 0, 0}, which trims to it");
 
-        // The positive half. A denominator whose leading coefficient is non-zero is accepted, and
-        // the normalisation it enables is what makes a0 exactly 1 afterwards.
-        TransferFunction<double> accepted(numerator, Polynomial<double>({ 4.0, 2.0 }));
-        failed |= checkClose(accepted.getDenominatorCoefficient(0).real(), 1.0, 0.0,
-                             "a denominator that leads with 4 is accepted and normalised to a0 = 1");
-        failed |= checkClose(accepted.getNumeratorCoefficient(0).real(), 0.25, 0.0,
-                             "and the numerator is divided by the same 4");
+        // The positive half. A denominator whose leading coefficient is non-zero is accepted; what
+        // the normalisation it enables then does to the coefficients is normalisesToA0's case.
+        const TransferFunction<double> accepted(numerator, Polynomial<double>({ 4.0, 2.0 }));
+        failed |= check(accepted.getDenominatorSize() == 2,
+                        "a denominator that leads with 4 is accepted");
+        return failed ? 1 : 0;
+    }
+
+    int runNormalisesToA0() {
+        bool failed{ false };
+        // A transfer function is stored with a0 = 1, because that is the form the recurrence
+        // y[n] = sum_k b_k x[n-k] - sum_{k>0} a_k y[n-k] needs: it has divided through by a0
+        // already. Scaling B and A by the same number does not change H(z), which is the identity
+        // this case measures against -- the normalisation has to move every coefficient and no
+        // answer.
+        const Polynomial<double> numerator({ 1.0, 2.0 });
+        const Polynomial<double> denominator({ 4.0, 2.0 });
+
+        const TransferFunction<double> scaledByFour(numerator, denominator);
+        failed |= checkClose(scaledByFour.getDenominatorCoefficient(0).real(), 1.0, 0.0,
+                             "a denominator that leads with 4 is normalised to a0 = 1 exactly");
+        failed |= checkClose(scaledByFour.getDenominatorCoefficient(1).real(), 0.5, 0.0,
+                             "and the coefficient below it is divided by the same 4");
+        failed |= checkClose(scaledByFour.getNumeratorCoefficient(0).real(), 0.25, 0.0,
+                             "and so is the numerator's first coefficient");
+        failed |= checkClose(scaledByFour.getNumeratorCoefficient(1).real(), 0.5, 0.0,
+                             "and its second");
+
+        // A negative leading coefficient normalises to +1 and puts its sign on everything else,
+        // which is what dividing by it means and is not what clamping a0 to 1 would do.
+        const TransferFunction<double> negativeLead(numerator, Polynomial<double>({ -2.0, 1.0 }));
+        failed |= checkClose(negativeLead.getDenominatorCoefficient(0).real(), 1.0, 0.0,
+                             "a denominator that leads with -2 normalises to a0 = +1");
+        failed |= checkClose(negativeLead.getDenominatorCoefficient(1).real(), -0.5, 0.0,
+                             "and the sign lands on the coefficient below it");
+        failed |= checkClose(negativeLead.getNumeratorCoefficient(0).real(), -0.5, 0.0,
+                             "and on the numerator");
+
+        // A complex a0 divides by a complex number, so its imaginary part has to disappear rather
+        // than merely shrink.
+        const TransferFunction<double> complexLead(
+            std::vector<Complex>{ Complex(1.0, 0.0) },
+            std::vector<Complex>{ Complex(0.0, 2.0), Complex(1.0, 0.0) });
+        failed |= checkClose(complexLead.getDenominatorCoefficient(0).real(), 1.0, 0.0,
+                             "a denominator that leads with 2j normalises to a0 = 1");
+        failed |= checkClose(complexLead.getDenominatorCoefficient(0).imag(), 0.0, 0.0,
+                             "with nothing left in its imaginary part");
+
+        // And no answer moves: B(z)/A(z) is invariant under scaling both by the same number, so
+        // the normalised object agrees with the ratio of the polynomials it was handed.
+        double worst{ 0.0 };
+        for (const double w : { 0.0, 0.3, 1.1, 2.7, 3.0 }) {
+            const Complex zInverse(std::cos(w), -std::sin(w));
+            const Complex asHanded{ numerator.evaluateAt(zInverse) / denominator.evaluateAt(zInverse) };
+            worst = std::max(worst, std::abs(scaledByFour.getResponseAt(w) - asHanded));
+        }
+        failed |= checkClose(worst, 0.0, 1e-16,
+                             "and the normalised response is the ratio it was handed, worst absolute distance");
         return failed ? 1 : 0;
     }
 
@@ -707,6 +758,7 @@ namespace {
         { "rejectsZeroLeadingDenominator", &runRejectsZeroLeadingDenominator },
         { "rejectsTinyLeadingDenominator", &runRejectsTinyLeadingDenominator },
         { "rejectsNonFiniteCoefficients", &runRejectsNonFiniteCoefficients },
+        { "normalisesToA0", &runNormalisesToA0 },
         { "multiplyPropagatesSamplingFrequency", &runMultiplyPropagatesSamplingFrequency },
         { "multiplyRejectsMismatchedSamplingFrequency", &runMultiplyRejectsMismatchedSamplingFrequency },
         { "responseMatchesScipyReal", &runResponseMatchesScipyReal },
