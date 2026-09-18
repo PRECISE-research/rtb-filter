@@ -291,45 +291,48 @@ namespace {
                 const std::vector<double> numerator{ infinity, 1.0 };
                 DirectFormFilter<double> filter(designFrom(numerator, realDenominator));
             },
-            "numerator coefficient b[0] is not finite",
-            "an infinite numerator coefficient is rejected, naming its index and what is wrong with it");
+            "numerator coefficient must be finite",
+            "an infinite numerator coefficient is rejected, naming what is wrong with it");
         failed |= checkThrows(
             [&] {
                 const std::vector<double> denominator{ 1.0, notANumber };
                 DirectFormFilter<double> filter(designFrom(one, denominator));
             },
-            "denominator coefficient a[1] is not finite", "and so is a NaN denominator coefficient");
+            "denominator coefficient must be finite", "and so is a NaN denominator coefficient");
 
-        // The phrases above are whole messages and not just the index, because the index alone does
-        // not distinguish this from the complex-coefficient message: a NaN coefficient reaches the
-        // test for a real one as "nan + nani" and is refused there too, with a diagnostic that sends
-        // the reader to the wrong paragraph of the header. Asserting only "a[1]" passed with the
-        // finiteness test deleted.
+        // The phrases name finiteness and not just the index, because the index alone does not
+        // distinguish this from the complex-coefficient message: a NaN coefficient reaches the test
+        // for a real one as "nan + nani" and is refused there too, with a diagnostic that sends the
+        // reader to the wrong paragraph of the header. TransferFunction refuses a non-finite
+        // coefficient first; this class keeps its own finiteness test for a transfer function built
+        // some other way, worded so that the same phrase fits both.
 
-        // The case that made this a defect rather than a tidy-up, and the reason the finiteness test
-        // comes BEFORE the real test. A leading denominator coefficient of 1e-320 is finite and not
-        // zero, so nothing the caller wrote is out of range; TransferFunction then normalises by it
-        // and b[0] overflows. Without the test, MSVC accepted the design and produced a NaN from the
-        // first sample with isLastInputFinite() still reporting true, while GCC refused it with the
-        // message for a complex coefficient -- std::complex propagates the NaN into the imaginary
-        // part on one implementation and not on the other. Both now refuse it as what it is.
+        // The case that made this a defect rather than a tidy-up. A leading denominator coefficient
+        // of 1e-320 is finite and not zero, so nothing the caller wrote is out of range, yet
+        // normalising by it overflows b[0]. Without a test MSVC accepted the design and produced a
+        // NaN from the first sample with isLastInputFinite() still reporting true, while GCC refused
+        // it with the message for a complex coefficient -- std::complex propagates the NaN into the
+        // imaginary part on one implementation and not on the other. TransferFunction now refuses a
+        // leading coefficient that small before the division happens.
         failed |= checkThrows(
             [&] {
                 const std::vector<double> denominator{ 1e-320, 1.0 };
                 DirectFormFilter<double> filter(designFrom(one, denominator));
             },
-            "numerator coefficient b[0] is not finite",
-            "normalising by a subnormal a[0] overflows a coefficient, and that is refused as one");
+            "below the rounding error",
+            "a subnormal a[0] that would overflow the normalisation is refused");
 
         // The other side of the boundary, so that "not finite" cannot be read as "large": a
-        // coefficient of 1e300 is a number, and a filter is built from it. What that filter then
-        // does is the caller's business -- it has a pole at z = -1e300 and its output runs away,
-        // which is the header's point about stability.
+        // coefficient of 1e10 is a number, and a filter is built from it. What that filter then
+        // does is the caller's business -- it has a pole at z = -1e10 and its output runs away,
+        // which is the header's point about stability. (1e300 would be refused earlier, by
+        // TransferFunction, because a0 = 1 is then below the rounding error of the largest
+        // denominator coefficient.)
         {
-            const std::vector<double> denominator{ 1.0, 1e300 };
+            const std::vector<double> denominator{ 1.0, 1e10 };
             DirectFormFilter<double> huge(designFrom(one, denominator));
-            failed |= check(huge.getDenominatorCoefficients()[1] == 1e300,
-                            "a coefficient of 1e300 is finite and is kept, got "
+            failed |= check(huge.getDenominatorCoefficients()[1] == 1e10,
+                            "a coefficient of 1e10 is finite and is kept, got "
                                 + atFullPrecision(huge.getDenominatorCoefficients()[1]));
         }
 
@@ -340,7 +343,7 @@ namespace {
                 const std::vector<double> numerator{ 1.0, infinity };
                 running.setTransferFunction(designFrom(numerator, realDenominator));
             },
-            "numerator coefficient b[1] is not finite", "setTransferFunction rejects it too");
+            "numerator coefficient must be finite", "setTransferFunction rejects it too");
         failed |= check(running.getNumeratorCoefficients().size() == 3,
                         "and the filter still holds the design it had, coefficients "
                             + std::to_string(running.getNumeratorCoefficients().size()));

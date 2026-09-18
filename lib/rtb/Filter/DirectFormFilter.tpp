@@ -112,9 +112,9 @@ namespace rtb {
             for (std::size_t i = 0; i < numeratorSize; ++i) {
                 const std::complex<T> value = tf.getNumeratorCoefficient(i);
                 if (!detail::isFiniteCoefficient(value))
-                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: numerator coefficient b["
-                                                + std::to_string(i) + "] is not finite, got "
-                                                + detail::coefficientText(value));
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: every numerator "
+                                                "coefficient must be finite, got b[" + std::to_string(i)
+                                                + "]=" + detail::coefficientText(value));
                 if (!detail::isRealCoefficient(value))
                     throw std::invalid_argument("DirectFormFilter::setTransferFunction: run-time filtering is "
                                                 "real-valued, but numerator coefficient b[" + std::to_string(i)
@@ -124,9 +124,9 @@ namespace rtb {
             for (std::size_t i = 0; i < denominatorSize; ++i) {
                 const std::complex<T> value = tf.getDenominatorCoefficient(i);
                 if (!detail::isFiniteCoefficient(value))
-                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: denominator coefficient "
-                                                "a[" + std::to_string(i) + "] is not finite, got "
-                                                + detail::coefficientText(value));
+                    throw std::invalid_argument("DirectFormFilter::setTransferFunction: every denominator "
+                                                "coefficient must be finite, got a[" + std::to_string(i)
+                                                + "]=" + detail::coefficientText(value));
                 if (!detail::isRealCoefficient(value))
                     throw std::invalid_argument("DirectFormFilter::setTransferFunction: run-time filtering is "
                                                 "real-valued, but denominator coefficient a[" + std::to_string(i)
