@@ -105,7 +105,13 @@ namespace rtb {
             // (2/h)*tan(pi*f0*h) tends to 2*pi*f0 as h tends to zero, so a repeated timestamp takes
             // the limit rather than 0 * infinity. The tangent's argument never reaches pi/2 here:
             // both entry points reseed instead of stepping across a gap that long.
-            if (!p_.prewarp || h <= 0.0)
+            //
+            // The limit is taken for every step below the smallest normal double, not only for
+            // h = 0: 2/h is already infinite there, the tangent's argument is subnormal, and their
+            // product overflows, after which h*h*a is 0 * infinity and a NaN goes into the state and
+            // stays there. Measured before this guard: h = 1e-310 returned a NaN from which the
+            // filter never recovered. No normal step is anywhere near, so this costs nothing.
+            if (!p_.prewarp || !(h > std::numeric_limits<double>::min()))
                 return 2 * std::numbers::pi * p_.cutoffHz;
             return (2 / h) * std::tan(std::numbers::pi * p_.cutoffHz * h);
         }

@@ -575,6 +575,17 @@ namespace {
         const double acrossGap = plain.filter(2.0, 1.0);
         failed |= check(acrossGap != 2.0 && std::isfinite(acrossGap),
                         "without pre-warping a six-second gap is filtered, not reseeded");
+
+        // The other end of the same tangent: a step so small that 2/h overflows. The pre-warp takes
+        // the limit there as it does at h = 0, rather than forming 0 * infinity and putting a NaN
+        // into the state where it would stay for the rest of the stream.
+        Ssf tiny(correctedParameters(6.0, true));
+        tiny.filter(1.0, 0.0);
+        const double afterSubnormalStep = tiny.filter(2.0, 1e-310);
+        failed |= check(std::isfinite(afterSubnormalStep), "a subnormal step keeps the output finite");
+        failed |= checkClose(afterSubnormalStep, 1.0, 0.0, "and moves the state no further than h = 0 does");
+        failed |= check(std::isfinite(tiny.getFilteredSecondDerivative()),
+                        "and leaves the acceleration finite too");
         return failed ? 1 : 0;
     }
 
