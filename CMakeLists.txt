@@ -1,6 +1,31 @@
 cmake_minimum_required(VERSION 3.21)
+
+# The version is written down in lib/rtb/Filter/Version.h and read back here, rather than set here
+# and configured into a header. That is the direction that survives vendoring: the headers are what
+# gets copied into a consumer's tree -- one surveyed consumer carries a copy with no CMake at all --
+# so a version that lived only in this file would be missing from exactly the copies that most need
+# to say what they are. version.projectVersionMatchesTheHeader fails if the two ever disagree.
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/lib/rtb/Filter/Version.h" filterVersionLines
+     REGEX "^#define RTB_FILTER_VERSION_(MAJOR|MINOR|PATCH) ")
+set(filterVersionComponents)
+foreach(filterVersionComponent IN ITEMS MAJOR MINOR PATCH)
+    set(filterVersionValue "")
+    foreach(filterVersionLine IN LISTS filterVersionLines)
+        if(filterVersionLine MATCHES "^#define RTB_FILTER_VERSION_${filterVersionComponent} +([0-9]+)")
+            set(filterVersionValue "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    # A silently empty component would make project() see 1..0 and carry on, so say which one.
+    if(filterVersionValue STREQUAL "")
+        message(FATAL_ERROR "Filter: lib/rtb/Filter/Version.h defines no "
+                            "RTB_FILTER_VERSION_${filterVersionComponent}")
+    endif()
+    list(APPEND filterVersionComponents "${filterVersionValue}")
+endforeach()
+list(JOIN filterVersionComponents "." filterVersionFromHeader)
+
 project(Filter
-        VERSION      0.2.0
+        VERSION      ${filterVersionFromHeader}
         DESCRIPTION  "Header-only filters for real-time biomechanics"
         HOMEPAGE_URL "https://github.com/RealTimeBiomechanics/Filter"
         LANGUAGES    CXX)

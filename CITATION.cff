@@ -12,9 +12,9 @@ authors:
     given-names: Elena
 license: Apache-2.0
 repository-code: "https://github.com/RealTimeBiomechanics/Filter"
-# Tracks the version in the project() call in CMakeLists.txt. There is no date-released here
-# because nothing has been released under this version yet.
-version: 0.2.0
+# Tracks lib/rtb/Filter/Version.h, which is where the project() call reads the version from. There
+# is no date-released here because nothing has been released under this version yet.
+version: 1.0.0
 keywords:
   - digital filter
   - Butterworth
