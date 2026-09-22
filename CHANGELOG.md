@@ -24,10 +24,15 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
 * Zero-lag offline filtering: `SosFilter::filtfilt` matching `scipy.signal.sosfiltfilt`,
   `multiPassCutoffCorrection` and `butterworthZeroLagLowPass`.
 * `butterworthDcGroupDelay`, the latency a causal design costs.
-* Block APIs: `process(in, out)` and `process(samples)` on every filter, which do not reset the state
-  and are correct in place.
-* Steady-state initialisation: `resetState(steadyValue)` on every filter, chained through the sections
-  of a cascade, and `InitialState::SteadyState` for `pass()`.
+* Block APIs, which do not reset the state and are correct in place: `process(in, out)` on `Biquad`,
+  `SosFilter`, `DirectFormFilter`, `CombFilter` and `AdaptiveLineCanceller`, and `process(samples)`
+  on all of those but `Biquad`. The multi-input classes take the shape their inputs need:
+  `SosFilterBank::processFrame(in, out)`, `LmsFilter::process(desired, reference, out)` and
+  `StateSpaceFilter::process(in, out, dt)` / `process(in, times, out)`.
+* Steady-state initialisation: `resetState(steadyValue)` on `Biquad`, `SosFilter`,
+  `DirectFormFilter` and `CombFilter`, chained through the sections of a cascade, and
+  `InitialState::SteadyState` for `pass()`. `SosFilterBank::resetState` takes one value per channel
+  and `StateSpaceFilter::resetState(t, v, d, dd)` takes a whole state, which are different things.
 * `SosFilterBank`: one design over many channels, structure-of-arrays state, `processFrame`.
 * `DirectFormFilter`, replacing the pre-1.0 `Filter`, as a real-coefficient DF2T for FIRs and for
   hand-supplied `(b, a)` pairs.
