@@ -228,8 +228,9 @@ namespace rtb {
         // set-up and not part of the sample loop. Neither is told the harmonic count or the
         // leakage, so the widest bandwidth they accept, fs/pi, is the one-harmonic figure;
         // setParameters is where (2 - leakage)/(2*harmonics) narrows it.
-        [[nodiscard]] double lineCancellerStepFromBandwidth(double bandwidthHz, double sampleRateHz);
-        [[nodiscard]] double lineCancellerBandwidth(double stepSize, double sampleRateHz);
+        [[nodiscard]] inline double lineCancellerStepFromBandwidth(double bandwidthHz,
+                                                                  double sampleRateHz);
+        [[nodiscard]] inline double lineCancellerBandwidth(double stepSize, double sampleRateHz);
 
         template <std::floating_point T>
         std::ostream& operator<<(std::ostream& os, const AdaptiveLineCanceller<T>& canceller);
