@@ -2,6 +2,7 @@
 
 # One entry per line, alphabetically, so that two people adding a header land on different lines.
 set(Filter_HEADERS rtb/Filter/AdaptiveLineCanceller.h
+                   rtb/Filter/All.h
                    rtb/Filter/Biquad.h
                    rtb/Filter/CombFilter.h
                    rtb/Filter/Denormals.h
@@ -36,9 +37,12 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 # The two lists above are what gets installed and the directory is what gets compiled, so a
-# disagreement between them is a package that is broken only for consumers. See cmake/CheckHeaderList.cmake.
+# disagreement between them is a package that is broken only for consumers. rtb/Filter/All.h is a
+# third list of the same names, checked here too. See cmake/CheckHeaderList.cmake.
 filter_check_header_list("${CMAKE_CURRENT_SOURCE_DIR}/rtb/Filter"
-                         "${Filter_HEADERS};${Filter_TEMPLATE_IMPLEMENTATION}")
+                         "${Filter_HEADERS};${Filter_TEMPLATE_IMPLEMENTATION}"
+                         UMBRELLA "${CMAKE_CURRENT_SOURCE_DIR}/rtb/Filter/All.h"
+                         NOT_IN_UMBRELLA rtb/Filter/Filter.h)
 
 # test/headerSelfContained builds one translation unit per public header from this list, so a header
 # added above is covered without anybody remembering to add it there too.
