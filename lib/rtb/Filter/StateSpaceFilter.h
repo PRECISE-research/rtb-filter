@@ -60,7 +60,7 @@ namespace rtb {
         // previous filtered OUTPUT instead of the previous raw input, which is a different filter
         // altogether: critically damped at cutoffHz/sqrt(2) rather than Butterworth at cutoffHz.
         // Measured on a 6 Hz design at 1 kHz, it was 9.59 dB down at the cutoff it had been asked
-        // for, turned over at 2.705 Hz = 0.4508*cutoffHz, and had twice the group delay below.
+        // for, turned over at 2.7051 Hz = 0.4509*cutoffHz, and had twice the group delay below.
         // Mode::Legacy is that recursion, kept for callers reproducing results published against it,
         // and it reproduces it exactly on any stream of finite samples with finite, non-decreasing
         // timestamps. What it does not reproduce is the pre-1.0 behaviour on a stream that is not
