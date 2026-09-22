@@ -55,6 +55,10 @@ if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
 
+# Defines filter_check_header_list, which lib/CMakeLists.txt calls on its own header lists. Included
+# by path rather than through CMAKE_MODULE_PATH, so that nothing depends on a search order.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/CheckHeaderList.cmake")
+
 add_subdirectory(lib)
 
 if(FILTER_BUILD_TESTING)

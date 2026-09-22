@@ -35,6 +35,11 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
 
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
 
+# The two lists above are what gets installed and the directory is what gets compiled, so a
+# disagreement between them is a package that is broken only for consumers. See cmake/CheckHeaderList.cmake.
+filter_check_header_list("${CMAKE_CURRENT_SOURCE_DIR}/rtb/Filter"
+                         "${Filter_HEADERS};${Filter_TEMPLATE_IMPLEMENTATION}")
+
 # test/headerSelfContained builds one translation unit per public header from this list, so a header
 # added above is covered without anybody remembering to add it there too.
 set(Filter_HEADERS "${Filter_HEADERS}" PARENT_SCOPE)
