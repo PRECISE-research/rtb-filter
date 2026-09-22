@@ -53,7 +53,7 @@ The exercised surface is narrower than the API:
 
 Everything else in the pre-1.0 API — `Filter::pass`, `Filter::resetState`,
 `StateSpaceFilter::pass`, the four-argument `resetState`, `getBode`, `getGainAt`, `getPhaseAt`,
-`a(i)`, `b(i)`, `Polynomial::solveFor`, the `Designer::Type` enum, every `operator<<`, and every
+`a(i)`, `b(i)`, `Polynomial::solveFor`, the `rtb::Filter::Type` enum, every `operator<<`, and every
 `float` instantiation — is called by nothing outside this repository's own tests.
 
 ## What 1.0 keeps working
@@ -65,7 +65,7 @@ Everything else in the pre-1.0 API — `Filter::pass`, `Filter::resetState`,
   through an installed redirect.
 * **The include paths.** All five resolve; `Filter.h` is now a compatibility header that includes
   `DirectFormFilter.h`, and `Designer.h` still provides `TransferFunction` transitively.
-* **The names.** `rtb::Filter` is a deprecated namespace that re-exports everything, and
+* **The names.** `rtb::Filter` is a deprecated namespace that re-exports every pre-1.0 name, and
   `rtb::Filter::Filter<T>` is an alias template for `DirectFormFilter<T>` carrying the same default
   argument, so `Filter<>` still means `Filter<double>`. `using namespace rtb::Filter;` still finds
   exactly one `butter` — the deprecated one, with the pre-1.0 numbers. (Opening *both* namespaces in

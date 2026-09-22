@@ -47,9 +47,9 @@
 namespace rtb {
     namespace filter {
 
-        // No rtb::Filter re-export at the foot of this header, unlike every other public header
-        // here: these names are new in 1.0, so there is no pre-1.0 spelling of them to keep
-        // compiling.
+        // No rtb::Filter re-export at the foot of this header, unlike the five that carry one --
+        // Designer.h, DirectFormFilter.h, Polynomial.h, StateSpaceFilter.h and TransferFunction.h:
+        // these names are new in 1.0, so there is no pre-1.0 spelling of them to keep compiling.
         inline constexpr int versionMajor{ RTB_FILTER_VERSION_MAJOR };
         inline constexpr int versionMinor{ RTB_FILTER_VERSION_MINOR };
         inline constexpr int versionPatch{ RTB_FILTER_VERSION_PATCH };

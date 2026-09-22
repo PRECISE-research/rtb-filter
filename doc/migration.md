@@ -31,7 +31,7 @@ the numbers.
 | `rtb::Filter::Type` | `rtb::filter::Response` in `Types.h` | the old enum lives on in the deprecated namespace only |
 | `butter<T>(order, fc, fs)` returning `TransferFunction<T>` | `rtb::filter::butter<T>(order, fc, fs)` returning `SosParameters<T>`, used with `SosFilter` | **different filter above order 2**; see below |
 | the old `butter`'s filter, under an honest name | `cascadedButterworthLowPass<T>(sections, fc, fs)` | new |
-| `butter2ndOrder<T>(fc, fs)` | `butterworthLowPass<T>(2, fc, fs)`, or `lowPassBiquad<T>(fc, fs, 1/sqrt(2))` | deprecated forwarder, same numbers |
+| `butter2ndOrder<T>(fc, fs)` | `butterworthLowPass<T>(2, fc, fs)`, or `lowPassBiquad<T>(fc, fs, 1/sqrt(2))` | deprecated forwarder, same numbers to the last bit; the migration target is 1 ulp away in `a2`, because the pre-1.0 expression computes it as a residual |
 | `butter2ndOrder<T>(wc)` | `lowPassBiquad<T>(fc, fs, 1/sqrt(2))` | deprecated forwarder; the old one took an already pre-warped `tan(pi*fc/fs)` |
 | `Polynomial::solveFor(v)` | `Polynomial::evaluateAt(v)` | deprecated member, same bits |
 | `Polynomial(std::size_t degree)` | `Polynomial<T>::zeros(degree)` | **removed**, not deprecated |

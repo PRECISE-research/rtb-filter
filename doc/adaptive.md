@@ -141,9 +141,10 @@ which is gradient noise added to the output for no cancellation in return.
 
 **The two rules carry two different step-size conventions**, and this is the one trap in the class. An
 LMS step copied into an NLMS parameter block converges at a quarter of the rate or not at all.
-`setParameters` enforces the range belonging to the rule that was asked for. NLMS is the default
-because a step size that does not have to be re-tuned when the reference gain changes is the one a
-caller can actually set.
+`setParameters` enforces `0 < mu < 2` for NLMS and, for LMS, only `mu > 0`: the upper bound there is
+`1/(taps * E[u^2])`, which depends on the reference and so cannot be checked at set-up. The message
+names the whole bound; keeping to it is the caller's. NLMS is the default because a step size that
+does not have to be re-tuned when the reference gain changes is the one a caller can actually set.
 
 For LMS, `E[u^2]` in the bound is the **long-run** mean square of the reference, not the mean square
 of whatever is in the window right now. `getReferencePower()` is the instantaneous window sum: on the

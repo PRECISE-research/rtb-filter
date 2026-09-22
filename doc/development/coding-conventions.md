@@ -178,8 +178,9 @@ spreads repeats of the same run by more than most changes are worth.
 
 **Prefer a load-independent metric where one exists.** Allocation counts and per-sample operation
 counts are deterministic under any load, and are the numbers a change has to move.
-`testRealTimeSafety` counts allocations across 100000 calls at the `malloc` level, and asserts that
-set-up *does* allocate, so a dead counter fails instead of passing everything.
+`testRealTimeSafety` counts allocations across 100000 calls by replacing the global `operator new`
+and `operator delete`, and asserts that set-up *does* allocate, so a dead counter fails instead of
+passing everything.
 
 ## 9. Build
 
