@@ -38,6 +38,7 @@
 #include "DeprecatedNamespace.h"
 #include "Designer.h"
 #include "DirectFormFilter.h"
+#include "FrequencyResponse.h"
 #include "LmsFilter.h"
 #include "Polynomial.h"
 #include "SosFilter.h"
