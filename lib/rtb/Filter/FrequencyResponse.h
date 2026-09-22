@@ -43,11 +43,12 @@ namespace rtb {
         // expands one into a single polynomial to evaluate it. That is not a preference. Measured on
         // the golden 6th-order 0.5 Hz low-pass at 1000 Hz over the committed 32-point grid: the
         // product agrees with scipy.signal.sosfreqz to 1.2e-10 dB, and the same design expanded
-        // into one numerator and one denominator and evaluated by Horner reports -14.81 dB at
-        // 0.1 Hz, where the design is flat. The expansion is what loses it -- its coefficients span
-        // twenty orders of magnitude and a double cannot hold their differences -- so a response
-        // taken that way describes a filter nobody designed. SosFilter.h makes the same point about
-        // running one.
+        // into one numerator and one denominator and evaluated by Horner reports -13.2 dB at
+        // 0.1 Hz, where the design is flat. How far out it lands depends on the order the sections
+        // are multiplied in -- the same six sections convolved in reverse give -5.5 dB -- which is
+        // itself the finding: the expansion is what loses it, its coefficients span twenty orders
+        // of magnitude and a double cannot hold their differences, so a response taken that way
+        // describes a filter nobody designed. SosFilter.h makes the same point about running one.
         //
         // These functions ALLOCATE and are design-time, not sample-loop: freqz fills three vectors.
         // Set-up rules apply, so they throw std::invalid_argument naming the value that is wrong.

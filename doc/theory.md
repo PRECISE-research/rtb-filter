@@ -130,7 +130,8 @@ stable.
 The same holds for a frequency response. `freqz` evaluates a cascade as the product of its section
 responses. Measured on the golden 6th-order 0.5 Hz low-pass at 1000 Hz, the product agrees with
 `scipy.signal.sosfreqz` to 1.2e-10 dB, while the same design expanded and evaluated by Horner reports
--14.81 dB at 0.1 Hz, where the design is flat.
+-13.2 dB at 0.1 Hz, where the design is flat — and -5.5 dB if the sections are multiplied out in the
+reverse order, which is how little the expanded coefficients are worth.
 
 What this means for a caller: **design as sections; expand only to look at the numbers.**
 `SosFilter::toTransferFunction()` exists for printing coefficients and comparing against a published
