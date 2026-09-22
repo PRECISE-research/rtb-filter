@@ -36,8 +36,8 @@ namespace rtb {
         // what SosFilter runs. The cascade is never multiplied out into a single polynomial and its
         // poles are never found by root-finding one. Measured on a 6 Hz design at 2000 Hz, both
         // figures identical on MSVC /O2 and GCC -O2: the expanded order-8 form run from its own
-        // coefficients wanders between 0.81 and 1.07 at DC over run lengths from 500 to 200000
-        // samples instead of settling on 1.00, and the order-10 one diverges; numpy.roots on that
+        // coefficients wanders between 0.60 and 1.07 at DC, at every run length from 500 samples to
+        // 200000, instead of settling on 1.00, and the order-10 one diverges; numpy.roots on that
         // expanded order-8 denominator reports max|z| = 1.0029 where the sections' own poles are at
         // 0.99633, so the root finder calls a stable filter unstable. SosFilter.h says what the
         // cascade costs at run time.

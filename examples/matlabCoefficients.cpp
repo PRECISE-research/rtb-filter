@@ -22,8 +22,8 @@
 // coefficients of a narrow-band design span twenty orders of magnitude and a double cannot hold
 // their differences. The last line this program prints is the demonstration, run rather than
 // quoted: one 6 Hz Butterworth at 2000 Hz of order 8, as the sections the designer returns and as
-// the single polynomial those sections multiply out to, both fed the same step. Over run lengths
-// from 500 to 200000 samples the expanded form wanders between 0.597 and 1.067 instead of settling
+// the single polynomial those sections multiply out to, both fed the same step. At every run length
+// from 500 samples to 200000 the expanded form wanders between 0.598 and 1.069 instead of settling
 // on a DC gain of 1.00, and at order 10 it diverges to infinity and then to NaN. Design those as
 // second-order sections instead, as lowPassDesignAndApply does, and paste the sos matrix rather
 // than [b, a].

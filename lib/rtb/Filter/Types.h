@@ -74,9 +74,13 @@ namespace rtb {
         // rejections, every one of them with |z| within 8.8e-13 of 1.
         //
         // This is why a cascade is never expanded into one polynomial and root-found instead. At
-        // order 8 numpy.roots on the expanded denominator of a 6 Hz at 1000 Hz Butterworth reports
-        // max|z| = 1.002, where the exact value computed in 60-digit arithmetic is 0.9945: the
-        // root finder calls a stable filter unstable. Per section there is nothing to root-find.
+        // order 8 numpy.roots on the expanded denominator of a 6 Hz at 2000 Hz Butterworth reports
+        // max|z| = 1.0029, where the exact value of that same double-precision polynomial in
+        // 60-digit arithmetic is 0.9957 and the sections' own poles are at 0.99633: the root finder
+        // calls a stable filter unstable. The rate is part of the example and not a detail -- the
+        // same design at 1000 Hz gives 0.99271 against an exact 0.99267, and the verdict comes out
+        // right -- which is the point, because nothing tells a caller which of the two they have.
+        // Per section there is nothing to root-find.
         //
         // Written as four comparisons rather than with std::abs so that it is constexpr before
         // C++23, and so that a NaN coefficient answers false rather than slipping through: every

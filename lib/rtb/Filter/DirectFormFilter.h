@@ -37,19 +37,30 @@ namespace rtb {
         //
         // WHAT THIS IS FOR. An FIR of any length, and a hand-pasted MATLAB or scipy (b, a) pair up
         // to about order 6. That is the whole of it. Above order 6 an expanded polynomial stops
-        // describing the filter it was expanded from, whatever structure runs it: the same 6 Hz
-        // Butterworth low-pass at 2000 Hz multiplied out into one polynomial settles on a DC gain
-        // of 1.09 instead of 1.00 at order 8 and passes 1e24 at order 10, here and in
-        // scipy.signal.lfilter alike, because the coefficients span twenty orders of magnitude and
-        // a double cannot hold their differences. A design of that order must be DESIGNED as
-        // second-order sections and run through SosFilter, where every coefficient is of order one.
+        // describing the filter it was expanded from, whatever structure runs it. To reproduce it,
+        // put butterworthLowPass(8, 6, 2000) through SosFilter::toTransferFunction() and step the
+        // result through this class: the output never settles at all. It wanders over [0.598,
+        // 1.069] from the 500th sample on and stands at 0.897 after 200000, where sum(b)/sum(a) of
+        // those same coefficients is 0.888. At order 10 it diverges -- past 1e39 by the 4000th
+        // sample and NaN by the 40000th -- and scipy.signal.lfilter, which runs the same recursion,
+        // does the same thing. Every figure here is identical on MSVC /O2 and GCC -O2.
+        //
+        // The cause is that the expanded coefficients span twenty orders of magnitude and a double
+        // cannot hold their differences, so HOW FAR a given expansion wanders is a property of the
+        // rounding of its own coefficients and not of the design alone: the pre-1.0 identical-
+        // section cascade of the same order and cutoff, rtb::Filter::butter(8, 6, 2000), expands to
+        // a different polynomial and wanders over [1.010, 1.220] instead, standing at 1.109 after
+        // 200000 against its own sum(b)/sum(a) of 1.089. A design of that order must be DESIGNED as
+        // second-order sections and run through SosFilter, where every coefficient is of order one
+        // and that same order-8 design settles to within 1.6e-13 of 1.00.
         //
         // AND WHY USER COEFFICIENTS ARE NEVER CONVERTED INTO SECTIONS HERE. Turning (b, a) into
         // sections needs the roots of both polynomials, and root-finding an expanded high-order
         // polynomial is the same ill-conditioning arriving through a different door: numpy.roots on
-        // the order-8 denominator above reports a maximum pole radius of 1.002 where the exact
-        // value in 60-digit arithmetic is 0.9945, so it calls a stable filter unstable. What the
-        // caller hands in is run as it was handed in, and this header says plainly where that stops
+        // the order-8 denominator above reports a maximum pole radius of 1.0029, where the exact
+        // value of that same double-precision polynomial in 60-digit arithmetic is 0.9957 and the
+        // sections' own poles are at 0.99633. It calls a stable filter unstable. What the caller
+        // hands in is run as it was handed in, and this header says plainly where that stops
         // working, rather than converting it and losing accuracy the caller cannot see.
         //
         // AND STABILITY IS THE CALLER'S. A (b, a) with a pole outside the unit circle is accepted

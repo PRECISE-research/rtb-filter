@@ -34,12 +34,17 @@ namespace rtb {
         //
         // WHY A CASCADE AND NOT ONE POLYNOMIAL. Expanding an Nth-order design into a single
         // numerator and denominator and running it in one direct form loses the design. Measured on
-        // a 6 Hz Butterworth low-pass at 2000 Hz: at order 6 the DC gain is right to better than
-        // 1e-5, at order 8 it is 1.24 instead of 1.00 -- a quarter of the signal -- and at order 10
-        // the recursion diverges to 1e141. The coefficients of the expanded polynomial span twenty
-        // orders of magnitude, and a double cannot hold their differences. In sections, each
-        // denominator is 1 + a1 z^-1 + a2 z^-2 with both coefficients of order one, and the same
-        // order-10 design settles on 1.0 to 2.2e-13.
+        // a 6 Hz Butterworth low-pass at 2000 Hz put through toTransferFunction() and stepped
+        // through DirectFormFilter, identical on MSVC /O2 and GCC -O2: at order 6 the DC gain is
+        // 1.000030, wrong by 3.0e-5; at order 8 the step response stops settling at all, wandering
+        // over [0.598, 1.069] from the 500th sample on and standing at 0.897 after 200000, where
+        // sum(b)/sum(a) of the same coefficients is 0.888; and at order 10 the recursion diverges,
+        // past 1e39 by the 4000th sample and NaN by the 40000th. The coefficients of the expanded
+        // polynomial span twenty orders of magnitude, a double cannot hold their differences, and
+        // how far one expansion wanders is a property of the rounding of its own coefficients
+        // rather than of the design alone. In sections, each denominator is 1 + a1 z^-1 + a2 z^-2
+        // with both coefficients of order one, and the same order-10 design settles on 1.0 to
+        // 8.0e-13, the order-8 one to 1.6e-13.
         //
         // SET-UP THROWS, THE SAMPLE LOOP DOES NOT. The constructor and setParameters validate the
         // whole design and throw std::invalid_argument naming the value that is wrong. After that,
@@ -199,10 +204,11 @@ namespace rtb {
             // printing coefficients, handing them to MATLAB, comparing against a published design.
             //
             // NEVER FILTER WITH THE RESULT. Expanding the cascade is exactly the operation
-            // described at the top of this comment: the coefficients it produces are correct to the
+            // described at the top of this file: the coefficients it produces are correct to the
             // digits a double has, and those digits are not enough to run the recursion. At order 8
-            // a 6 Hz design at 2000 Hz run from these coefficients has a DC gain of 1.24 instead of
-            // 1.00, and at order 10 it diverges. Filter with this object instead.
+            // a 6 Hz design at 2000 Hz run from these coefficients never settles at all -- a unit
+            // step reads 1.069 after 500 samples and 0.897 after 200000 -- and at order 10 it
+            // diverges. Filter with this object instead.
             [[nodiscard]] TransferFunction<T> toTransferFunction() const;
 
         private:
