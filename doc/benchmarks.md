@@ -41,9 +41,9 @@ across 100000 calls of the hot methods, and the `sizeof` and `noexcept` static a
 * A repetition repeats that call until at least 200 ms have gone by. Eleven repetitions, and the
   smallest is reported. Each repetition is itself a mean over the roughly 1400 passes that fill its
   window, so the reported figure is the mean of the least disturbed window and not a floor on the
-  cost: on a machine that is busy for the whole session every window carries some interference and
-  so does this number. That is why the table prints two runs and their spread, and why nothing
-  smaller than the spread is read as a result below.
+  cost. The whole binary was then run three times per compiler; the tables print the smallest of the
+  three and the spread across them, and nothing smaller than a row's spread is read as a result
+  below.
 * Every result is handed to `consume()`, which is defined in a translation unit of its own and
   stores into a global `std::atomic<double>`. The compiler translating a case sees only the
   declaration, so it cannot prove the call has no effect; the one that sees the body cannot drop a
@@ -64,96 +64,110 @@ across 100000 calls of the hot methods, and the `sizeof` and `noexcept` static a
 
 | | |
 |---|---|
-| Date | 2026-09-22 |
+| Date | 2026-09-23 |
 | CPU | 12th Gen Intel Core i7-1265U, 10 cores / 12 threads, `MaxClockSpeed` 2700 MHz (a 15 W hybrid part: two performance cores and eight efficiency cores) |
 | OS | Windows 11 Pro 10.0.26200 |
-| Compiler | MSVC 19.44.35228 (`_MSC_FULL_VER` 194435228), Visual Studio 2022 Community 17.14 |
-| Flags | `/O2 /Ob2 /DNDEBUG /EHsc /MD -std:c++20 /W4`, Ninja, `CMAKE_BUILD_TYPE=Release` |
-| Process | pinned to logical processor 0 at high priority |
+| MSVC | 19.44.35228 (`_MSC_FULL_VER` 194435228), Visual Studio 2022 Community 17.14, `/O2 /Ob2 /DNDEBUG /EHsc /MD -std:c++20 /W4`, Ninja, `CMAKE_BUILD_TYPE=Release` |
+| GCC | 11.4.0, `-O2 -DNDEBUG -Wall -std=c++20`, Unix Makefiles, `CMAKE_BUILD_TYPE=Release`, Ubuntu 22.04 under WSL2 |
+| Process | pinned to logical processor 0 at high priority; `taskset -c 0` under WSL2 |
 
-**The machine was shared with other builds throughout, and its load moved between about 20 % and
-100 % of the twelve threads while these numbers were taken, so they are indicative and not a
-specification.** Eight full runs were made; the two recorded here are the two least disturbed, and
-both are printed so that the spread is visible per row rather than hidden in a single column. The
-first fourteen rows of the two agree to 1-3 %; the tail rows, where the machine got busy again,
-disagree by up to a factor of two and a half. So:
+**The machine was idle: nothing else was building or running, `LoadPercentage` was 15 % before the
+session and 10 % after it, no compiler or linker process was alive at either end, and the WSL2
+one-minute load average was 0.26 before the first Linux run and 1.00 after the third, which is the
+benchmark's own single thread.** Three full runs were made per compiler, back to back.
 
+Both compilers build the benchmark with zero warnings, and both print the same `sizeof` for all
+seventeen types. clang-cl is not in this measurement.
+
+* **Every MSVC row moved by 12 % or less across the three runs, and every GCC row but one moved by
+  19 % or less** (the exception is the 16-channel bank row, 39 %). The median spread is 9 % on MSVC
+  and 3 % on GCC, so the GCC column is the one that resolves small differences and the MSVC column
+  is the one that says what the library costs on the platform it is mostly built for.
 * **A ratio between two rows of the same run is worth reading. An absolute nanosecond figure is
-  not**, beyond an order of magnitude.
-* A row whose two runs differ by more than about 20 % carries no conclusion on its own, and the
-  reading below says so where it matters.
+  not**, beyond an order of magnitude -- and the two compilers disagree by up to a factor of 1.7 on
+  the same row, which is a further reason not to quote one.
 * Figures are given to three significant figures. The harness prints more; the extra digits are an
   artefact of the printing and not of the measurement.
-* Where the reading leans on an old/new ratio, it also quotes the range that ratio took over all
-  eight runs, so it is clear which ratios are a result and which are a coin toss.
+* Where the reading leans on an old/new ratio, it also quotes the range that ratio took over all six
+  runs.
 
-No GCC or clang-cl table is recorded. Both were built and run (GCC 11.4.0, `-O3 -DNDEBUG -Wall
--std=c++20`, Ubuntu 22.04 under WSL2; clang-cl 19.1.5 with the same MSVC flags), both compile the
-benchmark with zero warnings, and the GCC build prints the same `sizeof` for all seventeen types.
-Their timings
-carried the virtual machine's or the session's scheduling as much as the filters, and a table of
-that is not worth keeping.
+Three statements from the previous, loaded-machine recording do not survive: the state-space
+filter's steady-clock advantage, which was called unestablished, is now 1.08x to 1.37x in every one
+of the six runs; `filterTimeStep`, whose two recorded values were 145 % apart, is the cheaper entry
+point in all six; and `getResponseAt` and `getGainAt`, which were said not to separate, are 18 to
+25 ns apart, many times either row's spread. The previous tail rows -- the comb, the adaptive
+filters and the response rows -- were up to two and a half times slower than they are here even at
+their own recorded best, which is what their spreads of 94 % to 157 % were warning about. In the
+other direction the head rows are about 6 % to 12 % slower here than the figures recorded under
+load, so the idle session is not uniformly faster; what it is, is internally consistent.
 
 ## Harness control
 
 The same pure sum of squares over the 16384-sample buffer, timed twice: once with the result handed
-to the sink, once with it thrown away. Best of two runs on each compiler, ns per sample.
+to the sink, once with it thrown away. Best of three runs on each compiler, ns per sample.
 
 | compiler | result consumed | result unused |
 |---|---:|---:|
-| MSVC 19.44 | 0.634 | 0.001 |
-| clang-cl 19.1.5 | 0.881 | 0.002 |
-| GCC 11.4.0 | 0.670 | 0.001 |
+| MSVC 19.44 | 0.632 | 0.001 |
+| GCC 11.4.0 | 0.643 | 0.001 |
 
-Four to seven hundred times, on all three. That is the pass being deleted outright, not run faster,
-so the sink is what keeps every other row in this page from being a measurement of nothing. The two
-rows are printed at the top of every run.
+The consumed row is the steadiest thing the binary prints: it agreed to 0.2 % across the three MSVC
+runs and to 0.3 % across the three GCC ones. The unused row is at the printing resolution, so the
+ratio between them is only known to be at least six hundred -- which is the pass being deleted
+outright, not run faster. The sink is what keeps every other row on this page from being a
+measurement of nothing, and the two rows are printed at the top of every run.
 
 ## Per-sample cost
 
-| case | run 1 | run 2 | spread | old / new |
-|---|---:|---:|---:|---:|
-| `Biquad::filter` | 5.42 | 5.59 | 3 % | |
-| `SosFilter::filter`, order 2 | 5.54 | 5.66 | 2 % | |
-| `SosFilter::filter`, order 4 | 5.60 | 5.75 | 3 % | |
-| `SosFilter::filter`, order 6 | 5.87 | 6.02 | 3 % | |
-| `SosFilter::process` into the caller's buffer, 4096 samples | 5.64 | 5.78 | 2 % | |
-| `SosFilter::pass`, returns a vector, 4096 samples | 5.71 | 5.83 | 2 % | |
-| `DirectFormFilter::filter`, 2nd-order Butterworth | 4.79 | 4.91 | 3 % | |
-| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 2nd-order Butterworth | 26.7 | 26.9 | 1 % | **5.6x, 5.5x** |
-| `DirectFormFilter::filter`, 6th-order expanded | 5.77 | 5.89 | 2 % | |
-| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 6th-order expanded | 53.9 | 54.8 | 2 % | **9.3x, 9.3x** |
-| `DirectFormFilter::filter`, 20-tap FIR | 15.1 | 15.4 | 2 % | |
-| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 20-tap FIR | 78.3 | 79.0 | 1 % | **5.2x, 5.1x** |
-| `StateSpaceFilter::filter`, constant dt | 9.15 | 11.6 | 27 % | |
-| &nbsp;&nbsp;pre-1.0 `StateSpaceFilter::filter`, constant dt | 12.0 | 13.5 | 12 % | 1.3x, 1.2x |
-| `StateSpaceFilter::filter`, 1 % jittered dt | 17.6 | 21.3 | 21 % | |
-| &nbsp;&nbsp;pre-1.0 `StateSpaceFilter::filter`, 1 % jittered dt | 12.5 | 12.5 | 0 % | **0.71x, 0.59x** |
-| `StateSpaceFilter::filter`, 1 % jittered dt, `prewarp = false` | 23.0 | 11.4 | 101 % | |
-| `StateSpaceFilter::filterTimeStep`, constant dt | 19.4 | 7.94 | 145 % | |
-| `CombFilter::filter`, 50 Hz notch at 2 kHz | 8.15 | 3.17 | 157 % | |
-| `LmsFilter::filter`, 32 taps, NLMS | 52.8 | 56.7 | 7 % | |
-| `AdaptiveLineCanceller::filter`, 3 harmonics | 124 | 115 | 8 % | |
+Best of three runs; spread is the range across the three, relative to the smallest.
+
+| case | MSVC | spread | GCC | spread | old / new |
+|---|---:|---:|---:|---:|---:|
+| `Biquad::filter` | 6.03 | 6 % | 3.57 | 1 % | |
+| `SosFilter::filter`, order 2 | 6.06 | 8 % | 5.49 | 3 % | |
+| `SosFilter::filter`, order 4 | 6.08 | 10 % | 5.64 | 2 % | |
+| `SosFilter::filter`, order 6 | 6.35 | 10 % | 5.99 | <1 % | |
+| `SosFilter::process` into the caller's buffer, 4096 samples | 5.99 | 11 % | 5.74 | 3 % | |
+| `SosFilter::pass`, returns a vector, 4096 samples | 6.04 | 11 % | 5.77 | <1 % | |
+| `DirectFormFilter::filter`, 2nd-order Butterworth | 5.11 | 10 % | 4.81 | <1 % | |
+| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 2nd-order Butterworth | 28.5 | 11 % | 22.5 | 1 % | **5.6x, 4.7x** |
+| `DirectFormFilter::filter`, 6th-order expanded | 6.26 | 9 % | 4.86 | <1 % | |
+| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 6th-order expanded | 60.1 | 6 % | 48.9 | 8 % | **9.6x, 10.1x** |
+| `DirectFormFilter::filter`, 20-tap FIR | 16.6 | 7 % | 12.8 | 2 % | |
+| &nbsp;&nbsp;pre-1.0 `Filter::filter`, 20-tap FIR | 86.0 | 6 % | 71.1 | <1 % | **5.2x, 5.5x** |
+| `StateSpaceFilter::filter`, constant dt | 10.0 | 9 % | 6.95 | 5 % | |
+| &nbsp;&nbsp;pre-1.0 `StateSpaceFilter::filter`, constant dt | 13.1 | 8 % | 7.85 | 14 % | 1.3x, 1.1x |
+| `StateSpaceFilter::filter`, 1 % jittered dt | 19.2 | 7 % | 15.9 | 19 % | |
+| &nbsp;&nbsp;pre-1.0 `StateSpaceFilter::filter`, 1 % jittered dt | 13.2 | 10 % | 7.96 | 5 % | **0.69x, 0.50x** |
+| `StateSpaceFilter::filter`, 1 % jittered dt, `prewarp = false` | 11.6 | 9 % | 10.0 | 10 % | |
+| `StateSpaceFilter::filterTimeStep`, constant dt | 6.83 | 11 % | 5.25 | 1 % | |
+| `CombFilter::filter`, 50 Hz notch at 2 kHz | 2.68 | 10 % | 1.60 | 2 % | |
+| `LmsFilter::filter`, 32 taps, NLMS | 43.3 | 9 % | 37.2 | <1 % | |
+| `AdaptiveLineCanceller::filter`, 3 harmonics | 48.6 | 9 % | 46.6 | 1 % | |
 
 ## Multi-channel, per channel-sample
 
 Every row filters the same 16384 samples: the frame count falls as the channel count rises. Order 4,
 6 Hz at 1 kHz. Both bodies do one add per channel-sample.
 
-| channels | bank, run 1 | bank, run 2 | `vector<SosFilter>`, run 1 | run 2 | bank / vector |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 10.3 | 11.2 | 5.64 | 5.93 | 1.8x, 1.9x |
-| 16 | 5.10 | 7.42 | 5.46 | 8.10 | 0.93x, 0.92x |
-| 64 | 5.25 | 11.6 | 4.78 | 7.71 | 1.1x, 1.5x |
-| 256 | 5.48 | 6.63 | 4.73 | 8.02 | 1.2x, 0.83x |
+| channels | MSVC bank | `vector<SosFilter>` | bank / vector | GCC bank | `vector<SosFilter>` | bank / vector |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10.9 | 6.03 | 1.8x | 7.16 | 5.65 | 1.3x |
+| 16 | 5.53 | 6.00 | 0.92x | 4.43 | 3.10 | 1.4x |
+| 64 | 5.88 | 5.24 | 1.1x | 4.50 | 3.03 | 1.5x |
+| 256 | 5.50 | 5.17 | 1.1x | 4.84 | 4.58 | 1.1x |
+
+Spreads across the three runs are 3 % to 12 % on the MSVC columns and 2 % to 17 % on the GCC ones,
+except for the 16-channel GCC bank row, which moved by 39 % and is the least trustworthy number on
+this page.
 
 ## Frequency response, per evaluation, degree 6
 
-| case | run 1 | run 2 | spread | old / new |
-|---|---:|---:|---:|---:|
-| `TransferFunction::getResponseAt` | 109 | 93.3 | 17 % | |
-| `TransferFunction::getGainAt` | 166 | 85.7 | 94 % | |
-| &nbsp;&nbsp;pre-1.0 `TransferFunction::getGainAt` | 1990 | 2280 | 14 % | **12x, 27x** |
+| case | MSVC | spread | GCC | spread | old / new |
+|---|---:|---:|---:|---:|---:|
+| `TransferFunction::getResponseAt` | 45.1 | 8 % | 44.2 | <1 % | |
+| `TransferFunction::getGainAt` | 63.5 | 9 % | 68.9 | 5 % | |
+| &nbsp;&nbsp;pre-1.0 `TransferFunction::getGainAt` | 1070 | 9 % | 2850 | 8 % | **16.8x, 41.4x** |
 
 ## sizeof
 
@@ -194,92 +208,94 @@ struct and the cached coefficients, and the cache is what the constant-dt row ab
 
 ## What the numbers say
 
-**The general filter is five to nine times faster, and that was a by-product.** The DF2T rewrite was
+**The general filter is five to ten times faster, and that was a by-product.** The DF2T rewrite was
 required for correctness -- the pre-1.0 recursion ran real data through `std::complex` arithmetic,
 with eight 64-bit modulos and thirteen `at()` bounds checks per sample at order 2, and four
-scattered heap blocks per object. Removing all of that gives 5.6x and 5.5x at order 2, 9.3x twice at
-order 6 and 5.2x and 5.1x on a 20-tap FIR, on bit-identical coefficients, from the six best-agreeing
-rows on the page (1-3 % between the two runs). Over all eight runs the three ratios stayed in
-4.1-7.4, 4.7-10.6 and 3.6-5.2: the gap moves about, but it never came close to closing, and it is
-the largest reliable one here.
+scattered heap blocks per object. Removing all of that gives 5.6x and 4.7x at order 2, 9.6x and
+10.1x at order 6 and 5.2x and 5.5x on a 20-tap FIR, on bit-identical coefficients. Over the six runs
+the three ratios stayed in 4.6-5.7, 9.3-10.8 and 4.8-5.5, so all three are results and not coin
+tosses. This is the largest reliable gap on the page.
 
-**A cascade costs little more than its first section.** Orders 2, 4 and 6 are 5.54, 5.60 and 5.87 ns
-in run 1 and 5.66, 5.75 and 6.02 in run 2 -- two more sections for about 0.35 ns, or 0.17 ns a
-section, while a standalone `Biquad::filter` is 5.42. Both runs agree to 3 %, so this one is a
-result. It is the shape to expect: a section's per-sample cost is the latency of its own feedback, a
-multiply and two adds that cannot start until the previous sample's output exists, and sections
-working on *different* samples overlap in the core's reorder window, so adding a section adds
-instructions rather than latency. What that supports: a 6th-order Butterworth on 100 channels at
-2 kHz is about 1.2 ms of CPU per second of data, or 0.12 % of one core.
+**A cascade costs little more than its first section.** Orders 2, 4 and 6 are 6.06, 6.08 and 6.35 ns
+under MSVC and 5.49, 5.64 and 5.99 under GCC -- two more sections for 0.29 ns and 0.50 ns, or 0.15
+and 0.25 ns a section. Under MSVC that increment is inside the rows' own 8-10 % spread and could be
+nothing; under GCC, where those rows moved by 0.3-3 %, it is resolved and real. It is the shape to
+expect: a section's per-sample cost is the latency of its own feedback, a multiply and two adds that
+cannot start until the previous sample's output exists, and sections working on *different* samples
+overlap in the core's reorder window, so adding a section adds instructions rather than latency.
+What that supports: a 6th-order Butterworth on 100 channels at 2 kHz is about 1.3 ms of CPU per
+second of data, or 0.13 % of one core.
 
-**`SosFilter::filter` costs what a bare `Biquad::filter` costs** for a single section (5.54 against
-5.42, and 5.66 against 5.59). The ratio was between 0.84 and 1.22 across all eight runs, i.e. the
-two are the same within noise everywhere. The non-finite guard, the stored last output and the loop
-over a heap vector of sections are not free in principle, but they do not show up here at all: they
-fit in the slack of a loop whose critical path is the feedback.
+**`SosFilter::filter` costs what a bare `Biquad::filter` costs under MSVC, and half as much again
+under GCC.** 6.06 against 6.03 on MSVC is 0.4 %, inside both rows' spread, so the non-finite guard,
+the stored last output and the loop over a heap vector of sections do not show up there at all. On
+GCC they do: 5.49 against 3.57 is 1.54x, against spreads of 1 % and 3 %, so the wrapper costs about
+1.9 ns a sample on that compiler. A caller filtering one fixed second-order section on a hot path
+and building with GCC has something to gain from `Biquad` directly; a caller on MSVC has not.
 
 **The block API is not about speed at this block size.** `process` into the caller's buffer and
-`pass` returning a vector came out 5.64 against 5.71 and 5.78 against 5.83 -- about 1 %, inside the
-2 % spread of both rows. `process` was the cheaper of the two in seven of the eight runs, by between
-1 % and 81 %, and in the eighth `pass` was ahead by 0.4 %; no margin was ever larger than that run's
-noise. One allocation and one free amortised over 4096
-samples is a fraction of a nanosecond per sample, which this machine cannot see. `process` exists
-because it does not reset, is in-place safe and allocates nothing at all -- which is what
-`testRealTimeSafety` asserts and what a real-time thread needs -- not because it is faster here. At a
-64-sample block the allocation would be sixty-four times more visible.
+`pass` returning a vector came out 5.99 against 6.04 on MSVC and 5.74 against 5.77 on GCC -- under
+1 % either way, inside every one of those rows' spreads. `process` was the cheaper of the two in
+three of the six runs and `pass` in the other three, never by more than 2.3 %. One allocation and
+one free amortised over 4096 samples is a fraction of a nanosecond per sample, which neither
+compiler's build can see here. `process` exists because it does not reset, is in-place safe and
+allocates nothing at all -- which is what `testRealTimeSafety` asserts and what a real-time thread
+needs -- not because it is faster. At a 64-sample block the allocation would be sixty-four times
+more visible.
 
-**`SosFilterBank` costs about twice a vector of filters at one channel and ties with it above that.**
-1.8x and 1.9x at one channel, and it was worse there in all eight runs (1.2x to 2.3x). Above one
-channel nothing separates them: the bank is slightly ahead at 16 channels in both runs (0.93x and
-0.92x) by far less than the 45 % that row moved between the runs, and at 64 and 256 the two swap
-places (1.1x and 1.2x in run 1, 1.5x and 0.83x in run 2). The structure-of-arrays state is
-8 kB at 256 channels and the vector-of-filters layout is about 28 kB plus the objects, and both stay
-in cache, so the layout the bank exists for has nothing to win yet. The bank's per-frame overhead is
-real and is what the one-channel row shows: use it for a frame of many channels, not as a wrapper
-around one. Where it should start to pay is channel counts and section counts whose state no longer
-fits in L2, which is not measured here.
+**`SosFilterBank` never wins at these channel counts, and costs most at one channel.** It is 1.8x a
+vector of filters at one channel under MSVC and 1.3x under GCC, which is its per-frame overhead
+divided by a single channel and is the clearest thing the section says: use it for a frame of many
+channels, not as a wrapper around one. Above one channel MSVC has the two close: the bank is 8 %
+ahead at 16 channels, 12 % behind at 64 -- steady at 1.11x, 1.11x and 1.12x in the three runs -- and
+level at 256, where the ratio wandered between 1.03x and 1.12x. GCC puts the vector of filters 1.5x
+ahead at 64 channels, far outside those two rows' 2-3 % spreads, and 1.4x ahead at 16, where the
+ratio was 1.43x, 1.44x and 1.91x and the bank row is the noisiest number on this page; the two are
+level at 256. The structure-of-arrays state is 8 kB at 256 channels and the vector-of-filters
+layout is about 28 kB plus the objects, and both stay in cache, so the layout the bank exists for
+has nothing to win yet. Where it should start to pay is channel counts and section counts whose
+state no longer fits in L2, which is not measured here.
 
-**The state-space filter did not get measurably faster on a steady clock, and is clearly slower on a
-jittered one.** With a constant step the coefficient cache fires and nothing is recomputed; the
-recorded runs put it 1.3x and 1.2x ahead of pre-1.0, which had seven divisions per sample (six by
-the shared denominator, one by the step), but across the eight runs that ratio wandered between 0.81
-and 1.40 -- it spans 1.0, so the steady-clock advantage is not established by these measurements,
-whatever the division count suggests. With the step wandering by 1 % it is the other way and it is
-not noise: 0.71x and 0.59x recorded, and between 0.32x and 0.71x in every one of the eight runs, so
-the new filter costs 1.4 to 3 times the old one on irregular timestamps.
+**The state-space filter is faster on a steady clock and slower on a jittered one.** With a constant
+step the coefficient cache fires and nothing is recomputed: 1.3x ahead of pre-1.0 under MSVC and
+1.1x under GCC, and between 1.08x and 1.37x in every one of the six runs, so the advantage over a
+pre-1.0 that did seven divisions per sample is now established rather than assumed. With the step
+wandering by 1 % it is the other way and by more: 0.69x and 0.50x, and between 0.44x and 0.70x in
+all six runs, so the new filter costs 1.4 to 2.3 times the old one on irregular timestamps.
 
-Where that goes is the tangent, not the coefficient recompute. In run 2, turning pre-warping off
-brought the jittered row from 21.3 ns to 11.4, level with that run's constant-step row of 11.6: the
-cache still missed on every sample and the coefficients were still rebuilt, and it cost nothing
-measurable, while the `std::tan` cost 9.9 ns. Run 1's `prewarp = false` row came out at 23.0 ns,
-above its own pre-warping-on row of 17.6, which cannot be the filter and is the machine; nothing is
-read from it. This is the honest trade: the tangent is what puts the -3 dB point at the cutoff that
-was asked for instead of 0.45 times it, and a caller filtering genuinely irregular timestamps who
-does not need that accuracy can set `Parameters::prewarp = false`. Callers with a regular clock
-should prefer `filterTimeStep`, which hands the recursion the same step by construction; it was the
-cheaper of the two entry points in six of the eight runs, by 7.94 against 11.6 ns in the recorded
-run 2, but its two recorded values are 145 % apart and it deserves a measurement on a quiet machine
-before anyone counts on a number.
+Where that goes is mostly the tangent and not the coefficient recompute, and this now reproduces on
+both compilers rather than in one run of two. Turning pre-warping off brings the jittered row from
+19.2 ns to 11.6 under MSVC and from 15.9 to 10.0 under GCC, so `std::tan` is 7.6 and 5.8 ns of it.
+What is left sits 1.6 ns (MSVC) and 3.1 ns (GCC) above the same compiler's constant-step row, and
+that remainder is the cache missing on every sample and the coefficients being rebuilt: small, but
+on GCC no longer zero. This is the honest trade: the tangent is what puts the -3 dB point at the
+cutoff that was asked for instead of 0.45 times it, and a caller filtering genuinely irregular
+timestamps who does not need that accuracy can set `Parameters::prewarp = false`. Callers with a
+regular clock should prefer `filterTimeStep`, which hands the recursion the same step by
+construction: 6.83 against 10.0 ns under MSVC and 5.25 against 6.95 under GCC, and cheaper in all
+six runs, so the advice now rests on a measurement.
 
-**The adaptive filters are the expensive ones, as designed.** `LmsFilter` at 32 taps is 52.8 and
-56.7 ns, about 1.7 ns per tap for two passes over the window, and `AdaptiveLineCanceller` with three
-harmonics is 124 and 115 ns, which is six `std::sin`/`std::cos` calls and very little else -- the
-header records a recursive resonator as the rejected alternative, and 120 ns at 2 kHz is 0.024 % of
-one core, so it stays rejected. Both rows agree to under 10 % between the runs. `CombFilter` is the
-cheapest filter in the library, but its two runs are 8.15 and 3.17 ns, so only the ordering is worth
-anything here.
+**The adaptive filters are the expensive ones, as designed.** `LmsFilter` at 32 taps is 43.3 ns
+under MSVC and 37.2 under GCC, about 1.35 and 1.16 ns per tap for two passes over the window, and
+`AdaptiveLineCanceller` with three harmonics is 48.6 and 46.6 ns, which is six `std::sin`/`std::cos`
+calls and very little else -- the header records a recursive resonator as the rejected alternative,
+and 49 ns at 2 kHz is 0.01 % of one core, so it stays rejected. `CombFilter` is the cheapest filter
+in the library at 2.68 and 1.60 ns, and on a quiet machine that is a number and not just an
+ordering.
 
-**Evaluating a response is more than ten times faster, and it used to be the slowest thing here.**
-`getGainAt` on a degree-6 transfer function was about 2000 ns and is between 86 and 166; the ratio
-is 12.0x in one recorded run and 26.6x in the other, and it stayed between 12.0x and 27.3x across
-all eight. The
-pre-1.0 version called `std::pow(z, i)` once per coefficient, so fourteen times per evaluation for a
-degree-6 transfer function; Horner in `z^-1` replaces those with twelve complex multiply-adds. The
-`getResponseAt` and `getGainAt` rows did not separate -- 109 against 166 in one run and 93.3 against
-85.7 in the other -- so the `std::abs` and `std::log10` that stand between them are below what this
-machine could resolve. The reason the response is public is an interface one rather than a measured
-one: a caller who wants both the gain and the phase evaluates once and keeps the complex number, and
-`getBode` does exactly that, once per point where it used to do it twice.
+**Evaluating a response is seventeen to forty times faster, and it used to be the slowest thing
+here.** `getGainAt` on a degree-6 transfer function was 1070 ns under MSVC and 2850 under GCC, and
+is now 63.5 and 68.9. The pre-1.0 version called `std::pow(z, i)` once per coefficient, so fourteen
+times per evaluation for a degree-6 transfer function; Horner in `z^-1` replaces those with twelve
+complex multiply-adds. The ratio is 16.8x on MSVC and 41.4x on GCC, and 16.1x to 44.2x across the
+six runs: the spread between compilers is not the new code, whose two figures are within 9 % of each
+other, but `std::pow`, which the two libraries implement at very different speeds. The two new rows
+do separate, which the loaded machine could not show: `getResponseAt` is 45.1 against `getGainAt`'s
+63.5 on MSVC and 44.2 against 68.9 on GCC, gaps of 18 and 25 ns against spreads of at most 9 %, so
+the `std::abs` and the `std::log10` that stand between them cost about 20 ns -- a third of the whole
+evaluation. That is one more reason the response is public: a caller who wants both the gain and the
+phase evaluates once and keeps the complex number, and `getBode` does exactly that, once per point
+where it used to do it twice.
 
 ## Not measured here
 
