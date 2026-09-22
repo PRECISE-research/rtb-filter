@@ -108,3 +108,181 @@ filter_add_package_version_test(atTheNextMajorRejectsTheMajorBelowIt 1.5 rejecte
 filter_add_package_version_test(acceptsARangeThatContainsIt 1.0 accepted RANGE_MAX 2.0 EXCLUDE)
 filter_add_package_version_test(acceptsARangeThatSpansMajors 1.0 accepted RANGE_MAX 3.0 INCLUDE)
 filter_add_package_version_test(rejectsARangeThatEndsBelowIt 0.1 rejected RANGE_MAX 1.0 EXCLUDE)
+
+# ---------------------------------------------------------------------------------------------
+# The three consumption modes, each building consumer/ as a project of its own.
+#
+# This is the only coverage of the INSTALLED package. Everything else in the suite compiles against
+# the source directory with the whole of lib/ on the include path, which hides a header that was
+# never listed for installation, a .tpp that did not travel with its header, and any property of the
+# target -- the C++ standard, the include directory, _USE_MATH_DEFINES -- that did not survive
+# export. Those are visible only from outside, and only after an install.
+
+# --config is what a multi-config generator needs and what a single-config one refuses when the
+# value is empty: "--config ''" would swallow the next argument. Spelled out for all three cases
+# rather than guarded at the point of use.
+get_property(filterIsMultiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(filterIsMultiConfig)
+    set(filterInstallConfig $<CONFIG>)
+    set(filterBuildConfigArguments --build-config $<CONFIG>)
+    set(filterTestConfigArguments -C $<CONFIG>)
+    set(filterConsumerBuildType)
+elseif(CMAKE_BUILD_TYPE)
+    set(filterInstallConfig ${CMAKE_BUILD_TYPE})
+    set(filterBuildConfigArguments --build-config ${CMAKE_BUILD_TYPE})
+    set(filterTestConfigArguments)
+    set(filterConsumerBuildType -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
+else()
+    set(filterInstallConfig "")
+    set(filterBuildConfigArguments)
+    set(filterTestConfigArguments)
+    set(filterConsumerBuildType)
+endif()
+
+set(filterStagedPrefix "${CMAKE_BINARY_DIR}/stage")
+
+# The install the three consumers are measured against, staged inside the build tree so that nothing
+# outside it is written and no elevated prefix is needed. A fixture rather than a plain test, so
+# that ctest runs it first and once however the consumer tests are selected -- "ctest -R findPackage"
+# stages the install too. stageInstall.cmake empties the prefix first, and says why.
+add_test(NAME packaging.install
+         COMMAND ${CMAKE_COMMAND}
+                 -D "buildDir=${CMAKE_BINARY_DIR}"
+                 -D "prefix=${filterStagedPrefix}"
+                 -D "config=${filterInstallConfig}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/stageInstall.cmake")
+set_tests_properties(packaging.install PROPERTIES
+                     FIXTURES_SETUP FilterInstalled
+                     RESOURCE_LOCK filterStagedPrefix)
+
+# The consumer project is configured, built and run by ctest itself. The compiler and the build tool
+# are handed down explicitly: the child cmake starts from an empty cache, and on Windows both are
+# reachable only through the environment this build was launched in, which a fresh configure has no
+# way to rediscover.
+#
+#   requested   the version argument the consumer passes to find_package, "" for none
+#   mathDefines what FILTER_DEFINE_USE_MATH_DEFINES is to be for this consumer, and therefore what
+#               main.cpp asserts about _USE_MATH_DEFINES
+#   PREFIX      an install prefix other than the one this build stages (find_package mode)
+function(filter_add_consumer_test name mode requested mathDefines)
+    cmake_parse_arguments(PARSE_ARGV 4 arg "" "PREFIX" "")
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "filter_add_consumer_test(${name}): unexpected ${arg_UNPARSED_ARGUMENTS}")
+    endif()
+    if(NOT arg_PREFIX)
+        set(arg_PREFIX "${filterStagedPrefix}")
+    endif()
+
+    set(consumerOptions -DCONSUME_MODE=${mode}
+                        -DEXPECT_USE_MATH_DEFINES=${mathDefines}
+                        -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                        ${filterConsumerBuildType})
+    if(mode STREQUAL "find_package")
+        list(APPEND consumerOptions "-DFILTER_STAGED_PREFIX=${arg_PREFIX}"
+                                    "-DFILTER_VERSION_REQUEST=${requested}")
+    elseif(mode STREQUAL "add_subdirectory")
+        list(APPEND consumerOptions "-DFILTER_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+                                    "-DFILTER_DEFINE_USE_MATH_DEFINES=${mathDefines}")
+    else()
+        list(APPEND consumerOptions "-DFETCHCONTENT_SOURCE_DIR_FILTER=${PROJECT_SOURCE_DIR}"
+                                    "-DFILTER_DEFINE_USE_MATH_DEFINES=${mathDefines}")
+    endif()
+
+    add_test(NAME ${name}
+             COMMAND ${CMAKE_CTEST_COMMAND} --build-and-test
+                     "${CMAKE_CURRENT_SOURCE_DIR}/consumer"
+                     "${CMAKE_CURRENT_BINARY_DIR}/${name}"
+                     --build-generator "${CMAKE_GENERATOR}"
+                     --build-makeprogram "${CMAKE_MAKE_PROGRAM}"
+                     ${filterBuildConfigArguments}
+                     --build-options ${consumerOptions}
+                     --test-command ${CMAKE_CTEST_COMMAND} ${filterTestConfigArguments}
+                                    --output-on-failure --no-tests=error)
+endfunction()
+
+# find_package, with a version argument, because that is how every surveyed consumer writes it and
+# because a version argument is what makes the package's own version file part of the test.
+filter_add_consumer_test(packaging.findPackage find_package 1.0 ON)
+set_tests_properties(packaging.findPackage PROPERTIES
+                     FIXTURES_REQUIRED FilterInstalled
+                     RESOURCE_LOCK filterStagedPrefix)
+
+# 0.1 is what three biospine packages have written down. It goes through the whole of find_package
+# rather than through checkPackageVersion.cmake, which only reads the version file's variables.
+filter_add_consumer_test(packaging.findPackageAsZeroPointOne find_package 0.1 ON)
+set_tests_properties(packaging.findPackageAsZeroPointOne PROPERTIES
+                     FIXTURES_REQUIRED FilterInstalled
+                     RESOURCE_LOCK filterStagedPrefix)
+
+# The embedded modes need no install, so they do not take the lock and run alongside each other.
+# FETCHCONTENT_SOURCE_DIR_FILTER points FetchContent at this source tree, so the fetchcontent case
+# exercises the FetchContent code path without a network.
+filter_add_consumer_test(packaging.addSubdirectory add_subdirectory "" ON)
+filter_add_consumer_test(packaging.fetchContent fetchcontent "" ON)
+
+# The other half of the _USE_MATH_DEFINES option: with it off, the definition must not reach the
+# consumer. Once embedded, where the library is configured in the consumer's own build and the
+# option can simply be handed to it...
+filter_add_consumer_test(packaging.addSubdirectoryWithoutMathDefines add_subdirectory "" OFF)
+
+# ...and once through an install, which is the shape the surveyed consumers use and the only one
+# that goes through the export. The option's ON setting reaches them through
+# INTERFACE_COMPILE_DEFINITIONS in FilterTargets.cmake; its OFF setting is the absence of that
+# property, and nothing above would notice a definition that escaped the option's guard on the way
+# into the export, because every other find_package consumer here runs with the option on. A second
+# configure and install of the library is what it costs; nothing is compiled by it.
+set(filterNoMathDefinesPrefix "${CMAKE_BINARY_DIR}/stageNoMathDefines")
+add_test(NAME packaging.installWithoutMathDefines
+         COMMAND ${CMAKE_COMMAND}
+                 -D "sourceDir=${PROJECT_SOURCE_DIR}"
+                 -D "buildDir=${CMAKE_CURRENT_BINARY_DIR}/noMathDefinesBuild"
+                 -D "prefix=${filterNoMathDefinesPrefix}"
+                 -D "generator=${CMAKE_GENERATOR}"
+                 -D "makeProgram=${CMAKE_MAKE_PROGRAM}"
+                 -D "compiler=${CMAKE_CXX_COMPILER}"
+                 -D "buildType=${CMAKE_BUILD_TYPE}"
+                 -D "config=${filterInstallConfig}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/stageInstallWithoutMathDefines.cmake")
+set_tests_properties(packaging.installWithoutMathDefines PROPERTIES
+                     FIXTURES_SETUP FilterInstalledWithoutMathDefines
+                     RESOURCE_LOCK filterNoMathDefinesPrefix)
+
+filter_add_consumer_test(packaging.findPackageWithoutMathDefines find_package 1.0 OFF
+                         PREFIX "${filterNoMathDefinesPrefix}")
+set_tests_properties(packaging.findPackageWithoutMathDefines PROPERTIES
+                     FIXTURES_REQUIRED FilterInstalledWithoutMathDefines
+                     RESOURCE_LOCK filterNoMathDefinesPrefix)
+
+# The rest of the version requests, through the real find_package against the real staged package,
+# configure-only: whether a version is accepted is settled before a single object is compiled, and
+# building the same main.cpp four more times would measure nothing the two tests above do not.
+#
+# The expected verdict is handed to the consumer, which fails its own configure when it gets the
+# other one, so every case here passes on the exit status alone and there is nothing an unrelated
+# failure can satisfy. Matching CMake's diagnostic instead is the obvious alternative and is a trap:
+# measured, "requested version" appears in the could-not-find-the-package message as well, and the
+# only reason a PASS_REGULAR_EXPRESSION of it does not match an empty prefix is that CMake wraps the
+# line between "(requested" and "version 1.1)". That test would have gone green against a prefix the
+# fixture had never staged.
+function(filter_add_version_request_test case requested expectation)
+    add_test(NAME "packaging.${case}"
+             COMMAND ${CMAKE_COMMAND}
+                     -S "${CMAKE_CURRENT_SOURCE_DIR}/consumer"
+                     -B "${CMAKE_CURRENT_BINARY_DIR}/version-${case}"
+                     -G "${CMAKE_GENERATOR}"
+                     "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                     "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                     ${filterConsumerBuildType}
+                     -DCONSUME_MODE=find_package
+                     "-DFILTER_STAGED_PREFIX=${filterStagedPrefix}"
+                     "-DFILTER_VERSION_REQUEST=${requested}"
+                     "-DFILTER_VERSION_REQUEST_EXPECTATION=${expectation}")
+    set_tests_properties("packaging.${case}" PROPERTIES
+                         FIXTURES_REQUIRED FilterInstalled
+                         RESOURCE_LOCK filterStagedPrefix)
+endfunction()
+
+filter_add_version_request_test(findPackageAsZeroPointTwo 0.2 accepted)
+filter_add_version_request_test(findPackageAsItsOwnVersion 1.0.0 accepted)
+filter_add_version_request_test(findPackageRejectsANewerMinor 1.1 rejected)
+filter_add_version_request_test(findPackageRejectsTheNextMajor 2.0 rejected)
