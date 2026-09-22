@@ -184,7 +184,9 @@ namespace rtb {
             [[nodiscard]] bool isLastInputFinite() const noexcept { return lastInputFinite_; }
 
         private:
-            TransferFunction<T> tf_{};
+            // No {} on this one: TransferFunction has a default constructor of its own, which builds
+            // the identity b = {1} over a = {1}, so the braces would ask for the same thing twice.
+            TransferFunction<T> tf_;
             std::vector<T> b_{ T{ 1 } }, a_{ T{ 1 } };
             std::vector<T> s_;
             T lastOutput_{};
