@@ -719,24 +719,35 @@ namespace {
                         "a float bank is bit for bit float SosFilters, differing samples "
                             + std::to_string(differences));
         // And it really ran in float: the double bank on the same samples gives a different answer.
+        // Both banks are stepped in ONE loop, so every comparison is a sample against the sample
+        // that matches it. Run as two loops, with the double bank's output frame read after its own
+        // loop had finished, this measured every float sample against one frozen final frame and
+        // reported 0.14554973968567528 -- the signal's own excursion, not a precision difference --
+        // and a "> 0" assertion on it held whatever either bank computed.
         SosFilterBank<double> wideBank(twoSectionDesign(), channels);
+        SosFilterBank<float> narrowAgain(narrowDesign, channels);
         std::vector<double> wideFrame(channels), wideOut(channels);
         double largestGap{ 0.0 };
         for (std::size_t sample = 0; sample < goldens::noiseLength; ++sample) {
-            for (std::size_t channel = 0; channel < channels; ++channel)
-                wideFrame[channel] = static_cast<double>(static_cast<float>(channelInput(channel, sample)));
-            wideBank.processFrame(std::span<const double>(wideFrame), std::span<double>(wideOut));
-        }
-        SosFilterBank<float> narrowAgain(narrowDesign, channels);
-        for (std::size_t sample = 0; sample < goldens::noiseLength; ++sample) {
-            for (std::size_t channel = 0; channel < channels; ++channel)
+            for (std::size_t channel = 0; channel < channels; ++channel) {
                 frame[channel] = static_cast<float>(channelInput(channel, sample));
+                wideFrame[channel] = static_cast<double>(frame[channel]);
+            }
+            wideBank.processFrame(std::span<const double>(wideFrame), std::span<double>(wideOut));
             narrowAgain.processFrame(std::span<const float>(frame), std::span<float>(out));
             for (std::size_t channel = 0; channel < channels; ++channel)
                 largestGap = std::max(largestGap, std::abs(static_cast<double>(out[channel])
                                                            - wideOut[channel]));
         }
-        failed |= check(largestGap > 0.0,
+        // A band and not "> 0". The gap is the float cascade's own round-off on this two-section
+        // design over the golden noise: 3.0750702191481571e-06, the same digits on MSVC 14.44 and
+        // on GCC 11.4. Both ends were measured on a broken bank. A bank that ran the recursion in
+        // double and only stored its output as float lands at 3.7226328408745957e-09 -- one
+        // rounding rather than a whole cascade of them -- which is what the floor separates it
+        // from; a bank compared against the wrong sample lands at 0.14554973968567528, the signal's
+        // own excursion, which is what the ceiling separates it from. The measured value sits about
+        // thirty times inside each end.
+        failed |= check(largestGap > 1e-7 && largestGap < 1e-4,
                         "and the float run is not the double run relabelled, largest difference "
                             + atFullPrecision(largestGap));
 
