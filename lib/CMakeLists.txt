@@ -9,6 +9,7 @@ set(Filter_HEADERS rtb/Filter/AdaptiveLineCanceller.h
                    rtb/Filter/Designer.h
                    rtb/Filter/DirectFormFilter.h
                    rtb/Filter/Filter.h
+                   rtb/Filter/FrequencyResponse.h
                    rtb/Filter/LmsFilter.h
                    rtb/Filter/Polynomial.h
                    rtb/Filter/SosFilter.h
@@ -23,6 +24,7 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
                                    rtb/Filter/CombFilter.tpp
                                    rtb/Filter/Designer.tpp
                                    rtb/Filter/DirectFormFilter.tpp
+                                   rtb/Filter/FrequencyResponse.tpp
                                    rtb/Filter/LmsFilter.tpp
                                    rtb/Filter/Polynomial.tpp
                                    rtb/Filter/SosFilter.tpp
