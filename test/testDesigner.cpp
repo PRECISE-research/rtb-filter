@@ -382,6 +382,13 @@ namespace {
                               "the single section rejects it as well");
         failed |= checkThrows([] { return firstOrderLowPassBiquad<double>(0.0, 1000.0); }, "cutoffHz=0",
                               "and so does the first-order section");
+        // The high-pass twin carries its own validateCutoff call with its own name in the message,
+        // and nothing else in the suite reads that message: its numbers are exercised only through
+        // odd-order butterworthHighPass, which never names it.
+        failed |= checkThrows([] { return firstOrderHighPassBiquad<double>(0.0, 1000.0); },
+                              "firstOrderHighPassBiquad", "the first-order high-pass names itself");
+        failed |= checkThrows([] { return firstOrderHighPassBiquad<double>(0.0, 1000.0); }, "cutoffHz=0",
+                              "and the cutoff it refused");
         // A NaN cutoff produces a design made entirely of NaNs, which a filter turns into an output
         // that never recovers, so it has to be rejected here and not discovered downstream.
         failed |= checkThrows([] {
@@ -402,6 +409,8 @@ namespace {
                               "the message names the sample rate the limit came from");
         failed |= checkThrows([] { return lowPassBiquad<double>(500.0, 1000.0, 0.7071); }, "cutoffHz=500",
                               "the single section rejects Nyquist too");
+        failed |= checkThrows([] { return firstOrderHighPassBiquad<double>(500.0, 1000.0); },
+                              "cutoffHz=500", "and so does the first-order high-pass");
         // Just below Nyquist is legal, and the committed goldens cover 449 Hz at 1000 Hz.
         const SosParameters<double> nearNyquist(butterworthLowPass<double>(4, 499.0, 1000.0));
         failed |= check(isStable(nearNyquist), "and a cutoff just below Nyquist still designs a stable filter");
@@ -422,6 +431,8 @@ namespace {
         }, "sampleRateHz=nan", "and a NaN one");
         failed |= checkThrows([] { return firstOrderLowPassBiquad<double>(6.0, -1000.0); }, "sampleRateHz=-1000",
                               "the first-order section rejects it as well");
+        failed |= checkThrows([] { return firstOrderHighPassBiquad<double>(6.0, -1000.0); },
+                              "sampleRateHz=-1000", "and the first-order high-pass");
         // The quality factor is the third argument a caller can get wrong, and a zero one divides.
         failed |= checkThrows([] { return lowPassBiquad<double>(6.0, 1000.0, 0.0); }, "qualityFactor=0",
                               "a zero quality factor is rejected rather than dividing by zero");
