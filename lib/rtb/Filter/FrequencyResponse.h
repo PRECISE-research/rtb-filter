@@ -143,12 +143,13 @@ namespace rtb {
         // The response over a grid of `points` frequencies from minHz to maxHz inclusive.
         //
         // minHz = maxHz = 0 asks for the default band, [sampleRateHz/1e4, sampleRateHz/2]: four
-        // decades below Nyquist, which covers every design in this library at every rate it is used
-        // at, and stops AT Nyquist rather than short of it because that is where a low-pass has its
-        // zero and where a caller checking one looks -- the GAIN there is that zero, and what the
-        // PHASE there is worth is the next paragraph. Both ends are the default or neither; a zero
-        // in one argument alone is rejected as the out-of-range value it is, rather than silently
-        // meaning something different from the zero beside it.
+        // decades below the SAMPLE RATE, so 3.699 below Nyquist -- measured on a 5th-order 6 Hz
+        // design at 1000 Hz the grid runs 0.1 Hz to 500 Hz -- which covers every design in this
+        // library at every rate it is used at, and stops AT Nyquist rather than short of it because
+        // that is where a low-pass has its zero and where a caller checking one looks -- the GAIN
+        // there is that zero, and what the PHASE there is worth is the next paragraph. Both ends
+        // are the default or neither; a zero in one argument alone is rejected as the out-of-range
+        // value it is, rather than silently meaning something different from the zero beside it.
         //
         // A POINT WHOSE MAGNITUDE IS AT OR BELOW magnitudeFloor HAS NO PHASE, and phaseRad is a
         // quiet NaN there. The default band ends exactly AT Nyquist, which is exactly where every
@@ -195,8 +196,8 @@ namespace rtb {
         // whole run at once, which is one more reason a design with a deep notch in it wants
         // points. phase[0] itself is the principal value, so the whole curve is only defined up to
         // the 2*pi that arg picked at the first point; freqz's default grid starts four decades
-        // below Nyquist, where every design in this library is within a few degrees of its DC
-        // phase.
+        // below the sample rate, so 3.699 below Nyquist, where every design in this library is
+        // within a few degrees of its DC phase.
         //
         // Throws std::invalid_argument naming the value when points is below 2 (a grid of one point
         // has no spacing and no phase to unwrap along), when minHz or maxHz is not finite, when
