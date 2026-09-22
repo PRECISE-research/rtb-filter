@@ -126,6 +126,10 @@ namespace rtb {
             [[nodiscard]] Complex getResponseAt(double radiansPerSample) const;
             [[nodiscard]] double getGainAt(double radiansPerSample) const;
             [[nodiscard]] double getPhaseAt(double radiansPerSample) const;
+            // A get* that writes through three references, where the conventions would ask for upd*
+            // or for a returned struct. It is the pre-1.0 name and the pre-1.0 signature, kept so
+            // that the call sites the survey found keep compiling; freqz in FrequencyResponse.h is
+            // the shape 1.0 adds, and it returns a FrequencyResponse.
             void getBode(std::vector<double>& xValues, std::vector<double>& gain, std::vector<double>& phase) const;
             [[nodiscard]] double getSamplingFrequency() const noexcept { return samplingFrequency_; }
             void setSamplingFrequency(double samplingFrequency) noexcept { samplingFrequency_ = samplingFrequency; }
