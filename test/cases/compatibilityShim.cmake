@@ -61,15 +61,21 @@ endfunction()
 
 filter_add_warning_probe(shimWarningProbe shimWarningProbe.cpp)
 filter_add_warning_probe(renamedMemberWarningProbe renamedMemberWarningProbe.cpp)
+filter_add_warning_probe(oldEntryPointWarningProbe oldEntryPointWarningProbe.cpp)
 
 filter_add_warning_probe_test(compatibilityShim.oldSpellingWarns shimWarningProbe
                               SOURCE shimWarningProbe.cpp
                               PHRASES "rtb::Filter is now rtb::filter")
 
-# The probe target is called renamedMemberWarningProbe and not something with "deprecated" in it,
-# because the build tool prints the object path and a filter on the word the diagnostics carry would
-# match that instead.
+# The probe targets are called renamedMemberWarningProbe and oldEntryPointWarningProbe, and not
+# something with "deprecated" in them, because the build tool prints the object path and the pass
+# expression would match that instead of the diagnostic.
 filter_add_warning_probe_test(compatibilityShim.deprecatedMembersWarn
                               renamedMemberWarningProbe
                               SOURCE renamedMemberWarningProbe.cpp
                               PHRASES "use evaluateAt|use getDenominatorCoefficient|use getNumeratorCoefficient")
+
+filter_add_warning_probe_test(compatibilityShim.oldEntryPointsWarn
+                              oldEntryPointWarningProbe
+                              SOURCE oldEntryPointWarningProbe.cpp
+                              PHRASES "now returns a true Nth-order Butterworth|use rtb::filter::butterworthLowPass(2, fc, fs)|took an already pre-warped|set the cutoff with setParameters and call filter(value, timeSeconds)|pass() assumes a 1 ms time step")
