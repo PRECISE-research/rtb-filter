@@ -149,7 +149,7 @@ the filter with sinusoids at a fixed step:
 | gain at the cutoff | -9.5936 dB | -3.0103 dB | 6 Hz at 1 kHz |
 | -3 dB point | 2.7051 Hz (0.4509 x f0) | 6.0000 Hz | 6 Hz at 1 kHz |
 | -3 dB point | 97.43 Hz | 300.00 Hz | 300 Hz at 1 kHz |
-| -3 dB point | 2.5016 Hz | 5.9999 Hz | 6 Hz at 100 Hz |
+| -3 dB point | 2.5016 Hz | 6.0000 Hz | 6 Hz at 100 Hz |
 | DC group delay | 75.03 ms | 37.51 ms | 6 Hz, any rate |
 | damping ratio of the poles | 1.0 | 0.7071 | any |
 | second derivative, relative error | 3.14e-3 | 6.58e-6 | 1 Hz sine, 20 Hz cutoff at 1 kHz |

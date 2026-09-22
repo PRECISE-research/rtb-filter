@@ -150,7 +150,7 @@ library unless stated.
 | `StateSpaceFilter` gain at the cutoff, 6 Hz at 1 kHz | -9.5936 dB | -3.0103 dB | `Mode::Legacy` with `prewarp = false` |
 | `StateSpaceFilter` -3 dB point, 6 Hz at 1 kHz | 2.7051 Hz (0.4509 x f0) | 6.0000 Hz | `Mode::Legacy` |
 | `StateSpaceFilter` -3 dB point, 300 Hz at 1 kHz | 97.43 Hz | 300.00 Hz | `Mode::Legacy` |
-| `StateSpaceFilter` -3 dB point, 6 Hz at 100 Hz | 2.5016 Hz | 5.9999 Hz | `Mode::Legacy` |
+| `StateSpaceFilter` -3 dB point, 6 Hz at 100 Hz | 2.5016 Hz | 6.0000 Hz | `Mode::Legacy` |
 | `StateSpaceFilter` DC group delay at 6 Hz | 75.03 ms | 37.51 ms (= 0.2251/f0, van den Bogert et al. 2013) | `Mode::Legacy` |
 | `StateSpaceFilter` pole damping ratio | 1.0, critically damped | 0.7071, Butterworth | `Mode::Legacy` |
 | `StateSpaceFilter` step response overshoot, 8 Hz at a 1 ms step | none | 4.3 % (peak 1.04326) | `Mode::Legacy` |
