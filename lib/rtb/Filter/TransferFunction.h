@@ -59,7 +59,7 @@ namespace rtb {
         class TransferFunction {
 
         public:
-            typedef std::complex<T> Complex;
+            using Complex = std::complex<T>;
 
             TransferFunction() : samplingFrequency_(0.), numerator_({ { 1 } }), denominator_({ { 1 } }) {
                 cacheRealCoefficients();

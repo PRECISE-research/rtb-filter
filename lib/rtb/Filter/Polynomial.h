@@ -56,7 +56,7 @@ namespace rtb {
         class Polynomial {
 
         public:
-            typedef std::complex<T> Complex;
+            using Complex = std::complex<T>;
             Polynomial() = delete;
             // Explicit: a coefficient vector is not a polynomial until somebody says so, and while
             // the conversion was implicit any std::vector<double> in scope was a candidate wherever

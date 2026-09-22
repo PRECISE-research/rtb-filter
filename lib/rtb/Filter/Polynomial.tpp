@@ -128,7 +128,7 @@ namespace rtb {
         template <std::floating_point T>
         Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2) {
 
-            typedef typename Polynomial<T>::Complex Complex;
+            using Complex = typename Polynomial<T>::Complex;
 
             // One correctly sized vector, filled in the order the previous form filled it -- p1's
             // coefficient and then p2's, at each index -- so no sum is reassociated and no bit moves.
@@ -144,7 +144,7 @@ namespace rtb {
         template <std::floating_point T>
         Polynomial<T> multiply(const Polynomial<T>& p1, const Polynomial<T>& p2) {
 
-            typedef typename Polynomial<T>::Complex Complex;
+            using Complex = typename Polynomial<T>::Complex;
 
             // Direct convolution into one correctly sized vector: the product of a polynomial with
             // m coefficients and one with n has exactly m + n - 1 of them. The previous form built
