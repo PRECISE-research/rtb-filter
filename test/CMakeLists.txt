@@ -59,3 +59,10 @@ list(SORT filterTestCaseFragments)
 foreach(fragment IN LISTS filterTestCaseFragments)
     include("${fragment}")
 endforeach()
+
+# Not a suite and not a fragment: these tests assert on the installed package rather than on the
+# library's numbers, and they are registered from their own directory because they read paths -- the
+# staged prefix, the consumer project -- that belong to it.
+if(FILTER_BUILD_PACKAGING_TESTS)
+    add_subdirectory(packaging)
+endif()

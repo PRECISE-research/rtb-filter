@@ -39,6 +39,11 @@ option(FILTER_BUILD_TESTING "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
 
+# Separate from FILTER_BUILD_TESTING because these tests stage an install and configure and build
+# other projects against it, which costs more than the rest of the suite put together and needs a
+# working compiler for a second project rather than only for this one.
+option(FILTER_BUILD_PACKAGING_TESTS "Build the consumer packaging tests" ${FILTER_BUILD_TESTING})
+
 # The headers take their constants from <numbers> and no longer need _USE_MATH_DEFINES. It stays
 # on because a consumer translation unit may be reading M_PI out of the <cmath> we pull in for it,
 # and losing that is a compile error in code that never asked us for anything. The option is how a

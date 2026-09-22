@@ -12,12 +12,13 @@ configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/FilterConfig.cmake.in"
                               "${PROJECT_BINARY_DIR}/FilterConfig.cmake"
                               INSTALL_DESTINATION "${filterPackageDir}")
 
-# The version comes from project(). ARCH_INDEPENDENT because without it the generated file rejects
-# a consumer whose pointer size differs from the machine that ran the install, which is meaningless
-# for headers.
-write_basic_package_version_file("${PROJECT_BINARY_DIR}/FilterConfigVersion.cmake"
-                                 COMPATIBILITY SameMajorVersion
-                                 ARCH_INDEPENDENT)
+# Not write_basic_package_version_file: no built-in COMPATIBILITY mode accepts the 0.x requests
+# three consumers have written down, and the compatibility namespace means 1.0.0 really does satisfy
+# them. FilterConfigVersion.cmake.in says why, and test/packaging checks every request the survey
+# found against the file this configures.
+configure_file("${CMAKE_CURRENT_LIST_DIR}/FilterConfigVersion.cmake.in"
+               "${PROJECT_BINARY_DIR}/FilterConfigVersion.cmake"
+               @ONLY)
 
 install(FILES "${PROJECT_BINARY_DIR}/FilterConfig.cmake"
               "${PROJECT_BINARY_DIR}/FilterConfigVersion.cmake"
