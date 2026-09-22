@@ -85,15 +85,16 @@ consumer that re-exports the lot.
 
 ## Which filter should I use?
 
-Latency is the DC group delay of a causal design, from `butterworthDcGroupDelay`; the offline and
-adaptive entries have no fixed lag of that kind. `doc/real-time.md` carries the full table and
+Latency is the group delay a causal design costs in its passband — at DC for a low-pass, from
+`butterworthDcGroupDelay`, and read off `freqz` for the band-pass. The offline and adaptive entries
+have no fixed lag of that kind. `doc/real-time.md` carries the full table and
 `doc/choosing-a-filter.md` the reasoning.
 
 | task | call | latency |
 |---|---|---|
 | Markers, joint angles, ground reaction, live | `butterworthLowPass<double>(2, 6.0, fs)` into `SosFilter` | 37.5 ms at 6 Hz |
 | Markers or joint angles, recorded, no lag wanted | `butterworthZeroLagLowPass<double>(4, 6.0, fs)` into `SosFilter::filtfilt` | none |
-| Raw EMG band-pass, 20 to 450 Hz | `butterworthBandPass<double>(2, 20.0, 450.0, fs)` | 12.1 ms at the 20 Hz edge, 0.9 ms at 100 Hz |
+| Raw EMG band-pass, 20 to 450 Hz | `butterworthBandPass<double>(2, 20.0, 450.0, fs)` | at 2 kHz: 12.1 ms at the 20 Hz edge, 0.9 ms at 100 Hz |
 | EMG envelope: band-pass, rectify, low-pass | `butterworthLowPass<double>(2, 6.0, fs)` on the rectified signal | 37.5 ms at 6 Hz |
 | Mains and its harmonics, `fs/f0` a whole number | `CombFilter` | delay-line dependent |
 | Mains and its harmonics, `fs/f0` not a whole number | `harmonicNotchBank<double>(50.0, 30.0, fs, 5)` | notch-width dependent |
