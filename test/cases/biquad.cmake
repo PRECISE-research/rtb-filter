@@ -6,4 +6,5 @@ filter_add_test_suite(testBiquad
             steadyStateInitMatchesScipyZi
             processMatchesSampleLoop
             responseMatchesScipyGrid
-            floatAgreesWithDouble)
+            floatAgreesWithDouble
+            setCoefficientsKeepsTheState)

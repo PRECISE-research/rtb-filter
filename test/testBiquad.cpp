@@ -384,6 +384,66 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // setCoefficients exists as something other than "build a new Biquad" only because it leaves
+    // the state alone, and the header promises exactly that. Nothing else in the tree exercises the
+    // promise: testInstantiation calls it on a default-constructed object whose state is already
+    // zero and then resets it anyway, and SosFilter calls it on freshly built sections, so a
+    // setCoefficients that zeroed s1_ and s2_ passed the whole suite.
+    //
+    // The oracle is the difference equation at the top of Biquad.h, written out here against the
+    // NEW coefficients and the state the OLD design left behind: y = b0*x + s1. That is what
+    // "continuous in the state" means, and it is a statement a reader can check against the header
+    // rather than against this library's own output.
+    int runSetCoefficientsKeepsTheState() {
+        bool failed{ false };
+        const std::vector<std::size_t> indices(singleSectionFilterCases());
+        if (indices.size() < 2)
+            return check(false, "there are two single-section goldens to change between") ? 1 : 0;
+
+        // The order-2 design goes FIRST, because a first-order section has b2 = a2 = 0 and so keeps
+        // s2 at zero for ever: starting from that one, half the assertion below would be zero
+        // against zero and could not tell a preserved state from a cleared one.
+        const goldens::SosFilterCase& first = goldens::sosFilterCases[indices.back()];
+        const goldens::SosFilterCase& second = goldens::sosFilterCases[indices.front()];
+        const BiquadCoefficients<double> before(sectionFromGolden<double>(first.sections, 0));
+        const BiquadCoefficients<double> after(sectionFromGolden<double>(second.sections, 0));
+
+        Biquad<double> biquad(before);
+        for (std::size_t i = 0; i < 64; ++i)
+            biquad.filter(goldens::noiseInput[i]);
+        const double state1 = biquad.getState1();
+        const double state2 = biquad.getState2();
+        // Without this the case would still pass on a setCoefficients that zeroed the state, because
+        // zero equals zero.
+        failed |= check(state1 != 0.0 && state2 != 0.0,
+                        "the state is away from rest before the design changes, s1=" + atFullPrecision(state1)
+                            + " s2=" + atFullPrecision(state2));
+
+        biquad.setCoefficients(after);
+        failed |= check(biquad.getState1() == state1 && biquad.getState2() == state2,
+                        "setCoefficients leaves both state words exactly where they were, s1="
+                            + atFullPrecision(biquad.getState1()) + " s2="
+                            + atFullPrecision(biquad.getState2()));
+        failed |= check(biquad.getCoefficients().a1 == after.a1 && after.a1 != before.a1,
+                        "and the design really did change, a1 " + atFullPrecision(before.a1) + " -> "
+                            + atFullPrecision(biquad.getCoefficients().a1));
+
+        const double x = goldens::noiseInput[64];
+        const double expected = after.b0 * x + state1;
+        const double got = biquad.filter(x);
+        failed |= check(got == expected,
+                        "and the first sample after the change is b0*x + s1 with the OLD s1, got "
+                            + atFullPrecision(got) + " want " + atFullPrecision(expected));
+        // The jump a reset would have caused, so that the equality above is known to be worth
+        // something: same sample, same new design, state thrown away.
+        Biquad<double> reset(after);
+        const double afterReset = reset.filter(x);
+        failed |= check(std::abs(got - afterReset) > 1e-3,
+                        "and resetting instead would have moved that sample by "
+                            + atFullPrecision(std::abs(got - afterReset)));
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -397,6 +457,7 @@ namespace {
         { "processMatchesSampleLoop", &runProcessMatchesSampleLoop },
         { "responseMatchesScipyGrid", &runResponseMatchesScipyGrid },
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
+        { "setCoefficientsKeepsTheState", &runSetCoefficientsKeepsTheState },
     };
 
     int usage(const char* program) {
