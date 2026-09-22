@@ -202,14 +202,22 @@ endfunction()
 
 # find_package, with a version argument, because that is how every surveyed consumer writes it and
 # because a version argument is what makes the package's own version file part of the test.
-filter_add_consumer_test(packaging.findPackage find_package 1.0 ON)
+#
+# The expectation is the option's own value and not the literal ON, because these two measure the
+# install staged from THIS build, which honours FILTER_DEFINE_USE_MATH_DEFINES. Hard-coded ON, they
+# failed the whole suite when a packager turned the documented option off: the installed target then
+# carries no INTERFACE_COMPILE_DEFINITIONS and main.cpp's assertion is the opposite of the truth.
+# The embedded cases below hand the option down to the child build instead, so there the literal is
+# the value.
+filter_add_consumer_test(packaging.findPackage find_package 1.0 ${FILTER_DEFINE_USE_MATH_DEFINES})
 set_tests_properties(packaging.findPackage PROPERTIES
                      FIXTURES_REQUIRED FilterInstalled
                      RESOURCE_LOCK filterStagedPrefix)
 
 # 0.1 is what three biospine packages have written down. It goes through the whole of find_package
 # rather than through checkPackageVersion.cmake, which only reads the version file's variables.
-filter_add_consumer_test(packaging.findPackageAsZeroPointOne find_package 0.1 ON)
+filter_add_consumer_test(packaging.findPackageAsZeroPointOne find_package 0.1
+                         ${FILTER_DEFINE_USE_MATH_DEFINES})
 set_tests_properties(packaging.findPackageAsZeroPointOne PROPERTIES
                      FIXTURES_REQUIRED FilterInstalled
                      RESOURCE_LOCK filterStagedPrefix)
