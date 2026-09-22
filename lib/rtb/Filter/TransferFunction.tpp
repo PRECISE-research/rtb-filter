@@ -313,7 +313,7 @@ namespace rtb {
             // evaluated both polynomials and built the point on the circle twice.
             const std::size_t pointCount{ static_cast<std::size_t>(std::ceil(samplingFrequency_ / 2.)) };
             for (std::size_t i{ 1 }; i < pointCount; ++i) {
-                double w{ 2 * std::numbers::pi / samplingFrequency_ * i };
+                double w{ 2 * std::numbers::pi / samplingFrequency_ * static_cast<double>(i) };
                 const Complex response{ getResponseAt(w) };
                 xValues.push_back(static_cast<double>(i));
                 gain.push_back(decibels(response));
