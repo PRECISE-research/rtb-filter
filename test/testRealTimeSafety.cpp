@@ -28,12 +28,17 @@
 //
 // The metric is load-independent: it is the same number on a busy machine and on an idle one, and
 // the same on both compilers. That is what makes it a gate rather than a benchmark.
+//
+// Every class in lib/rtb/Filter with a sample loop is counted here, and a class added to the
+// library is added here in the same commit: a hot method that is not in one of the counted windows
+// below has no allocation coverage at all, and nothing else in the suite would notice.
 
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <new>
 #include <span>
 #include <string>
@@ -45,11 +50,15 @@
 #include <malloc.h>
 #endif
 
+#include "rtb/Filter/AdaptiveLineCanceller.h"
 #include "rtb/Filter/Biquad.h"
+#include "rtb/Filter/CombFilter.h"
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/DirectFormFilter.h"
+#include "rtb/Filter/LmsFilter.h"
 #include "rtb/Filter/Polynomial.h"
 #include "rtb/Filter/SosFilter.h"
+#include "rtb/Filter/SosFilterBank.h"
 #include "rtb/Filter/StateSpaceFilter.h"
 #include "rtb/Filter/TransferFunction.h"
 #include "rtb/Filter/Types.h"
@@ -186,6 +195,10 @@ namespace {
     constexpr std::size_t callCount = 100000;
     constexpr std::size_t inputPeriod = 1000;
 
+    // The totals each case prints are calls into the library made inside its counted window,
+    // observers included, so a reader can count the calls in the loops and get the same number. A
+    // case whose loops change and whose total does not is one of the two that is wrong.
+
     // A 20-tap moving average, which is the FIR case: no feedback at all, so its denominator is a
     // single coefficient and its state buffer is the longer of the two.
     [[nodiscard]] TransferFunction<double> movingAverage(std::size_t taps) {
@@ -202,6 +215,31 @@ namespace {
                                   / static_cast<double>(inputPeriod));
         return samples;
     }
+
+    // The same period with a NaN and both infinities dropped into it. Holding a non-finite sample
+    // is a documented branch of every sample loop in the library, it is reached by the caller's
+    // DATA rather than by its set-up, and it is exactly where a std::string diagnostic or a scratch
+    // buffer gets added by somebody who has forgotten that the loop is allocation-free. So it is
+    // inside the counted windows below and not only in the behaviour suites.
+    [[nodiscard]] std::vector<double> makeNonFiniteInput() {
+        std::vector<double> samples(makeInput());
+        samples[3] = std::numeric_limits<double>::quiet_NaN();
+        samples[17] = std::numeric_limits<double>::infinity();
+        samples[29] = -std::numeric_limits<double>::infinity();
+        return samples;
+    }
+
+    // A thousand calls and not a hundred thousand: the hold is a test and a return, so it either
+    // allocates on the first call or never, and what this window is for is reaching the branch at
+    // all through every entry point.
+    constexpr std::size_t nonFiniteCallCount = 1000;
+
+    // Biquad is the one class whose sample loop does NOT check its input -- the raw atom carries no
+    // flag and holds nothing, which is its contract -- so a NaN through it comes back as a NaN and
+    // stays in its state. The call still has to be made and its result still has to be used, or the
+    // loop is dead code; what must not happen is one NaN turning the checksum into a NaN and hiding
+    // every other class's contribution to it.
+    [[nodiscard]] double finiteOrOne(double value) noexcept { return std::isfinite(value) ? value : 1.0; }
 
     // Prints one line. Everything iostream allocates lazily -- its buffer, its locale -- is
     // allocated the first time it is written to, so the counted region must never be the first
@@ -257,13 +295,87 @@ namespace {
     static_assert(noexcept(std::declval<const DirectFormFilter<double>&>().isLastInputFinite()));
     static_assert(!noexcept(std::declval<DirectFormFilter<double>&>().setTransferFunction(
         std::declval<const TransferFunction<double>&>())));
+    // The bank is the cascade across many channels and has its own sample loop, its own state
+    // layout and its own per-channel reset, so none of SosFilter's assertions above says anything
+    // about it.
+    static_assert(noexcept(std::declval<SosFilterBank<double>&>().processFrame(std::span<const double>(),
+                                                                              std::span<double>())));
+    static_assert(noexcept(std::declval<SosFilterBank<double>&>().filter(0, 1.0)));
+    static_assert(noexcept(std::declval<SosFilterBank<double>&>().resetState()));
+    static_assert(noexcept(std::declval<SosFilterBank<double>&>().resetState(std::span<const double>())));
+    static_assert(noexcept(std::declval<const SosFilterBank<double>&>().isLastInputFinite(0)));
+    static_assert(noexcept(std::declval<const SosFilterBank<double>&>().getState1(0, 0)));
+    static_assert(noexcept(std::declval<const SosFilterBank<double>&>().getState2(0, 0)));
+    static_assert(noexcept(std::declval<const SosFilterBank<double>&>().getChannelCount()));
+    static_assert(!noexcept(std::declval<SosFilterBank<double>&>().setParameters(
+        std::declval<const SosParameters<double>&>())));
+    static_assert(!noexcept(std::declval<SosFilterBank<double>&>().setChannelCount(1)));
+    static_assert(noexcept(std::declval<CombFilter<double>&>().filter(1.0)));
+    static_assert(noexcept(std::declval<CombFilter<double>&>().process(std::span<const double>(),
+                                                                      std::span<double>())));
+    static_assert(noexcept(std::declval<CombFilter<double>&>().process(std::span<double>())));
+    static_assert(noexcept(std::declval<CombFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<CombFilter<double>&>().resetState(1.0)));
+    static_assert(noexcept(std::declval<const CombFilter<double>&>().getResponseAt(0.0)));
+    static_assert(noexcept(std::declval<const CombFilter<double>&>().getPoleRadius()));
+    static_assert(noexcept(std::declval<const CombFilter<double>&>().getNotchBandwidthHz()));
+    static_assert(noexcept(std::declval<const CombFilter<double>&>().isLastInputFinite()));
+    static_assert(!noexcept(std::declval<CombFilter<double>&>().setParameters(
+        std::declval<const CombFilter<double>::Parameters&>())));
+    static_assert(noexcept(std::declval<LmsFilter<double>&>().filter(1.0, 1.0)));
+    static_assert(noexcept(std::declval<LmsFilter<double>&>().process(std::span<const double>(),
+                                                                     std::span<const double>(),
+                                                                     std::span<double>())));
+    static_assert(noexcept(std::declval<LmsFilter<double>&>().resetState()));
+    static_assert(noexcept(std::declval<const LmsFilter<double>&>().getEstimate()));
+    static_assert(noexcept(std::declval<const LmsFilter<double>&>().getWeights()));
+    static_assert(noexcept(std::declval<const LmsFilter<double>&>().getReferencePower()));
+    static_assert(noexcept(std::declval<const LmsFilter<double>&>().isLastInputFinite()));
+    static_assert(!noexcept(std::declval<LmsFilter<double>&>().setParameters(
+        std::declval<const LmsFilter<double>::Parameters&>())));
+    // setWeights is a warm start and not an observer: it rejects a wrong size and a non-finite
+    // weight, so it belongs with set-up and must NOT be noexcept.
+    static_assert(!noexcept(std::declval<LmsFilter<double>&>().setWeights(std::span<const double>())));
+    static_assert(noexcept(std::declval<AdaptiveLineCanceller<double>&>().filter(1.0)));
+    static_assert(noexcept(std::declval<AdaptiveLineCanceller<double>&>().process(std::span<const double>(),
+                                                                                 std::span<double>())));
+    static_assert(noexcept(std::declval<AdaptiveLineCanceller<double>&>().process(std::span<double>())));
+    static_assert(noexcept(std::declval<AdaptiveLineCanceller<double>&>().resetState()));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().getInterferenceEstimate()));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().getWeights()));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().getHarmonicAmplitude(1)));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().getHarmonicPhase(1)));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().getPhase()));
+    static_assert(noexcept(std::declval<const AdaptiveLineCanceller<double>&>().isLastInputFinite()));
+    static_assert(!noexcept(std::declval<AdaptiveLineCanceller<double>&>().setParameters(
+        std::declval<const AdaptiveLineCanceller<double>::Parameters&>())));
     static_assert(noexcept(std::declval<StateSpaceFilter<double>&>().resetState()));
     static_assert(noexcept(std::declval<StateSpaceFilter<double>&>().resetState(1.0, 1.0, 1.0, 1.0)));
     static_assert(noexcept(std::declval<const StateSpaceFilter<double>&>().getFilteredSecondDerivative()));
+    static_assert(noexcept(std::declval<const StateSpaceFilter<double>&>().getLastTime()));
+    static_assert(noexcept(std::declval<const StateSpaceFilter<double>&>().isInitialised()));
+    // StateSpaceFilter is the one documented exception to "the sample loop is noexcept", and the
+    // exception is asserted rather than left to a reader: TimestampPolicy::Throw makes a backwards
+    // timestamp a std::invalid_argument, and a pre-warped step at or past the half-period limit is
+    // one too. Both are conditions a caller's DATA can produce, so they are throws by the contract,
+    // and marking these noexcept would turn either into std::terminate. They allocate nothing all
+    // the same, which is what the counting case below measures.
+    static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().filter(1.0, 1.0)));
+    static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().filterTimeStep(1.0, 0.001)));
+    static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().process(std::span<const double>(),
+                                                                             std::span<double>(), 0.001)));
+    static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().process(std::span<const double>(),
+                                                                             std::span<const double>(),
+                                                                             std::span<double>())));
     static_assert(!noexcept(std::declval<StateSpaceFilter<double>&>().setParameters(
         std::declval<const StateSpaceFilter<double>::Parameters&>())));
     static_assert(std::is_trivially_copyable_v<StateSpaceFilter<double>>
                   && std::is_trivially_copyable_v<StateSpaceFilter<float>>);
+    // The reason StateSpaceFilter's set-up allocates nothing, stated as a number rather than as a
+    // belief: everything it holds is in the object. Parameters, a seven-double coefficient cache,
+    // three more doubles, four values of the sample type and three flags -- 144 bytes for double
+    // and 128 for float. A member that started living on the heap would move these.
+    static_assert(sizeof(StateSpaceFilter<double>) == 144 && sizeof(StateSpaceFilter<float>) == 128);
     static_assert(std::is_trivially_copyable_v<Biquad<double>> && std::is_trivially_copyable_v<Biquad<float>>);
     static_assert(sizeof(Biquad<double>) == 56 && sizeof(Biquad<float>) == 28);
 
@@ -293,6 +405,7 @@ namespace {
         SosFilter<double> cascade(lowPassDesign(4));
         SosFilter<double> blockwise(lowPassDesign(4));
         const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
 
         // The caller owns the output buffer, which is the whole point of the block API: it is the
         // form that can be used from a thread that must not touch the heap. Allocated here, before
@@ -307,9 +420,13 @@ namespace {
         }
         blockwise.process(std::span<const double>(block), std::span<double>(output));
         blockwise.process(std::span<double>(block));
+        biquad.process(std::span<const double>(block), std::span<double>(output));
         cascade.resetState();
         cascade.resetState(1.0);
+        biquad.resetState();
+        biquad.resetState(1.0);
         static_cast<void>(cascade.getResponseAt(0.1));
+        static_cast<void>(biquad.getResponseAt(0.1));
         warmUp("a Biquad and two four-section SosFilters");
 
         const std::size_t allocationsBefore = allocationCount;
@@ -327,30 +444,58 @@ namespace {
         }
         // The rest of the noexcept surface, counted in the same window: an allocation in the
         // in-place block form, in either reset or in getResponseAt is exactly as fatal on a control
-        // thread as one in filter(), and none of them is reached by the two loops above.
+        // thread as one in filter(), and none of them is reached by the two loops above. The atom's
+        // own block form and its two resets are here too -- Biquad is a separate class with a
+        // separate body, and nothing the cascade does says anything about it.
         for (std::size_t i = 0; i < callCount; ++i) {
             block[i % blockSize] = input[i % inputPeriod];
             blockwise.process(std::span<double>(block));
             sum += block[0];
+            biquad.process(std::span<const double>(block), std::span<double>(output));
+            sum += output[0];
             cascade.resetState();
             cascade.resetState(input[i % inputPeriod]);
+            biquad.resetState();
+            biquad.resetState(input[i % inputPeriod]);
             sum += cascade.getResponseAt(0.01 * static_cast<double>(i % 100)).real();
+            sum += biquad.getResponseAt(0.01 * static_cast<double>(i % 100)).real();
         }
+        // The hold branch, in the same window and last, because a NaN through the unchecking atom
+        // stays in the atom's state. The cascade returns its last valid output and leaves its own
+        // state alone, so its contribution to the checksum stays finite.
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            const double x = ragged[i % inputPeriod];
+            sum += finiteOrOne(biquad.filter(x));
+            sum += cascade.filter(x);
+            block[i % blockSize] = x;
+            blockwise.process(std::span<const double>(block), std::span<double>(output));
+            sum += output[0];
+            blockwise.process(std::span<double>(block));
+            sum += block[0];
+        }
+        // The last sample of the window is a NaN on purpose, so that the flag below says the hold
+        // was reached rather than that the window happened to end on a clean sample.
+        sum += cascade.filter(std::numeric_limits<double>::quiet_NaN());
         const std::size_t allocations = allocationCount - allocationsBefore;
         const std::size_t deallocations = deallocationCount - deallocationsBefore;
 
-        std::cout << "\t" << callCount << " calls each of Biquad::filter, SosFilter::filter, both "
-                  << "SosFilter::process overloads over " << blockSize
-                  << "-sample blocks, both resetState overloads and getResponseAt, checksum "
-                  << atFullPrecision(sum) << std::endl;
+        std::cout << "\t" << callCount << " calls each of Biquad::filter and ::process, "
+                  << "SosFilter::filter, both SosFilter::process overloads over " << blockSize
+                  << "-sample blocks, both classes' resetState overloads and both getResponseAt, "
+                  << "then " << nonFiniteCallCount << " more through the sample and block forms on "
+                  << "an input carrying a NaN and both infinities, checksum " << atFullPrecision(sum)
+                  << std::endl;
         failed |= check(allocations == 0,
-                        "Biquad::filter, SosFilter::filter, both process overloads, both resetState "
-                        "overloads and getResponseAt allocate nothing across "
-                            + std::to_string(7 * callCount) + " calls, measured "
-                            + std::to_string(allocations));
+                        "Biquad and SosFilter, their filter, process, resetState and getResponseAt "
+                        "entry points, allocate nothing across "
+                            + std::to_string(11 * callCount + 4 * nonFiniteCallCount + 1)
+                            + " calls, finite and not, measured " + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and free nothing either, measured " + std::to_string(deallocations));
-        failed |= check(cascade.isLastInputFinite(), "and the cascade saw only finite samples");
+        failed |= check(!cascade.isLastInputFinite(),
+                        "and the cascade held the non-finite sample it was last handed");
+        failed |= check(std::isfinite(cascade.filter(input[0])) && cascade.isLastInputFinite(),
+                        "and is filtering again on the next good one");
         return failed ? 1 : 0;
     }
 
@@ -361,6 +506,7 @@ namespace {
         DirectFormFilter<double> sixthOrder(SosFilter<double>(lowPassDesign(3)).toTransferFunction());
         DirectFormFilter<double> fir(movingAverage(20));
         const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
 
         // A few calls before the counter is read, so that anything allocated on the first call
         // rather than in the constructor is allocated outside the measurement and the measurement
@@ -370,6 +516,8 @@ namespace {
             sixthOrder.filter(input[i]);
             fir.filter(input[i]);
         }
+        fir.resetState();
+        fir.resetState(1.0);
         warmUp("three DirectFormFilter<double> designs");
 
         // The block forms go through the same counter as the sample loop: they are what a caller
@@ -391,21 +539,50 @@ namespace {
             secondOrder.process(std::span<const double>(block), std::span<double>(blockOut));
             sixthOrder.process(std::span<double>(block));
             sum += blockOut[0] + block[0];
+            // Both resets, on the longest state vector of the three, because the steady-state one
+            // walks the coefficient arrays backwards and is the overload with somewhere to put a
+            // temporary.
+            fir.resetState();
+            fir.resetState(x);
+            sum += fir.getState().front();
         }
+        // The hold branch through all three designs and both block forms. Every one of them
+        // returns its last valid output and leaves its state alone, so the checksum stays finite
+        // and a filter that started building a message here would show up in the count.
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            const double x = ragged[i % inputPeriod];
+            sum += secondOrder.filter(x);
+            sum += sixthOrder.filter(x);
+            sum += fir.filter(x);
+            block[i % directFormBlockSize] = x;
+            secondOrder.process(std::span<const double>(block), std::span<double>(blockOut));
+            sixthOrder.process(std::span<double>(block));
+            sum += blockOut[0] + block[0];
+        }
+        sum += fir.filter(std::numeric_limits<double>::quiet_NaN());
         const std::size_t allocations = allocationCount - allocationsBefore;
         const std::size_t deallocations = deallocationCount - deallocationsBefore;
 
         // sum is printed so that the calls cannot be optimised away as dead: without a use of the
         // result, a compiler that can see through filter() is free to delete the loop, and the
         // test would then measure nothing and pass.
-        std::cout << "\t" << 3 * callCount << " DirectFormFilter<double>::filter calls and "
+        std::cout << "\t" << 3 * callCount << " DirectFormFilter<double>::filter calls, "
                   << 2 * callCount << " process calls over " << directFormBlockSize
-                  << "-sample blocks, checksum " << atFullPrecision(sum) << std::endl;
+                  << "-sample blocks and " << 2 * callCount << " resets, then "
+                  << nonFiniteCallCount << " more through the sample and block forms on an input "
+                  << "carrying a NaN and both infinities, checksum " << atFullPrecision(sum)
+                  << std::endl;
         failed |= check(allocations == 0,
-                        "DirectFormFilter<double>::filter and both process overloads allocate nothing across "
-                            + std::to_string(5 * callCount) + " calls, measured " + std::to_string(allocations));
+                        "DirectFormFilter<double>::filter, both process overloads and both resetState "
+                        "overloads allocate nothing across "
+                            + std::to_string(8 * callCount + 5 * nonFiniteCallCount + 1)
+                            + " calls, finite and not, measured " + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and frees nothing either, measured " + std::to_string(deallocations));
+        failed |= check(!fir.isLastInputFinite(),
+                        "and the FIR held the non-finite sample it was last handed");
+        failed |= check(std::isfinite(fir.filter(input[0])) && fir.isLastInputFinite(),
+                        "and is filtering again on the next good one");
         return failed ? 1 : 0;
     }
 
@@ -432,14 +609,25 @@ namespace {
         // counted rather than assumed: it is the one hot path in this class that reaches code which
         // builds a std::string when it rejects its argument.
         StateSpaceFilter<double> perSampleCutoff(parameters);
+        StateSpaceFilter<double> blockwise(parameters);
         const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
+
+        // The caller's buffers for the two block forms, allocated before the counter is read. The
+        // timestamps are relative and start at zero: an epoch-sized double loses the step to
+        // round-off, which is the reason filterTimeStep exists, and this case is about the heap.
+        constexpr std::size_t blockSize = 64;
+        std::vector<double> block(blockSize, 0.0);
+        std::vector<double> blockOut(blockSize, 0.0);
+        std::vector<double> blockTimes(blockSize, 0.0);
 
         for (std::size_t i = 0; i < 16; ++i) {
             filter.filter(input[i], static_cast<double>(i) / sampleRateHz);
             byTimeStep.filterTimeStep(input[i], 1.0 / sampleRateHz);
             perSampleCutoff.filter(input[i], static_cast<double>(i) / sampleRateHz, cutoffHz);
         }
-        warmUp("three StateSpaceFilter<double> instances");
+        blockwise.process(std::span<const double>(block), std::span<double>(blockOut), 1.0 / sampleRateHz);
+        warmUp("four StateSpaceFilter<double> instances");
 
         const std::size_t allocationsBefore = allocationCount;
         const std::size_t deallocationsBefore = deallocationCount;
@@ -454,18 +642,71 @@ namespace {
                                           cutoffHz + static_cast<double>(i % 4));
             sum += filter.getFilteredFirstDerivative() + filter.getFilteredSecondDerivative();
         }
+        // The block forms and both resets, in the same window. A block API that allocated a scratch
+        // buffer per call would still pass every numeric case and still be unusable from a control
+        // thread, and the four-argument reset is what a caller restoring a saved state calls
+        // between blocks.
+        for (std::size_t i = 0; i < callCount; ++i) {
+            block[i % blockSize] = input[i % inputPeriod];
+            blockwise.process(std::span<const double>(block), std::span<double>(blockOut),
+                              1.0 / sampleRateHz);
+            sum += blockOut[0];
+            const double blockStartSeconds = blockwise.getLastTime();
+            for (std::size_t k = 0; k < blockSize; ++k)
+                blockTimes[k] = blockStartSeconds + static_cast<double>(k + 1) / sampleRateHz;
+            blockwise.process(std::span<const double>(block), std::span<const double>(blockTimes),
+                              std::span<double>(blockOut));
+            sum += blockOut[blockSize - 1];
+            blockwise.resetState();
+            blockwise.resetState(blockStartSeconds, input[i % inputPeriod], 0.0, 0.0);
+            sum += blockwise.getFilteredValue();
+        }
+        // The awkward cases this class documents, all of them produced by a caller's DATA and none
+        // of them by its set-up: a NaN and an infinity, which are held; a timestamp that goes
+        // backwards, which under the default Reset policy starts the filter again from that
+        // sample; and the gap that the next forward timestamp then makes, which is past the
+        // pre-warp limit and reseeds as well. TimestampPolicy::Throw is the branch deliberately
+        // left out: it builds the message it throws, so it allocates by construction, and a caller
+        // who chooses it has chosen to leave the real-time contract.
+        const double windowStartSeconds = static_cast<double>(16 + callCount) / sampleRateHz;
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            const double x = ragged[i % inputPeriod];
+            const double t = windowStartSeconds + static_cast<double>(i) / sampleRateHz;
+            sum += filter.filter(x, t);
+            // Every fifth sample arrives a whole second behind the one in front of it.
+            sum += filter.filter(x, (i % 5 == 0) ? t - 1.0 : t);
+            // And every seventh step is negative, which is the same policy through the other entry
+            // point.
+            sum += byTimeStep.filterTimeStep(x, (i % 7 == 0) ? -1.0 / sampleRateHz : 1.0 / sampleRateHz);
+        }
+        // Two deliberate last calls, so that the flags below say the branches were reached rather
+        // than that the window happened to end on a clean sample in order: a timestamp a whole
+        // second behind, which reseeds the filter there, and then a NaN, which is held and leaves
+        // the reseeded state exactly as it was.
+        const double backwardsSeconds = windowStartSeconds - 1.0;
+        sum += filter.filter(input[0], backwardsSeconds);
+        sum += filter.filter(std::numeric_limits<double>::quiet_NaN(), backwardsSeconds);
         const std::size_t allocations = allocationCount - allocationsBefore;
         const std::size_t deallocations = deallocationCount - deallocationsBefore;
 
-        std::cout << "\t" << 3 * callCount << " StateSpaceFilter<double> calls, checksum "
+        std::cout << "\t" << 3 * callCount << " StateSpaceFilter<double> sample calls and "
+                  << 2 * callCount << " block calls over " << blockSize << "-sample blocks, then "
+                  << 3 * nonFiniteCallCount + 2 << " calls on non-finite samples, backwards "
+                  << "timestamps and negative steps under the default Reset policy, checksum "
                   << atFullPrecision(sum) << std::endl;
         failed |= check(allocations == 0,
-                        "StateSpaceFilter<double>::filter, filterTimeStep and the per-sample-cutoff "
-                        "overload allocate nothing across "
-                            + std::to_string(3 * callCount) + " calls, measured "
-                            + std::to_string(allocations));
+                        "StateSpaceFilter<double>::filter, filterTimeStep, the per-sample-cutoff "
+                        "overload, both process overloads and both resetState overloads allocate "
+                        "nothing across "
+                            + std::to_string(11 * callCount + 3 * nonFiniteCallCount + 2)
+                            + " calls, clean and awkward, measured " + std::to_string(allocations));
         failed |= check(deallocations == 0,
                         "and free nothing either, measured " + std::to_string(deallocations));
+        failed |= check(!filter.isLastInputFinite(),
+                        "and it held the non-finite sample it was last handed");
+        failed |= check(filter.wasLastSampleSeeded() && filter.getLastTime() == backwardsSeconds,
+                        "and the timestamp that went backwards reseeded it there, which is what "
+                        "the default Reset policy says");
         return failed ? 1 : 0;
     }
 
@@ -474,6 +715,271 @@ namespace {
 #elif defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+
+    // 256 electrodes is the array size the bank was shaped for, and it is the count at which a
+    // per-call scratch buffer would be least visible in a timing but most fatal in a callback.
+    constexpr std::size_t bankChannelCount = 256;
+
+    int runFilterBankDoesNotAllocate() {
+        bool failed{ false };
+
+        SosFilterBank<double> bank(lowPassDesign(2), bankChannelCount);
+        const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
+
+        // The acquisition thread owns the frames; the bank is handed them. Both are allocated here,
+        // before the counter is read, which is what a caller would do too.
+        std::vector<double> frame(bankChannelCount, 0.0);
+        std::vector<double> frameOut(bankChannelCount, 0.0);
+        std::vector<double> steadyPerChannel(bankChannelCount, 0.0);
+        for (std::size_t channel = 0; channel < bankChannelCount; ++channel)
+            steadyPerChannel[channel] = input[channel % inputPeriod];
+
+        bank.processFrame(std::span<const double>(frame), std::span<double>(frameOut));
+        static_cast<void>(bank.filter(0, input[0]));
+        bank.resetState();
+        bank.resetState(std::span<const double>(steadyPerChannel));
+        warmUp("a 256-channel SosFilterBank<double> over two sections");
+
+        const std::size_t allocationsBefore = allocationCount;
+        const std::size_t deallocationsBefore = deallocationCount;
+        double sum{ 0.0 };
+        for (std::size_t i = 0; i < callCount; ++i) {
+            frame[i % bankChannelCount] = input[i % inputPeriod];
+            bank.processFrame(std::span<const double>(frame), std::span<double>(frameOut));
+            sum += frameOut[0] + frameOut[bankChannelCount - 1];
+        }
+        for (std::size_t i = 0; i < callCount; ++i) {
+            sum += bank.filter(i % bankChannelCount, input[i % inputPeriod]);
+            sum += bank.getState1(1, i % bankChannelCount) + bank.getState2(1, i % bankChannelCount);
+        }
+        // Both resets, counted. resetState(span) is the one entry point here whose work grows with
+        // the channel count, so it is the obvious place for a scratch vector to appear, and a bank
+        // is reset between trials by the same thread that filters.
+        for (std::size_t i = 0; i < callCount; ++i) {
+            bank.resetState();
+            bank.resetState(std::span<const double>(steadyPerChannel));
+            sum += bank.getState1(0, i % bankChannelCount);
+        }
+        // The hold branch, which the bank tracks per channel: a whole frame of ragged samples, so
+        // every channel's flag is exercised, and then the single-channel entry point on channel 0.
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            for (std::size_t channel = 0; channel < bankChannelCount; ++channel)
+                frame[channel] = ragged[(i + channel) % inputPeriod];
+            bank.processFrame(std::span<const double>(frame), std::span<double>(frameOut));
+            sum += frameOut[0] + frameOut[bankChannelCount - 1];
+            sum += bank.filter(0, ragged[i % inputPeriod]);
+        }
+        sum += bank.filter(0, std::numeric_limits<double>::quiet_NaN());
+        const std::size_t allocations = allocationCount - allocationsBefore;
+        const std::size_t deallocations = deallocationCount - deallocationsBefore;
+
+        std::cout << "\t" << callCount << " calls each of SosFilterBank<double>::processFrame over "
+                  << bankChannelCount << " channels, ::filter(channel, x) and both resetState "
+                  << "overloads, then " << nonFiniteCallCount << " frames and single-channel calls "
+                  << "carrying a NaN and both infinities, checksum " << atFullPrecision(sum)
+                  << std::endl;
+        failed |= check(allocations == 0,
+                        "SosFilterBank<double>::processFrame, filter, both resetState overloads and "
+                        "the state observers allocate nothing across "
+                            + std::to_string(7 * callCount + 2 * nonFiniteCallCount + 1)
+                            + " calls, finite and not, measured " + std::to_string(allocations));
+        failed |= check(deallocations == 0,
+                        "and free nothing either, measured " + std::to_string(deallocations));
+        failed |= check(!bank.isLastInputFinite(0),
+                        "and channel 0 held the non-finite sample it was last handed");
+        failed |= check(std::isfinite(bank.filter(0, input[0])) && bank.isLastInputFinite(0),
+                        "and is filtering again on the next good one");
+        return failed ? 1 : 0;
+    }
+
+    int runCombFilterDoesNotAllocate() {
+        bool failed{ false };
+
+        // The defaults are a 50 Hz notching feedback comb at 2 kHz, which is a 40-sample delay
+        // line. The feedforward peaking form is here as well because it takes the other branch of
+        // every choice the design makes, even though the sample loop is one expression for all four.
+        const CombFilter<double>::Parameters notching;
+        CombFilter<double>::Parameters peaking;
+        peaking.form = CombFilter<double>::Form::Feedforward;
+        peaking.response = CombFilter<double>::Response::Peaking;
+        CombFilter<double> comb(notching);
+        CombFilter<double> lobe(peaking);
+        const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
+
+        constexpr std::size_t blockSize = 64;
+        std::vector<double> block(blockSize, 0.0);
+        std::vector<double> blockOut(blockSize, 0.0);
+
+        for (std::size_t i = 0; i < 16; ++i) {
+            static_cast<void>(comb.filter(input[i]));
+            static_cast<void>(lobe.filter(input[i]));
+        }
+        comb.process(std::span<const double>(block), std::span<double>(blockOut));
+        comb.process(std::span<double>(block));
+        comb.resetState();
+        comb.resetState(1.0);
+        static_cast<void>(comb.getResponseAt(0.1));
+        warmUp("a notching and a peaking CombFilter<double>");
+
+        const std::size_t allocationsBefore = allocationCount;
+        const std::size_t deallocationsBefore = deallocationCount;
+        double sum{ 0.0 };
+        for (std::size_t i = 0; i < callCount; ++i) {
+            const double x = input[i % inputPeriod];
+            sum += comb.filter(x);
+            sum += lobe.filter(x);
+        }
+        for (std::size_t i = 0; i < callCount; ++i) {
+            block[i % blockSize] = input[i % inputPeriod];
+            comb.process(std::span<const double>(block), std::span<double>(blockOut));
+            sum += blockOut[0];
+            lobe.process(std::span<double>(block));
+            sum += block[0];
+            comb.resetState();
+            comb.resetState(input[i % inputPeriod]);
+            sum += comb.getResponseAt(0.01 * static_cast<double>(i % 100)).real();
+        }
+        // The hold branch through both forms and both block overloads. A comb feeds its own delay
+        // line, so a NaN that reached the state would be back every D samples forever, which is
+        // the reason the class holds instead.
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            const double x = ragged[i % inputPeriod];
+            sum += comb.filter(x);
+            sum += lobe.filter(x);
+            block[i % blockSize] = x;
+            comb.process(std::span<const double>(block), std::span<double>(blockOut));
+            sum += blockOut[0];
+            lobe.process(std::span<double>(block));
+            sum += block[0];
+        }
+        sum += comb.filter(std::numeric_limits<double>::quiet_NaN());
+        const std::size_t allocations = allocationCount - allocationsBefore;
+        const std::size_t deallocations = deallocationCount - deallocationsBefore;
+
+        std::cout << "\t" << 2 * callCount << " CombFilter<double>::filter calls and " << callCount
+                  << " calls each of both process overloads over " << blockSize
+                  << "-sample blocks, both resetState overloads and getResponseAt, then "
+                  << nonFiniteCallCount << " more through the sample and block forms on an input "
+                  << "carrying a NaN and both infinities, checksum " << atFullPrecision(sum)
+                  << std::endl;
+        failed |= check(allocations == 0,
+                        "CombFilter<double>::filter, both process overloads, both resetState "
+                        "overloads and getResponseAt allocate nothing across "
+                            + std::to_string(7 * callCount + 4 * nonFiniteCallCount + 1)
+                            + " calls, finite and not, measured " + std::to_string(allocations));
+        failed |= check(deallocations == 0,
+                        "and free nothing either, measured " + std::to_string(deallocations));
+        failed |= check(comb.getDelaySamples() == 40,
+                        "and the delay line stayed the 40 samples the design asked for");
+        failed |= check(!comb.isLastInputFinite(),
+                        "and the comb held the non-finite sample it was last handed");
+        failed |= check(std::isfinite(comb.filter(input[0])) && comb.isLastInputFinite(),
+                        "and is filtering again on the next good one");
+        return failed ? 1 : 0;
+    }
+
+    int runAdaptiveFiltersDoNotAllocate() {
+        bool failed{ false };
+
+        // The default 4096-sample power refresh, which the window below is long enough to cross:
+        // 100000 samples recompute ||u||^2 from the whole window 24 times rather than never, and
+        // that branch is the only one in this class that does more than a fixed amount of work per
+        // sample. The 32 taps are the default too; what makes the refresh land inside the counted
+        // region is the length of the window, not the tap count.
+        LmsFilter<double> lms(LmsFilter<double>::Parameters{ .taps = 32 });
+        LmsFilter<double> blockwiseLms(LmsFilter<double>::Parameters{ .taps = 32 });
+        // The defaults again: 50 Hz and three harmonics at 2 kHz, six weights and six trig calls
+        // per sample.
+        AdaptiveLineCanceller<double> canceller;
+        AdaptiveLineCanceller<double> blockwiseCanceller;
+        const std::vector<double> input(makeInput());
+        const std::vector<double> ragged(makeNonFiniteInput());
+
+        constexpr std::size_t blockSize = 64;
+        std::vector<double> block(blockSize, 0.0);
+        std::vector<double> reference(blockSize, 0.0);
+        std::vector<double> blockOut(blockSize, 0.0);
+
+        for (std::size_t i = 0; i < 16; ++i) {
+            static_cast<void>(lms.filter(input[i], input[(i + 7) % inputPeriod]));
+            static_cast<void>(canceller.filter(input[i]));
+        }
+        blockwiseLms.process(std::span<const double>(block), std::span<const double>(reference),
+                             std::span<double>(blockOut));
+        blockwiseCanceller.process(std::span<const double>(block), std::span<double>(blockOut));
+        blockwiseCanceller.process(std::span<double>(block));
+        warmUp("an LmsFilter<double> and an AdaptiveLineCanceller<double>");
+
+        const std::size_t allocationsBefore = allocationCount;
+        const std::size_t deallocationsBefore = deallocationCount;
+        double sum{ 0.0 };
+        for (std::size_t i = 0; i < callCount; ++i) {
+            const double x = input[i % inputPeriod];
+            sum += lms.filter(x, input[(i + 7) % inputPeriod]);
+            sum += canceller.filter(x);
+            sum += lms.getEstimate() + lms.getReferencePower();
+            sum += canceller.getInterferenceEstimate() + canceller.getHarmonicAmplitude(1);
+        }
+        for (std::size_t i = 0; i < callCount; ++i) {
+            block[i % blockSize] = input[i % inputPeriod];
+            reference[i % blockSize] = input[(i + 7) % inputPeriod];
+            blockwiseLms.process(std::span<const double>(block), std::span<const double>(reference),
+                                 std::span<double>(blockOut));
+            sum += blockOut[0];
+            blockwiseCanceller.process(std::span<const double>(block), std::span<double>(blockOut));
+            sum += blockOut[blockSize - 1];
+            blockwiseCanceller.process(std::span<double>(block));
+            sum += block[0];
+            lms.resetState();
+            canceller.resetState();
+        }
+        // The hold branch. LmsFilter checks BOTH of its arguments, because either one poisons the
+        // weights, so the desired signal and the reference are each made non-finite in turn; the
+        // line canceller has the one input.
+        for (std::size_t i = 0; i < nonFiniteCallCount; ++i) {
+            const double x = ragged[i % inputPeriod];
+            sum += lms.filter(x, input[(i + 7) % inputPeriod]);
+            sum += lms.filter(input[i % inputPeriod], x);
+            sum += canceller.filter(x);
+            block[i % blockSize] = x;
+            reference[i % blockSize] = ragged[(i + 7) % inputPeriod];
+            blockwiseLms.process(std::span<const double>(block), std::span<const double>(reference),
+                                 std::span<double>(blockOut));
+            sum += blockOut[0];
+            blockwiseCanceller.process(std::span<const double>(block), std::span<double>(blockOut));
+            sum += blockOut[blockSize - 1];
+            blockwiseCanceller.process(std::span<double>(block));
+            sum += block[0];
+        }
+        sum += lms.filter(input[0], std::numeric_limits<double>::quiet_NaN());
+        sum += canceller.filter(std::numeric_limits<double>::infinity());
+        const std::size_t allocations = allocationCount - allocationsBefore;
+        const std::size_t deallocations = deallocationCount - deallocationsBefore;
+
+        std::cout << "\t" << callCount << " calls each of LmsFilter<double>::filter and ::process, "
+                  << "AdaptiveLineCanceller<double>::filter and both ::process overloads over "
+                  << blockSize << "-sample blocks, and both resetState, then " << nonFiniteCallCount
+                  << " more through the sample and block forms on an input carrying a NaN and both "
+                  << "infinities, checksum " << atFullPrecision(sum) << std::endl;
+        failed |= check(allocations == 0,
+                        "LmsFilter and AdaptiveLineCanceller, their filter, process, resetState and "
+                        "observer entry points, allocate nothing across "
+                            + std::to_string(11 * callCount + 6 * nonFiniteCallCount + 2)
+                            + " calls, finite and not, measured " + std::to_string(allocations));
+        failed |= check(deallocations == 0,
+                        "and free nothing either, measured " + std::to_string(deallocations));
+        failed |= check(lms.getWeights().size() == 32 && canceller.getWeights().size() == 6,
+                        "and neither weight vector was reallocated under the sample loop");
+        failed |= check(!lms.isLastInputFinite() && !canceller.isLastInputFinite(),
+                        "and both held the non-finite sample they were last handed");
+        failed |= check(std::isfinite(lms.filter(input[0], input[1])) && lms.isLastInputFinite()
+                            && std::isfinite(canceller.filter(input[0]))
+                            && canceller.isLastInputFinite(),
+                        "and both are filtering again on the next good one");
+        return failed ? 1 : 0;
+    }
 
     int runSetupDoesAllocate() {
         bool failed{ false };
@@ -527,6 +1033,67 @@ namespace {
                         "constructing a DirectFormFilter allocates, so the counter is alive");
         failed |= check(setAllocations > 0, "so does setTransferFunction");
         failed |= check(designAllocations > 0, "and so does designing a filter");
+
+        // The same control for every class whose sample loop is counted in the cases above. Each
+        // one holds its state on the heap, so each one's set-up has to show up here; a class that
+        // stopped allocating at set-up would be holding its state somewhere else and its counting
+        // case would mean something different.
+        SosFilterBank<double> bank;
+        const std::size_t beforeChannels = allocationCount;
+        bank.setChannelCount(bankChannelCount);
+        const std::size_t channelAllocations = allocationCount - beforeChannels;
+        const std::size_t beforeBankSet = allocationCount;
+        bank.setParameters(lowPassDesign(4));
+        const std::size_t bankSetAllocations = allocationCount - beforeBankSet;
+
+        CombFilter<double> comb;
+        CombFilter<double>::Parameters combParameters;
+        combParameters.fundamentalHz = 40.0;
+        const std::size_t beforeComb = allocationCount;
+        comb.setParameters(combParameters);
+        const std::size_t combAllocations = allocationCount - beforeComb;
+
+        LmsFilter<double> lms;
+        const std::size_t beforeLms = allocationCount;
+        lms.setParameters(LmsFilter<double>::Parameters{ .taps = 64 });
+        const std::size_t lmsAllocations = allocationCount - beforeLms;
+
+        AdaptiveLineCanceller<double> canceller;
+        AdaptiveLineCanceller<double>::Parameters cancellerParameters;
+        cancellerParameters.harmonics = 5;
+        const std::size_t beforeCanceller = allocationCount;
+        canceller.setParameters(cancellerParameters);
+        const std::size_t cancellerAllocations = allocationCount - beforeCanceller;
+
+        std::cout << "\tmeasured: SosFilterBank::setChannelCount " << channelAllocations
+                  << " allocations, SosFilterBank::setParameters " << bankSetAllocations
+                  << ", CombFilter::setParameters " << combAllocations
+                  << " for a delay line of " << comb.getDelaySamples()
+                  << ", LmsFilter::setParameters " << lmsAllocations << " for "
+                  << lms.getWeights().size() << " taps, AdaptiveLineCanceller::setParameters "
+                  << cancellerAllocations << " for " << canceller.getWeights().size() << " weights"
+                  << std::endl;
+        failed |= check(channelAllocations > 0, "SosFilterBank::setChannelCount allocates");
+        failed |= check(bankSetAllocations > 0, "and so does SosFilterBank::setParameters");
+        failed |= check(combAllocations > 0, "so does CombFilter::setParameters, for its delay line");
+        failed |= check(lmsAllocations > 0, "so does LmsFilter::setParameters, for its weights and window");
+        failed |= check(cancellerAllocations > 0,
+                        "and so does AdaptiveLineCanceller::setParameters, for its weights");
+
+        // StateSpaceFilter is the exception, and it is measured rather than left out. None of its
+        // state is on the heap -- 144 bytes in the object and trivially copyable, both asserted
+        // above -- so set-up allocates nothing, and there is no counted case for it that a dead
+        // counter could turn green. The two other classes in this case cover that.
+        StateSpaceFilter<double> stateSpace;
+        const std::size_t beforeStateSpace = allocationCount;
+        stateSpace.setParameters(StateSpaceFilter<double>::Parameters{ .cutoffHz = 12.0 });
+        const std::size_t stateSpaceAllocations = allocationCount - beforeStateSpace;
+        std::cout << "\tmeasured: StateSpaceFilter::setParameters " << stateSpaceAllocations
+                  << " allocations, cutoff " << atFullPrecision(stateSpace.getParameters().cutoffHz)
+                  << std::endl;
+        failed |= check(stateSpaceAllocations == 0,
+                        "StateSpaceFilter::setParameters allocates nothing, because none of the "
+                        "filter's state is on the heap");
         return failed ? 1 : 0;
     }
 
@@ -538,7 +1105,10 @@ namespace {
     constexpr Case cases[]{
         { "filterDoesNotAllocate", &runFilterDoesNotAllocate },
         { "sosFilterDoesNotAllocate", &runSosFilterDoesNotAllocate },
+        { "filterBankDoesNotAllocate", &runFilterBankDoesNotAllocate },
         { "stateSpaceFilterDoesNotAllocate", &runStateSpaceFilterDoesNotAllocate },
+        { "combFilterDoesNotAllocate", &runCombFilterDoesNotAllocate },
+        { "adaptiveFiltersDoNotAllocate", &runAdaptiveFiltersDoNotAllocate },
         { "setupDoesAllocate", &runSetupDoesAllocate },
     };
 
