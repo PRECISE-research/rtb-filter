@@ -29,8 +29,10 @@ namespace rtb {
         // A comb filter: one delay line of D samples, and therefore one feature -- a null or a
         // peak -- at DC and at every multiple of fs/D up to Nyquist, all for the cost of a single
         // biquad. That is what makes it the cheapest way to take mains interference and its whole
-        // harmonic series out of a recording: a 50 Hz notch bank at 2000 Hz needs twenty biquads to
-        // reach Nyquist, a comb needs two forty-sample delay lines and three multiplies.
+        // harmonic series out of a recording: a 50 Hz notch bank at 2000 Hz needs nineteen biquads
+        // to cover everything below Nyquist -- harmonicNotchBank(50, 30, 2000, 25) returns 19,
+        // because the twentieth harmonic is 1000 Hz, which is Nyquist itself -- while a comb needs
+        // two forty-sample delay lines and three multiplies.
         //
         // The four transfer functions, with z^-D the delay line and r the feedback:
         //
