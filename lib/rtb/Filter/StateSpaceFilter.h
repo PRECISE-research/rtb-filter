@@ -90,12 +90,17 @@ namespace rtb {
         //   * A FIRST SAMPLE has nothing behind it, so it becomes the state: the output is the input
         //     and both derivatives are zero.
         //   * A REPEATED TIMESTAMP leaves the filtered value and its first derivative exactly where
-        //     they were: h = 0 makes the step matrix the identity and the input term zero. The
-        //     acceleration is still defined, because it is read off the state equation rather than
-        //     differenced, and it is the one that equation gives for the repeated sample. The
-        //     sample does become the previous raw input, so a repeat that carries a DIFFERENT value
-        //     -- a clock with less resolution than the sample rate is the usual cause -- is what
-        //     the next trapezoid averages against, and it moves the sample after it.
+        //     they were: h = 0 makes the step matrix the identity and the input term zero. In
+        //     Mode::Corrected the acceleration is still defined, because it is read off the state
+        //     equation rather than differenced, and it is the one that equation gives for the
+        //     repeated sample. Mode::Legacy keeps the pre-1.0 backward difference (yd - lastYd)/h,
+        //     which at h = 0 is 0/0, so it reports a NaN acceleration for a repeated timestamp;
+        //     the value and the first derivative are still exactly unchanged, and the next stepped
+        //     sample replaces the NaN with a finite number. That is the pre-1.0 behaviour and it is
+        //     what Mode::Legacy is for. The sample does become the previous raw input, so a repeat
+        //     that carries a DIFFERENT value -- a clock with less resolution than the sample rate
+        //     is the usual cause -- is what the next trapezoid averages against, and it moves the
+        //     sample after it.
         //   * A GAP LONGER THAN HALF A CUTOFF PERIOD reseeds. The tangent above has no meaning once
         //     cutoffHz*h reaches 0.5, and a gap is a normal event in a real-time stream: a dropped
         //     connection, a device that stopped and started. Rather than throw from the sample loop,
