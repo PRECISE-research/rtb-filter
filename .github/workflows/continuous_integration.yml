@@ -1,16 +1,14 @@
 name: continuous integration
 
-# Only the two events that gate the default branch. Documentation-only changes are skipped because
-# nothing under doc/ reaches the compiler or the test suite.
+# Only the two events that gate the default branch, and no path filter on either. Documentation used
+# to be skipped here, on the grounds that nothing under doc/ reached the compiler or the test suite;
+# the tests labelled "docs" read README.md, CHANGELOG.md and doc/**, so a documentation-only change
+# is now one the suite can fail on and has to run.
 on:
   push:
     branches: [master]
-    paths-ignore:
-      - 'doc/**'
   pull_request:
     branches: [master]
-    paths-ignore:
-      - 'doc/**'
 
 # A second push to the same branch makes the first run's answer irrelevant, so cancel it rather than
 # pay for it. Keyed on the ref so that two branches never cancel each other.
