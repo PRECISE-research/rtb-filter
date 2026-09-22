@@ -197,29 +197,29 @@ namespace rtb {
         }
 
         template <std::floating_point T>
-        const std::vector<T>& TransferFunction<T>::requireReal(const std::vector<T>& cached,
-                                                               const Polynomial<T>& polynomial,
-                                                               std::size_t complexIndex,
-                                                               const char* which) const {
+        void TransferFunction<T>::requireReal(const Polynomial<T>& polynomial,
+                                              std::size_t complexIndex,
+                                              const char* which) {
 
             if (complexIndex != everyCoefficientIsReal)
                 throw std::invalid_argument(std::string("TransferFunction: the ") + which
                                             + " has a genuinely complex coefficient, got " + which + "["
                                             + std::to_string(complexIndex) + "]="
                                             + coefficientText(polynomial.getCoefficient(complexIndex)));
-            return cached;
         }
 
         template <std::floating_point T>
         const std::vector<T>& TransferFunction<T>::getRealNumerator() const {
 
-            return requireReal(realNumerator_, numerator_, numeratorComplexIndex_, "numerator");
+            requireReal(numerator_, numeratorComplexIndex_, "numerator");
+            return realNumerator_;
         }
 
         template <std::floating_point T>
         const std::vector<T>& TransferFunction<T>::getRealDenominator() const {
 
-            return requireReal(realDenominator_, denominator_, denominatorComplexIndex_, "denominator");
+            requireReal(denominator_, denominatorComplexIndex_, "denominator");
+            return realDenominator_;
         }
 
         template <std::floating_point T>

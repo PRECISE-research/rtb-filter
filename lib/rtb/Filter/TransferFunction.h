@@ -176,10 +176,11 @@ namespace rtb {
             void normalize();
             void cacheRealCoefficients();
             [[nodiscard]] static std::size_t firstComplexCoefficient(const Polynomial<T>& polynomial) noexcept;
-            [[nodiscard]] const std::vector<T>& requireReal(const std::vector<T>& cached,
-                                                            const Polynomial<T>& polynomial,
-                                                            std::size_t complexIndex,
-                                                            const char* which) const;
+            // Checks only, and returns nothing: a version of this that took the cached vector and
+            // handed it back was a reference to a parameter, which is a dangling reference the day
+            // somebody calls it with a temporary. Both call sites return the member themselves.
+            static void requireReal(const Polynomial<T>& polynomial, std::size_t complexIndex,
+                                    const char* which);
             // The index of the first coefficient that is genuinely complex, or this when there is
             // none. Kept rather than a bool so that the message can name the coefficient.
             static constexpr std::size_t everyCoefficientIsReal{ static_cast<std::size_t>(-1) };
