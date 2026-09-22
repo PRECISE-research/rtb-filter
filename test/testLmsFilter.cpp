@@ -378,7 +378,7 @@ namespace {
         double previous = normAfter(1e-6);
         for (const double eps : { 1e-4, 1e-2, 1.0, 100.0 }) {
             const double norm = normAfter(eps);
-            std::cout << "	eps=" << eps << " gives ||w||=" << atFullPrecision(norm) << " after 200 samples"
+            std::cout << "\teps=" << eps << " gives ||w||=" << atFullPrecision(norm) << " after 200 samples"
                       << std::endl;
             failed |= check(norm < previous, "a larger eps gives a strictly smaller ||w||");
             previous = norm;
@@ -577,7 +577,7 @@ namespace {
         for (std::size_t i = 0; i < goldens::firTapCount; ++i)
             canceller.filter(desired[8 + i], reference[8 + i]);
         const float powerAfterTheWindow = canceller.getReferencePower();
-        std::cout << "	running power once the overflowing sample has left the window: "
+        std::cout << "\trunning power once the overflowing sample has left the window: "
                   << atFullPrecision(powerAfterTheWindow) << std::endl;
         failed |= check(std::isfinite(powerAfterTheWindow),
                         "the running power is finite again once the overflow has left the window");
@@ -589,7 +589,7 @@ namespace {
         for (std::size_t k = 0; k < goldens::firTapCount; ++k)
             worst = std::max(worst, std::abs(static_cast<double>(canceller.getWeights()[k])
                                              - goldens::firSystem[k]));
-        std::cout << "	worst tap error after the overflow: " << atFullPrecision(worst) << std::endl;
+        std::cout << "\tworst tap error after the overflow: " << atFullPrecision(worst) << std::endl;
         failed |= checkClose(worst, 0.0, 1e-5,
                              "and the canceller identifies the golden FIR from there as if nothing had happened");
 
