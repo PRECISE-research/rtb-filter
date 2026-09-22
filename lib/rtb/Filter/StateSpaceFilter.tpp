@@ -362,10 +362,11 @@ namespace rtb {
 
         template <std::floating_point T>
         std::ostream & operator<< (std::ostream& os, const StateSpaceFilter<T>& filter) {
-            os << "Current time : " << filter.lastTime_ << std::endl;
-            os << "Current value : " << filter.lastValue_ << std::endl;
-            os << "Current first derivative : " << filter.lastFirstDerivative_ << std::endl;
-            os << "Current second derivative : " << filter.lastSecondDerivative_ << std::endl;
+            // A newline and not std::endl: when this reaches the disk is the caller's to decide.
+            os << "Current time : " << filter.lastTime_ << "\n";
+            os << "Current value : " << filter.lastValue_ << "\n";
+            os << "Current first derivative : " << filter.lastFirstDerivative_ << "\n";
+            os << "Current second derivative : " << filter.lastSecondDerivative_ << "\n";
 
             return os;
         }

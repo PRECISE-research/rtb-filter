@@ -264,13 +264,15 @@ namespace rtb {
 
         template <std::floating_point T>
         std::ostream& operator<<(std::ostream& os, const DirectFormFilter<T>& filter) {
+            // A newline and not std::endl: this writes a whole object, and when the caller wants it
+            // on disk is the caller's to decide, as it is for every other stream operator here.
             os << filter.getTransferFunction();
-            os << "State" << std::endl;
+            os << "State\n";
             os << "s: ";
             for (T state : filter.getState())
                 os << state << " ";
-            os << std::endl;
-            os << "lastInputFinite=" << (filter.isLastInputFinite() ? "true" : "false") << std::endl;
+            os << "\n";
+            os << "lastInputFinite=" << (filter.isLastInputFinite() ? "true" : "false") << "\n";
             return os;
         }
     }// namespace filter

@@ -324,8 +324,9 @@ namespace rtb {
         template <std::floating_point U>
         std::ostream& operator<<(std::ostream& os, const TransferFunction<U>& tf) {
 
-            os << "Num: " << tf.numerator_ << std::endl;
-            os << "Den: " << tf.denominator_ << std::endl;
+            // A newline and not std::endl: when this reaches the disk is the caller's to decide.
+            os << "Num: " << tf.numerator_ << "\n";
+            os << "Den: " << tf.denominator_ << "\n";
             return os;
         }
     }// namespace filter
