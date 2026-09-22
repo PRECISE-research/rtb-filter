@@ -44,6 +44,10 @@ option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
 # working compiler for a second project rather than only for this one.
 option(FILTER_BUILD_PACKAGING_TESTS "Build the consumer packaging tests" ${FILTER_BUILD_TESTING})
 
+# Off even at top level, unlike the options above: the benchmarks vendor the pre-1.0 implementation to
+# measure against, they take minutes to run, and nothing depends on them.
+option(FILTER_BUILD_BENCHMARKS "Build the benchmarks" OFF)
+
 # The headers take their constants from <numbers> and no longer need _USE_MATH_DEFINES. It stays
 # on because a consumer translation unit may be reading M_PI out of the <cmath> we pull in for it,
 # and losing that is a compile error in code that never asked us for anything. The option is how a
@@ -70,6 +74,10 @@ endif()
 
 if(FILTER_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if(FILTER_BUILD_BENCHMARKS)
+    add_subdirectory(benchmark)
 endif()
 
 if(FILTER_INSTALL)
