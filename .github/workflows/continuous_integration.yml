@@ -73,13 +73,18 @@ jobs:
       # the generator from drifting apart, in either direction: a generator edited without
       # regenerating, and a header edited by hand.
       #
-      # It is also sensitive to which numpy and scipy are installed, and that is the point rather
-      # than a flaw: measured on the maintainer's machine, the committed headers come back byte for
-      # byte under numpy 2.5.0 with scipy 1.18.0, while under numpy 1.26.4 with scipy 1.15.3 six of
-      # the eight differ in the last digit. A library whose arithmetic has moved is a finding.
+      # It is also sensitive to which numpy and scipy are installed: measured on the maintainer's
+      # machine, the committed headers come back byte for byte under numpy 2.5.0 with scipy 1.18.0,
+      # while under numpy 1.26.4 with scipy 1.15.3 four of the nine differ, in the last digit or two
+      # of thousands of values (Designer.h, Filtering.h, FrequencyResponse.h, ZeroLag.h). That is why
+      # tools/requirements.txt pins both exactly and this step installs from it rather than asking
+      # for the newest: under lower bounds the check passed or failed on whichever versions the
+      # resolver picked that week, which is a fact about pip and not about this library. Raising the
+      # pins is how a moved number is meant to be found, and then it is a finding.
       - name: Goldens are fresh
         run: |
-          pip install -r tools/requirements.txt
+          pip install --no-cache-dir -r tools/requirements.txt
+          python -c "import numpy, scipy; print('numpy', numpy.__version__, 'scipy', scipy.__version__)"
           python tools/generateGoldens.py --check
 
   windows:
