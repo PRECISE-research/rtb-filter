@@ -39,6 +39,7 @@
 #include "support/goldens/Polynomial.h"
 #include "support/goldens/ResponseGrid.h"
 #include "support/goldens/StateSpace.h"
+#include "support/goldens/ZeroLag.h"
 
 using namespace rtb::test;
 
@@ -101,6 +102,19 @@ namespace {
                             && goldens::offlineLength == std::size(goldens::rampInput)
                             && goldens::offlineLength == std::size(goldens::sineInput),
                         "the three offline inputs are as long as the header says");
+        failed |= check(goldens::longRampLength == std::size(goldens::longRampInput),
+                        "the zero-lag ramp is as long as the header says");
+        // These four drive loop bounds in testFiltfilt against the arrays they describe, so a count
+        // left larger than its array by a generator change reads off the end there rather than
+        // failing here. Six doubles per section, as scipy lays a section out.
+        failed |= check(6 * goldens::rampTableSectionCount == std::size(goldens::rampTableSections),
+                        "the zero-lag ramp design holds as many sections as it says it does");
+        failed |= check(goldens::rampPadCaseCount == std::size(goldens::rampPadCases),
+                        "the pad-length-against-a-ramp table holds as many cases as it says it does");
+        failed |= check(goldens::padLengthCaseCount == std::size(goldens::padLengthCases),
+                        "the default-pad-length table holds as many cases as it says it does");
+        failed |= check(goldens::padModeCaseCount == std::size(goldens::padModeCases),
+                        "the pad-mode table holds as many cases as it says it does");
 
         // Sizes that follow from the structure rather than from a count written next to them.
         bool cascadeSizesFollow{ true };
