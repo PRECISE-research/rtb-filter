@@ -539,12 +539,20 @@ namespace {
                 oneHarmonic(stepSize, mainsFundamentalHz, mainsSampleRateHz);
             p.leakage = leakage;
             AdaptiveLineCanceller<double> canceller(p);
-            for (double sample : mixed)
-                canceller.filter(sample);
-            const double amplitude = canceller.getHarmonicAmplitude(1);
-            // Measured 1.00000000, 0.99802264, 0.98057469, 0.83483731 against 1, 0.99800, 0.98039
-            // and 0.83333 from the expression. 0.5 % covers the gap at every value.
-            failed |= checkCloseRel(amplitude, 1.0 / (1.0 + leakage / stepSize), 0.005,
+            // The learnt weight ripples at twice the line frequency, so a reading at one sample
+            // depends on where in the cycle the run stops: the ripple reaches 0.52 % at some
+            // sample counts, past the tolerance below. The expression describes the mean, so the
+            // amplitude is averaged over the last full period of the fundamental.
+            const std::size_t period = static_cast<std::size_t>(mainsSampleRateHz / mainsFundamentalHz);
+            double amplitude{ 0.0 };
+            for (std::size_t n = 0; n < sampleCount; ++n) {
+                canceller.filter(mixed[n]);
+                if (n + period >= sampleCount)
+                    amplitude += canceller.getHarmonicAmplitude(1) / static_cast<double>(period);
+            }
+            // Measured 1.0000000, 0.9980090, 0.9804401, 0.8336732 against 1, 0.99800, 0.98039 and
+            // 0.83333 from the expression: the worst gap is 4.1e-4 relative, so 1e-3 is not a shrug.
+            failed |= checkCloseRel(amplitude, 1.0 / (1.0 + leakage / stepSize), 1e-3,
                                     "leakage=" + atFullPrecision(leakage)
                                         + " converges to 1/(1 + leakage/stepSize)");
             failed |= check(amplitude < previousAmplitude, "and more leakage means a lower amplitude");
