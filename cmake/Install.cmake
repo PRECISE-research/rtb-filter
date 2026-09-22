@@ -5,7 +5,11 @@ set(filterPackageDir "${CMAKE_INSTALL_DATADIR}/cmake/Filter")
 
 install(TARGETS rtb_filter EXPORT FilterTargets)
 install(EXPORT FilterTargets NAMESPACE rtb:: DESTINATION "${filterPackageDir}")
-install(FILES "${PROJECT_SOURCE_DIR}/LICENSE.txt"
+# NOTICE travels with LICENSE.txt: Apache-2.0 section 4(d) asks a redistributor to carry the
+# attribution notices of a NOTICE file that is part of the distribution, and an installed package is
+# all a packager ships. It is also where README.md sends a reader for the van den Bogert 2013
+# attribution, and a link into a source tree the consumer never sees is no attribution at all.
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE.txt" "${PROJECT_SOURCE_DIR}/NOTICE"
         DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/Filter")
 
 configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/FilterConfig.cmake.in"
