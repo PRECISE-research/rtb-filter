@@ -67,8 +67,8 @@ namespace rtb {
         // THE PASSBAND GAIN IS 1/(1 - mu*harmonics), everywhere outside the notch, and it is the
         // price of the same rank-one term that sets the stability bound below. Measured by feeding
         // a constant 1.0 until the weights settle: 1.052631579 at one harmonic and mu = 0.05 and
-        // 1.104054704 at three harmonics and mu = 0.0314159, both agreeing with that expression to
-        // nine digits; 1.006036 at the defaults. A force plate carries a real DC level and an EMG
+        // 1.104054607 at three harmonics and mu = 0.0314159, both agreeing with that expression to
+        // twelve digits; 1.006036 at the defaults. A force plate carries a real DC level and an EMG
         // envelope is read as an amplitude, so a wide notch is not free: 20 Hz wide at three
         // harmonics multiplies both by 1.1041. Divide it out, or choose mu smaller.
         //
