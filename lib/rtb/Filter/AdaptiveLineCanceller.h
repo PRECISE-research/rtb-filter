@@ -87,9 +87,9 @@ namespace rtb {
         // under 35; five harmonics go non-finite at 0.3; one harmonic at leakage 0.5 goes
         // non-finite at mu = 0.76 and stays under 25 at 0.74, against a bound of 0.75. Just inside
         // the bound the loop is stable and barely damped, which is why mu is chosen from the notch
-        // width and not from how close to the bound it can be pushed. Divergence ends in weights that are
-        // NaN while the input that produced them is finite, so the non-finite input policy below
-        // cannot report it -- which is the reason this bound is enforced rather than advised.
+        // width and not from how close to the bound it can be pushed. Divergence ends in weights
+        // that are NaN while the input that produced them is finite, so the non-finite input policy
+        // below cannot report it -- which is the reason this bound is enforced rather than advised.
         //
         // ANY FUNDAMENTAL IS ALLOWED. 49.87 Hz at 2000 Hz is as exact as 50 Hz, because the
         // reference is synthesised from a phase accumulator and not from a delay line. That is the

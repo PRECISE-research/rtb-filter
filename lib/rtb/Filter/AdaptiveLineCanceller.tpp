@@ -116,9 +116,10 @@ namespace rtb {
             // stepSize 0.34 and go non-finite at 0.5, where this bound is 0.33333, while 0.33 stays
             // under 35; one harmonic at leakage 0.5 goes non-finite at 0.76 and stays under 25 at
             // 0.74, where the bound is 0.75. Just inside the bound is stable but barely damped, so
-            // it is a bound and not a recommendation. Divergence ends in weights that are NaN, and the input that produced
-            // them is finite, so the non-finite input policy never fires and nothing downstream is
-            // told. That is why this is rejected at set-up instead of documented as a caution.
+            // it is a bound and not a recommendation. Divergence ends in weights that are NaN, and
+            // the input that produced them is finite, so the non-finite input policy never fires and
+            // nothing downstream is told. That is why this is rejected at set-up instead of
+            // documented as a caution.
             const double stepSizeBound =
                 (2.0 - parameters.leakage) / (2.0 * static_cast<double>(parameters.harmonics));
             if (!std::isfinite(parameters.stepSize) || parameters.stepSize <= 0.0

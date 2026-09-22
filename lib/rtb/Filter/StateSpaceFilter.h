@@ -241,10 +241,9 @@ namespace rtb {
             // per sample keeps working; every other parameter is the object's. Setting it validates
             // it, so this is the one entry point that can throw std::invalid_argument from inside a
             // sample loop; pre-1.0 turned a zero cutoff into a NaN instead, which is quieter and
-            // worse. The argument is not
-            // called cutoffHz because MSVC /W4 reports a parameter that hides a caller's own global
-            // of that name (C4459), and this one is instantiated inside the caller's translation
-            // unit.
+            // worse. The argument is not called cutoffHz because MSVC /W4 reports a parameter that
+            // hides a caller's own global of that name (C4459), and this one is instantiated inside
+            // the caller's translation unit.
             [[deprecated("set the cutoff with setParameters and call filter(value, timeSeconds)")]]
             T filter(T value, double timeSeconds, double newCutoffHz);
 
