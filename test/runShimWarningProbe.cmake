@@ -11,6 +11,12 @@
 # the test pass with every attribute deleted. Filtering here means the pass expression can only ever
 # see lines the compiler wrote about the code. On a build failure the output goes to a file for the
 # same reason.
+#
+# requiredPhrases is a '|'-separated list, and EVERY entry has to appear in some diagnostic line or
+# this script fails naming the one that did not. The probes put one deprecated call on each line
+# precisely so that each attribute can be asserted separately, and PASS_REGULAR_EXPRESSION cannot
+# do it: measured against CMake 3.26, a list there is satisfied by ANY one of its entries matching,
+# so "C4996|deprecated" alone passed a probe with two of its three attributes deleted.
 
 foreach(required probeSource buildDir probeTarget)
     if(NOT DEFINED ${required})
@@ -56,3 +62,28 @@ foreach(line IN LISTS diagnostics)
     string(STRIP "${line}" line)
     message("${line}")
 endforeach()
+
+# Each phrase is looked for as plain text and not as a regular expression: the messages carry
+# parentheses, dots and asterisks, and escaping them at every call site is one more thing to get
+# wrong. No phrase may contain a semicolon, because the diagnostics are guarded above.
+if(DEFINED requiredPhrases AND NOT requiredPhrases STREQUAL "")
+    string(REPLACE "|" ";" filterRequiredPhraseList "${requiredPhrases}")
+    foreach(phrase IN LISTS filterRequiredPhraseList)
+        set(filterPhraseFound FALSE)
+        foreach(line IN LISTS diagnostics)
+            string(REPLACE "@@semicolon@@" ";" line "${line}")
+            string(FIND "${line}" "${phrase}" filterPhrasePosition)
+            if(NOT filterPhrasePosition EQUAL -1)
+                set(filterPhraseFound TRUE)
+                break()
+            endif()
+        endforeach()
+        if(NOT filterPhraseFound)
+            file(WRITE "${buildDir}/${probeTarget}.log" "${combined}")
+            message(FATAL_ERROR
+                    "${probeTarget} built and warned, but no diagnostic contains \"${phrase}\", so "
+                    "that deprecation is not reaching a caller; output is in "
+                    "${buildDir}/${probeTarget}.log")
+        endif()
+    endforeach()
+endif()
