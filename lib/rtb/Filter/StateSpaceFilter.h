@@ -77,9 +77,12 @@ namespace rtb {
         // (37.5 ms at 6 Hz). It is a causal filter; nothing here removes that lag, and a caller who
         // needs a zero-lag result offline wants a forward-backward pass instead. That figure is the
         // analog one, which the discretisation keeps while cutoffHz*h is small; pre-warping trades
-        // some of it for a cutoff that is exactly where it was asked for. Measured on the filter:
-        // 0.2252/cutoffHz at cutoffHz/fs = 0.006 either way, and pre-warped 0.1948 at 0.2 and
-        // 0.1543 at 0.3, against 0.2253 unwarped everywhere.
+        // some of it for a cutoff that is exactly where it was asked for. Taken as -dphase/dw at DC
+        // from the coefficients updateCoefficients builds, and confirmed by driving the object with
+        // a sine at a hundredth of the cutoff: 0.22505/cutoffHz pre-warped at cutoffHz/fs = 0.006,
+        // 0.19465 at 0.2 and 0.15412 at 0.3, against 0.22508 unwarped at all three -- which is
+        // sqrt(2)/(2*pi) to every digit printed, because the trapezoid keeps the analog group delay
+        // at DC exactly when the frequency is not warped.
         //
         // ANGLES MUST BE UNWRAPPED BEFORE FILTERING. This is a linear filter on a scalar. Feeding it
         // a joint angle that jumps from +pi to -pi filters the jump, and the output swings through
