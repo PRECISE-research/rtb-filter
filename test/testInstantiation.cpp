@@ -57,6 +57,7 @@
 #include "rtb/Filter/CombFilter.h"
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/DirectFormFilter.h"
+#include "rtb/Filter/FrequencyResponse.h"
 #include "rtb/Filter/LmsFilter.h"
 #include "rtb/Filter/Polynomial.h"
 #include "rtb/Filter/SosFilter.h"
@@ -187,6 +188,19 @@ namespace {
     [[nodiscard]] double gainDbAt(const SosParameters<T>& design, double frequencyHz) {
         const SosFilter<T> filter(design);
         return 20.0 * std::log10(std::abs(filter.getResponseAt(2.0 * pi * frequencyHz / design.sampleRateHz)));
+    }
+
+    // |H| in decibels of an order-N Butterworth low-pass produced by the bilinear transform: the
+    // analog magnitude 1/sqrt(1 + (w/wc)^(2N)) read at the pre-warped frequency, which is exactly
+    // what the transform makes of it -- the shape stays the analog one and the frequency axis
+    // becomes its tangent. It is an identity of that design rather than anything measured here, it
+    // is -3.0103 dB at the cutoff for the same reason, and it is wrong for a design of the wrong
+    // order or the wrong cutoff, which a DC gain of 1 is not.
+    [[nodiscard]] double butterworthGainDb(std::size_t order, double frequencyHz, double cutoffHz,
+                                           double sampleRateHz) {
+        const double ratio =
+            std::tan(pi * frequencyHz / sampleRateHz) / std::tan(pi * cutoffHz / sampleRateHz);
+        return -10.0 * std::log10(1.0 + std::pow(ratio, 2.0 * static_cast<double>(order)));
     }
 
     // One period of a sine, sampled, for the cases that need a bounded non-constant input.
@@ -442,6 +456,144 @@ namespace {
         failed |= checkCloseRel(static_cast<double>(design.getNumeratorCoefficient(2).real()),
                                 static_cast<double>(design.getNumeratorCoefficient(0).real()),
                                 tolerance.coefficient, "and the numerator is symmetric, b2 = b0" + suffix);
+        return failed;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // FrequencyResponse.h: both responseAtHz overloads, both freqz overloads and the group delay.
+    // Everything here takes hertz and answers in decibels and radians, and everything here answers
+    // in double whatever the design was stored as -- so the sample type under test is the design's,
+    // and what the float half of this case says is that a float design still has a response and
+    // that the same assertions hold of it.
+    // ---------------------------------------------------------------------------------------------
+    template <typename T>
+    bool instantiateFrequencyResponse(const std::string& suffix, const Tolerances& tolerance) {
+        bool failed{ false };
+        const double sampleRateHz = 1000.0;
+        const double cutoffHz = 100.0;
+        constexpr std::size_t order = 4;
+        const SosParameters<T> design(butterworthLowPass<T>(order, cutoffHz, sampleRateHz));
+
+        // responseAtHz on a cascade, at four frequencies rather than at DC alone, against the
+        // closed form of the filter that was asked for.
+        for (const int frequencyHz : { 0, 50, 100, 200 }) {
+            const double magnitude = std::abs(responseAtHz(design, static_cast<double>(frequencyHz)));
+            failed |= checkClose(20.0 * std::log10(magnitude),
+                                 butterworthGainDb(order, static_cast<double>(frequencyHz), cutoffHz,
+                                                   sampleRateHz),
+                                 tolerance.response,
+                                 "the cascade response at " + std::to_string(frequencyHz)
+                                     + " Hz is the analytic one" + suffix);
+        }
+
+        // The transfer-function overload, which reads the rate off the design it is handed. The
+        // deprecated second-order designer is what still returns a TransferFunction carrying one.
+        const TransferFunction<T> secondOrder(rtb::Filter::butter2ndOrder<T>(cutoffHz, sampleRateHz));
+        for (const int frequencyHz : { 50, 100, 200 }) {
+            const double magnitude =
+                std::abs(responseAtHz(secondOrder, static_cast<double>(frequencyHz)));
+            failed |= checkClose(20.0 * std::log10(magnitude),
+                                 butterworthGainDb(2, static_cast<double>(frequencyHz), cutoffHz,
+                                                   sampleRateHz),
+                                 tolerance.response,
+                                 "the transfer-function response at " + std::to_string(frequencyHz)
+                                     + " Hz is the analytic one" + suffix);
+        }
+
+        // The default grid: 512 logarithmically spaced points over [sampleRateHz/1e4, Nyquist].
+        const FrequencyResponse defaultBand(freqz(design));
+        const std::size_t points = defaultBand.frequencyHz.size();
+        failed |= check(points == 512 && defaultBand.gainDb.size() == 512
+                            && defaultBand.phaseRad.size() == 512,
+                        "freqz fills three columns of 512 points by default" + suffix);
+        failed |= checkClose(defaultBand.frequencyHz.front(), sampleRateHz / 1e4, 0.0,
+                             "the default band starts four decades below Nyquist" + suffix);
+        failed |= checkClose(defaultBand.frequencyHz.back(), 0.5 * sampleRateHz, 0.0,
+                             "and ends exactly on Nyquist" + suffix);
+
+        // A low-pass has a transmission zero at Nyquist, so the far end of the default band is
+        // where the gain floor and the missing phase both show: |H| there is measured EXACTLY zero
+        // in both sample types, because b0 + b1 z^-1 + b2 z^-2 with (1, 2, 1) at z^-1 = -1 cancels
+        // to the last bit whatever the coefficients are stored as.
+        failed |= checkClose(defaultBand.gainDb.back(), gainDbFloor, 1e-9,
+                             "the gain at Nyquist is the floor and not minus infinity" + suffix);
+        failed |= check(std::isnan(defaultBand.phaseRad.back()),
+                        "and a point with no magnitude has no phase" + suffix);
+        failed |= check(std::isnan(groupDelaySeconds(defaultBand, points - 1)),
+                        "so there is no group delay to report there either" + suffix);
+
+        // |H| of a Butterworth falls with frequency, so the grid has to fall too. The sweep starts
+        // at the cutoff because that is where the fall is worth asserting: from there up to the
+        // floor, the smallest step between consecutive log-grid points is a measured 0.334 dB and
+        // no round-off can reorder those. Below the cutoff the design is flat -- the double one to
+        // 1e-14 dB -- and there the round-off of evaluating it does reorder neighbours: measured,
+        // 69 inversions of up to 1.4e-14 dB on the double grid, against none at all on the float
+        // one, whose stored coefficients are perturbed far enough to droop monotonically instead.
+        bool fallsFromTheCutoff{ true };
+        for (std::size_t i = 1; i < points; ++i) {
+            if (defaultBand.frequencyHz[i - 1] >= cutoffHz
+                && defaultBand.gainDb[i] > defaultBand.gainDb[i - 1]) {
+                fallsFromTheCutoff = false;
+            }
+        }
+        failed |= check(fallsFromTheCutoff,
+                        "and the gain falls from the cutoff upward, point by point" + suffix);
+
+        // The cutoff gain read back off that grid, which lands no point on 100 Hz: interpolated
+        // between the two that bracket it, in the logarithm of the frequency, because that is how
+        // the grid was laid out. What the interpolation costs is the curvature of the response over
+        // one grid step, a measured 0.0028 dB in both sample types; a design turning over at the
+        // wrong frequency misses the assertion by decibels.
+        std::size_t above = 0;
+        while (above < points && defaultBand.frequencyHz[above] < cutoffHz)
+            ++above;
+        failed |= check(above > 0 && above < points,
+                        "the default band has the cutoff strictly inside it" + suffix);
+        if (above > 0 && above < points) {
+            const double lowHz = defaultBand.frequencyHz[above - 1];
+            const double highHz = defaultBand.frequencyHz[above];
+            const double weight =
+                (std::log(cutoffHz) - std::log(lowHz)) / (std::log(highHz) - std::log(lowHz));
+            const double interpolatedGainDb =
+                defaultBand.gainDb[above - 1]
+                + weight * (defaultBand.gainDb[above] - defaultBand.gainDb[above - 1]);
+            failed |= checkClose(interpolatedGainDb, minusThreeDecibels, 0.01,
+                                 "and the grid interpolates to 3.0103 dB down at the cutoff" + suffix);
+        }
+
+        // The transfer-function grid, with its band given rather than defaulted. The two ends are
+        // PLACED on minHz and maxHz rather than computed from a logarithm, so a grid asked to stop
+        // at the cutoff has a point exactly on it, and the gain there is what a cutoff means.
+        const FrequencyResponse band(freqz(secondOrder, 65, Spacing::Logarithmic, 10.0, cutoffHz));
+        failed |= check(band.frequencyHz.size() == 65 && band.gainDb.size() == 65,
+                        "a 65-point grid has 65 points" + suffix);
+        failed |= checkClose(band.frequencyHz.back(), cutoffHz, 0.0,
+                             "whose last one is placed exactly on the edge that was asked for"
+                                 + suffix);
+        failed |= checkClose(band.gainDb.back(), minusThreeDecibels, tolerance.response,
+                             "where the second-order design is 3.0103 dB down" + suffix);
+
+        // The group delay at DC against Designer.h's closed form, on a linear grid: a delay is a
+        // derivative with respect to frequency, and a central difference of one wants an even
+        // spacing. The band stops a sixtieth of the way to the cutoff because the closed form is a
+        // statement about DC and a real design's delay has begun to droop above that.
+        const double markerCutoffHz = 6.0;
+        const SosParameters<T> marker(butterworthLowPass<T>(2, markerCutoffHz, sampleRateHz));
+        const FrequencyResponse nearDc(freqz(marker, 201, Spacing::Linear, 0.001, 0.101));
+        const double delaySeconds = groupDelaySeconds(nearDc, 1);
+        // 1e-3 and not tolerance.response: what is left is the bilinear transform's warping, which
+        // the closed form of the analog prototype does not carry. Measured 1.18e-4 relative for
+        // double and 9.99e-5 for float, and the gap between the order-1 and the order-2 delay at
+        // this cutoff is 0.011 s, three hundred times the tolerance, so a delay belonging to the
+        // wrong order could not pass.
+        failed |= checkCloseRel(delaySeconds, butterworthDcGroupDelay(2, markerCutoffHz), 1e-3,
+                                "the group delay near DC is the closed form of the prototype" + suffix);
+        // Index 0 has no neighbour below it and falls back to a one-sided difference. On this grid
+        // the two agree to a measured 2.1e-8 relative, so the fallback is covered without a second
+        // oracle.
+        failed |= checkCloseRel(groupDelaySeconds(nearDc, 0), delaySeconds, 1e-6,
+                                "and the one-sided difference at the first point agrees with it"
+                                    + suffix);
         return failed;
     }
 
@@ -815,6 +967,7 @@ namespace {
         const std::string suffix = " <" + typeName + ">";
         failed |= instantiateAnalysisTypes<T>(suffix, tolerance);
         failed |= instantiateDesigners<T>(suffix, tolerance);
+        failed |= instantiateFrequencyResponse<T>(suffix, tolerance);
         failed |= instantiateRunTimeFilters<T>(suffix, tolerance);
         failed |= instantiateStateSpaceFilter<T>(suffix, tolerance);
         failed |= instantiateInterferenceFilters<T>(suffix, tolerance);
@@ -955,6 +1108,22 @@ namespace {
         failed |= check(contains(cancellerText, "harmonic 3 cos="),
                         "and the weight pair of the last of them");
 
+        // FrequencyResponse is the one streamable type here that is not a class template, so it has
+        // no float half in the block below: freqz answers in double whatever the design it was
+        // handed is stored as. Its operator<< is a summary and not a table -- 512 points printed
+        // would bury whatever was printed beside them -- so what is asserted is the band and the
+        // extreme gains, the floor at Nyquist among them.
+        const FrequencyResponse response(freqz(butterworthLowPass<double>(4, 100.0, 1000.0)));
+        std::ostringstream responseStream;
+        responseStream << response;
+        const std::string responseText(responseStream.str());
+        std::cout << "\tFrequencyResponse: " << responseText << std::endl;
+        failed |= check(contains(responseText, "FrequencyResponse points=512"),
+                        "the response stream names the class and the size of its grid");
+        failed |= check(contains(responseText, "from 0.1 Hz to 500 Hz"), "and the band it covers");
+        failed |= check(contains(responseText, "gainDb -400 to "),
+                        "and the extreme gains, the floor among them");
+
         // The same types, instantiated for float, because a friend operator<< is a separate
         // specialisation for every sample type and only the one that is called gets compiled.
         // Each one goes into a stream of its own, as above: streamed into a shared buffer they
@@ -1055,6 +1224,11 @@ namespace {
     template <typename T>
     concept CanDesignButterworth = requires { butter<T>(2u, 6.0, 1000.0); };
 
+    // So do the free functions that describe a design, which take the constraint through the
+    // SosParameters they are handed rather than on a parameter of their own.
+    template <typename T>
+    concept CanEvaluateFrequencyResponse = requires { freqz(SosParameters<T>{}); };
+
     static_assert(CanInstantiatePolynomial<double> && CanInstantiatePolynomial<float>);
     static_assert(!CanInstantiatePolynomial<int> && !CanInstantiatePolynomial<unsigned>);
     static_assert(!CanInstantiatePolynomial<std::complex<double>>);
@@ -1075,6 +1249,8 @@ namespace {
     static_assert(CanInstantiateBiquadCoefficients<double> && !CanInstantiateBiquadCoefficients<int>);
     static_assert(CanInstantiateSosParameters<double> && !CanInstantiateSosParameters<int>);
     static_assert(CanDesignButterworth<double> && !CanDesignButterworth<int>);
+    static_assert(CanEvaluateFrequencyResponse<double> && CanEvaluateFrequencyResponse<float>
+                  && !CanEvaluateFrequencyResponse<int>);
 
     int runRejectsNonFloatingPointTypes() {
         bool failed{ false };
@@ -1115,6 +1291,9 @@ namespace {
                         "and the cascade design they are carried in");
         failed |= check(CanDesignButterworth<double> && !CanDesignButterworth<int>,
                         "butter designs for double and rejects int");
+        failed |= check(CanEvaluateFrequencyResponse<double> && CanEvaluateFrequencyResponse<float>
+                            && !CanEvaluateFrequencyResponse<int>,
+                        "freqz answers for float and double and rejects int");
         return failed ? 1 : 0;
     }
 
