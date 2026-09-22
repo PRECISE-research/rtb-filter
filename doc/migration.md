@@ -72,11 +72,12 @@ after which `Filter<double>` becomes `DirectFormFilter<double>` and `solveFor` b
 
 **Do not open both namespaces at once.** A translation unit carrying both `using namespace
 rtb::Filter;` and `using namespace rtb::filter;` has two `butter` templates in scope and every
-unqualified call to it is ambiguous: MSVC 19.44 reports `error C2668: 'rtb::filter::butter':
+unqualified call to it is ambiguous: MSVC 19.44 reports `error C2668: 'rtb::Filter::butter':
 ambiguous call to overloaded function`, naming one of the two candidates rather than the spelling at
-the call site. `using namespace rtb::Filter;` **alone** still finds exactly one `butter`, the
-deprecated one. Migrate a file by qualifying the call — write `rtb::filter::butter(...)` — not by
-adding a second using-directive.
+the call site — the deprecated one, whichever order the two using-directives are written in. `using
+namespace rtb::Filter;` **alone** still finds exactly one `butter`, the deprecated one. Migrate a
+file by qualifying the call — write `rtb::filter::butter(...)` — not by adding a second
+using-directive.
 
 ## Deprecation policy
 

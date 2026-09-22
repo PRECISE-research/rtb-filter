@@ -354,8 +354,9 @@ namespace rtb {
         //
         // MIGRATE BY QUALIFYING, NOT BY OPENING BOTH. A file that keeps its "using namespace
         // rtb::Filter;" and adds "using namespace rtb::filter;" puts both butters in scope and the
-        // call is ambiguous again -- MSVC 19.44 says "error C2668: ambiguous call to overloaded
-        // function 'butter'". Write rtb::filter::butter(...) at the call site instead.
+        // call is ambiguous again -- MSVC 19.44 says "error C2668: 'rtb::Filter::butter': ambiguous
+        // call to overloaded function", quoted here as it is printed so that a reader can find it
+        // in a build log. Write rtb::filter::butter(...) at the call site instead.
         //
         // The attribute is on each function as well as on the namespace because the SEMANTICS
         // changed, not just the spelling: a caller who moves to rtb::filter::butter gets a
