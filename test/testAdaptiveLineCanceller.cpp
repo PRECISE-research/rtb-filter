@@ -817,7 +817,11 @@ namespace {
         for (double stepSize : { 0.0, -0.001, 0.34, 0.5, 1.0, 1.5,
                                  std::numeric_limits<double>::quiet_NaN() }) {
             p.stepSize = stepSize;
-            failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "stepSize",
+            // The phrase carries the VALUE and not just the parameter name: the step-size message
+            // also contains "harmonics=" and "leakage=", so a bare name would be satisfied by a
+            // rejection that had nothing to do with the step size.
+            failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); },
+                                  "stepSize=" + atFullPrecision(stepSize),
                                   "stepSize=" + atFullPrecision(stepSize) + " is rejected");
         }
         // All three numbers the bound is made of are named, because the answer is as often to ask
@@ -834,7 +838,8 @@ namespace {
         AdaptiveLineCanceller<double>::Parameters leaky =
             oneHarmonic(0.76, mainsFundamentalHz, mainsSampleRateHz);
         leaky.leakage = 0.5;
-        failed |= checkThrows([leaky]() { AdaptiveLineCanceller<double> rejected(leaky); }, "stepSize",
+        failed |= checkThrows([leaky]() { AdaptiveLineCanceller<double> rejected(leaky); },
+                              "stepSize=" + atFullPrecision(0.76),
                               "stepSize=0.76 at leakage=0.5 is rejected");
 
         // Just inside is accepted AND runs. A bound that only rejected would be satisfied by
@@ -897,7 +902,8 @@ namespace {
             AdaptiveLineCanceller<double>::Parameters p = threeHarmonics(0.01);
             for (double sampleRateHz : { 0.0, -2000.0, notANumber, infinity }) {
                 p.sampleRateHz = sampleRateHz;
-                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "sampleRateHz",
+                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); },
+                                      "sampleRateHz=" + atFullPrecision(sampleRateHz),
                                       "sampleRateHz=" + atFullPrecision(sampleRateHz) + " is rejected");
             }
         }
@@ -905,21 +911,23 @@ namespace {
             AdaptiveLineCanceller<double>::Parameters p = threeHarmonics(0.01);
             for (double fundamentalHz : { 0.0, -50.0, notANumber, infinity }) {
                 p.fundamentalHz = fundamentalHz;
-                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "fundamentalHz",
+                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); },
+                                      "fundamentalHz=" + atFullPrecision(fundamentalHz),
                                       "fundamentalHz=" + atFullPrecision(fundamentalHz) + " is rejected");
             }
         }
         {
             AdaptiveLineCanceller<double>::Parameters p = threeHarmonics(0.01);
             p.harmonics = 0;
-            failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "harmonics",
+            failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "harmonics=0",
                                   "a canceller with no harmonics is rejected");
         }
         {
             AdaptiveLineCanceller<double>::Parameters p = threeHarmonics(0.01);
             for (double leakage : { -1e-9, 1.0, 2.0, notANumber }) {
                 p.leakage = leakage;
-                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); }, "leakage",
+                failed |= checkThrows([p]() { AdaptiveLineCanceller<double> rejected(p); },
+                                      "leakage=" + atFullPrecision(leakage),
                                       "leakage=" + atFullPrecision(leakage) + " is rejected");
             }
             // Zero is not out of range; it is the default and means no leakage at all.
@@ -932,7 +940,10 @@ namespace {
             AdaptiveLineCanceller<double> canceller(threeHarmonics(0.01));
             AdaptiveLineCanceller<double>::Parameters bad = threeHarmonics(0.01);
             bad.harmonics = 40;
-            failed |= checkThrows([&canceller, bad]() { canceller.setParameters(bad); }, "harmonic",
+            // Which harmonic, not just "a harmonic": 50 Hz at 2 kHz puts the twentieth at Nyquist
+            // itself, and "harmonic" alone is a prefix of "harmonics" and matched the wrong message.
+            failed |= checkThrows([&canceller, bad]() { canceller.setParameters(bad); },
+                                  "harmonic 20 of fundamentalHz=50",
                                   "forty harmonics of 50 Hz at 2 kHz are rejected");
             failed |= check(canceller.getParameters().harmonics == 3 && canceller.getWeights().size() == 6,
                             "and the canceller still describes the design it had");
