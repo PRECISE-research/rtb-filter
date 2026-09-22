@@ -935,5 +935,6 @@ int main(int argc, char* argv[]) {
         if (std::strcmp(argv[1], c.name) == 0)
             return c.run();
     }
+    std::cerr << "unknown case: " << argv[1] << "\n";
     return usage(argv[0]);
 }
