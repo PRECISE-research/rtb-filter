@@ -1,17 +1,47 @@
-# The demo prints CSV files for a person to plot and asserts nothing, so per the conventions it is
-# not registered with add_test.
+# One example per thing the library is reached for, each self-contained and each a registered test.
 #
-# It carries no warning flags on purpose. It is the pre-1.0 demo kept byte for byte so that it goes
-# on compiling and producing the same numbers while the library underneath it is reworked, and it
-# still trips -Wall on its own account: four "/* within comment" sites in its commented-out block.
-# The headers it includes are clean under GCC -Wall. The flags come here once the demo itself is
-# rewritten.
+# EVERY EXAMPLE ASSERTS SOMETHING and returns non-zero when the answer is wrong, which is what lets
+# it be registered with add_test: the conventions do not register a program that only prints. So an
+# example that stops compiling, stops running, or quietly stops being right is a red test rather
+# than a file nobody opens. The pre-1.0 demo that lived here printed CSVs and always exited 0, and
+# the proof it carried -- that an unmodified pre-1.0 consumer still compiles through the deprecated
+# rtb::Filter shim -- is now in test/testCompatibilityShim.cpp and in the packaging consumer, which
+# assert it instead of leaving it to be noticed.
 #
-# It writes "using namespace rtb::Filter;" and is left that way deliberately: an unmodified pre-1.0
-# consumer that still compiles and still prints the same numbers is what says the compatibility shim
-# works. GCC 11.4 reports that line as -Wdeprecated-declarations, which is on by default and is the
-# one warning this build has. MSVC says nothing about it here, because C4996 is a level 3 warning
-# and no /W flag is set on this target; the probe target in test/ is where the MSVC diagnostic is
-# asserted. Both move to rtb::filter when the demo is rewritten.
-add_executable(plotResponses plotResponses.cpp)
-target_link_libraries(plotResponses PRIVATE rtb::Filter)
+# Any CSV is written only when an output path is passed on the command line, so the registered runs
+# write no files and can share a working directory.
+#
+# Warning flags belong on the targets this project compiles and not on the INTERFACE library, which
+# would push them onto every consumer's build. Nothing here writes a deprecated spelling, so the
+# flags stay clean without exceptions.
+function(filter_add_example name)
+    add_executable(${name} ${name}.cpp)
+    target_link_libraries(${name} PRIVATE rtb::Filter)
+    # Stated here as well as on the library, so that an example is compiled the same way whether or
+    # not it links the target.
+    set_target_properties(${name} PROPERTIES
+                          CXX_STANDARD 20
+                          CXX_STANDARD_REQUIRED ON
+                          CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    else()
+        target_compile_options(${name} PRIVATE -Wall)
+    endif()
+    # enable_testing() runs at the top level only when FILTER_BUILD_TESTING is on, and an add_test
+    # without it registers nothing at all rather than failing, so the guard is what makes the two
+    # options independent: examples on and testing off builds them and registers none.
+    if(FILTER_BUILD_TESTING)
+        add_test(NAME example.${name} COMMAND ${name})
+    endif()
+endfunction()
+
+filter_add_example(frequencyResponse)
+filter_add_example(lmsNoiseCanceller)
+filter_add_example(lowPassDesignAndApply)
+filter_add_example(mainsInterference)
+filter_add_example(matlabCoefficients)
+filter_add_example(multiChannelBank)
+filter_add_example(realTimeLoop)
+filter_add_example(variableRateStateSpace)
+filter_add_example(zeroLagOffline)
