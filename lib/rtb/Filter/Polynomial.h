@@ -111,8 +111,12 @@ namespace rtb {
             void removeHighOrderZeroCoefficients();
             void updateOrderAndSize();
             std::vector<Complex> coefficients_;
-            std::size_t order_;
-            std::size_t size_;
+            // Initialised here as well as in initialise(), which every constructor reaches: a
+            // member with no initialiser at all is one refactor away from being read before it is
+            // written, and the empty-coefficient defect these two exist to prevent was exactly that
+            // kind of mistake.
+            std::size_t order_{ 0 };
+            std::size_t size_{ 0 };
         };
 
         // Declared at namespace scope as well as befriended above, because a friend declaration may
