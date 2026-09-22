@@ -148,7 +148,11 @@ namespace rtb {
                 // below stepSize, because leakage also biases the converged amplitude low by the
                 // factor 1/(1 + leakage/stepSize). Measured on a unit 50 Hz cosine at stepSize
                 // 5e-3: 0.99802 at leakage 1e-5, 0.98057 at 1e-4 and 0.83484 at 1e-3, against
-                // 0.99800, 0.98039 and 0.83333 from that expression. In float the weights keep
+                // 0.99800, 0.98039 and 0.83333 from that expression. Those are single readings and
+                // the converged amplitude RIPPLES at the reference frequency -- over 400 consecutive
+                // samples after two million it spans 0.0063 %, 0.063 % and 0.63 % of itself at the
+                // three leakages -- so a reader who reproduces them will get a different fifth
+                // digit. In float the weights keep
                 // 1 - leakage, which rounds to one below about 1e-7, so a smaller leakage than that
                 // does nothing at all: the converged amplitude is 0.9999972 at both 1e-8 and 1e-9,
                 // where the expression asks for 0.999998 and 0.9999998.

@@ -81,7 +81,9 @@ documented.
 keeps them bounded when the interference goes away. It biases the converged amplitude low by
 `1/(1 + leakage/stepSize)`: measured on a unit 50 Hz cosine at `stepSize` 5e-3, the converged amplitude
 is 0.99802 at leakage 1e-5, 0.98057 at 1e-4 and 0.83484 at 1e-3, against 0.99800, 0.98039 and 0.83333
-from that expression. A useful value is far below the step size. In `float` the weights keep
+from that expression. The amplitude ripples at the reference frequency — over 400 consecutive samples
+after two million it spans 0.0063 %, 0.063 % and 0.63 % of itself at those three leakages — so those
+are readings at one sample and not settled values. A useful value is far below the step size. In `float` the weights keep
 `1 - leakage`, which rounds to one below about 1e-7, so a smaller leakage than that does nothing at
 all.
 
