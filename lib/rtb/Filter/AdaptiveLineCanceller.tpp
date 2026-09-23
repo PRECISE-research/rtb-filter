@@ -38,16 +38,10 @@ namespace rtb {
 
         namespace adaptiveLineCancellerDetail {
 
-            // A rejected value is printed at max_digits10, so that the number named in the message
-            // is the number the caller passed and not a six-digit rounding of it: a step size of
-            // 0.9999999999 is rejected by the round trip through a bandwidth, and "got 1" would
-            // send the reader looking in the wrong place.
-            //
-            // A copy of the helper SosFilter.tpp has under the same name, kept out of namespace
-            // detail where that one lives. It is a copy because neither header includes the other
-            // and there is nowhere shared to put it -- not because the two would collide: that one
-            // is a function template on T and this one takes a double, so in one namespace they
-            // would overload. When Types.h or a Diagnostics.h grows a home for it, both copies go.
+            // max_digits10, so that the number named in a message is the number the caller passed:
+            // a step size of 0.9999999999 is rejected by the round trip through a bandwidth, and
+            // "got 1" would send the reader looking in the wrong place. A copy of the helper
+            // SosFilter.tpp has, because there is nowhere shared to put it.
             [[nodiscard]] inline std::string asText(double value) {
                 std::ostringstream stream;
                 stream << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
@@ -83,9 +77,8 @@ namespace rtb {
                 throw std::invalid_argument("AdaptiveLineCanceller::setParameters: harmonics must be at "
                                             "least 1, got harmonics=0");
 
-            // Named one harmonic at a time rather than as a bound on the product: a caller who asks
-            // for six harmonics of 50 Hz at 500 Hz needs to be told that it is the fifth that does
-            // not fit, because the answer is usually to ask for four and not to resample.
+            // Named one harmonic at a time rather than as a bound on the product: the answer to
+            // six harmonics of 50 Hz at 500 Hz is usually to ask for four, not to resample.
             const double nyquistHz = 0.5 * parameters.sampleRateHz;
             for (std::size_t harmonic = 1; harmonic <= parameters.harmonics; ++harmonic) {
                 const double harmonicHz = static_cast<double>(harmonic) * parameters.fundamentalHz;
@@ -104,22 +97,9 @@ namespace rtb {
                                             "0 <= leakage < 1, got leakage="
                                             + text::asText(parameters.leakage));
 
-            // One step of the loop is w <- ((1 - leakage) I - 2*stepSize r r') w + 2*stepSize x r,
-            // and r r' is rank one with ||r||^2 = harmonics exactly, one unit-amplitude cosine and
-            // sine pair per harmonic. The gain along r is therefore (1 - leakage) - 2*stepSize*
-            // harmonics and the weights converge only while its modulus is below one. At one
-            // harmonic and no leakage that is stepSize < 1, which is also where the equivalent
-            // notch puts its poles on the unit circle -- but the unit-circle argument is the
-            // one-harmonic case, not the general one, and the class default is three harmonics.
-            //
-            // Measured on 6000 samples of unit-variance noise: three harmonics reach 3.0e+99 at
-            // stepSize 0.34 and go non-finite at 0.5, where this bound is 0.33333, while 0.33 stays
-            // under 35; one harmonic at leakage 0.5 goes non-finite at 0.76 and stays under 25 at
-            // 0.74, where the bound is 0.75. Just inside the bound is stable but barely damped, so
-            // it is a bound and not a recommendation. Divergence ends in weights that are NaN, and
-            // the input that produced them is finite, so the non-finite input policy never fires and
-            // nothing downstream is told. That is why this is rejected at set-up instead of
-            // documented as a caution.
+            // The weight update's gain along the reference is (1 - leakage) - 2*stepSize*harmonics,
+            // and the weights converge only while its modulus is below one. Just inside the bound
+            // is stable but barely damped, so it is a bound and not a recommendation.
             const double stepSizeBound =
                 (2.0 - parameters.leakage) / (2.0 * static_cast<double>(parameters.harmonics));
             if (!std::isfinite(parameters.stepSize) || parameters.stepSize <= 0.0
@@ -132,10 +112,8 @@ namespace rtb {
                                             + " with harmonics=" + std::to_string(parameters.harmonics)
                                             + " and leakage=" + text::asText(parameters.leakage));
 
-            // Both allocations happen before anything is stored, and the two stores are moves,
-            // which a vector's move assignment makes noexcept. A std::bad_alloc from either
-            // therefore leaves the canceller describing the design it already had, rather than
-            // describing a design its weights do not implement.
+            // Both allocations happen before anything is stored and the two stores are noexcept
+            // moves, so a std::bad_alloc leaves the canceller describing the design it had.
             std::vector<T> newWeights(2 * parameters.harmonics, T{});
             std::vector<T> newReference(2 * parameters.harmonics, T{});
 
@@ -158,10 +136,8 @@ namespace rtb {
 
             T estimate{};
             for (std::size_t harmonic = 0; harmonic < p_.harmonics; ++harmonic) {
-                // The angle is formed as a multiple of the accumulated fundamental phase rather
-                // than from one accumulator per harmonic: h accumulators drift apart from each
-                // other, this one cannot, and std::cos reduces an argument of up to harmonics*2pi
-                // without help.
+                // A multiple of the accumulated fundamental phase rather than one accumulator per
+                // harmonic, which would drift apart.
                 const double angle = phase_ * static_cast<double>(harmonic + 1);
                 const std::size_t cosineIndex = 2 * harmonic;
                 reference_[cosineIndex] = static_cast<T>(std::cos(angle));
@@ -189,8 +165,6 @@ namespace rtb {
         template <std::floating_point T>
         void AdaptiveLineCanceller<T>::process(std::span<const T> in, std::span<T> out) noexcept {
             assert(in.size() == out.size());
-            // Sample i is read before sample i is written and no other sample is touched, which is
-            // what makes this correct when the two spans are the same memory.
             for (std::size_t i = 0; i < in.size(); ++i)
                 out[i] = filter(in[i]);
         }
@@ -228,9 +202,7 @@ namespace rtb {
                 return T{};
             const std::size_t cosineIndex = 2 * (harmonic - 1);
             // wc cos + ws sin = hypot(wc, ws) * cos(angle - atan2(ws, wc)), so the phase that makes
-            // the estimate read as amplitude*cos(h w0 n + phase) is the NEGATED arc tangent. The
-            // sign is the one thing here a caller cannot check by eye, and getting it backwards
-            // mirrors every recovered phase about zero.
+            // the estimate read as amplitude*cos(h w0 n + phase) is the NEGATED arc tangent.
             return std::atan2(-weights_[cosineIndex + 1], weights_[cosineIndex]);
         }
 
@@ -245,12 +217,9 @@ namespace rtb {
                                             "and positive, got bandwidthHz=" + text::asText(bandwidthHz));
 
             const double stepSize = std::numbers::pi * bandwidthHz / sampleRateHz;
-            // Rejected here rather than left to setParameters, so that the message can name the
-            // bandwidth the caller actually asked for instead of the step size it turned into.
-            // One is the step-size bound at ONE harmonic with no leakage, which is the most this
-            // helper can know: it is handed neither. With more harmonics the bound falls to
-            // (2 - leakage)/(2*harmonics), so a step size this returns can still be refused by
-            // setParameters -- and that message names harmonics and leakage, which this one cannot.
+            // Rejected here so that the message can name the bandwidth the caller asked for. One is
+            // the bound at ONE harmonic with no leakage, which is the most this helper can know, so
+            // a step size it returns can still be refused by setParameters.
             if (stepSize >= 1.0)
                 throw std::invalid_argument("lineCancellerStepFromBandwidth: bandwidthHz="
                                             + text::asText(bandwidthHz) + " at sampleRateHz="

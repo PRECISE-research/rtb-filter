@@ -36,13 +36,11 @@
 namespace rtb {
     namespace filter {
 
-        // Named for this header rather than shared: a second definition of a name like asText in
-        // rtb::filter::detail, with a different body, would be an ODR violation in any translation
-        // unit that included both headers.
+        // Named for this header rather than shared: a second asText in rtb::filter::detail, with a
+        // different body, would be an ODR violation wherever both headers are included.
         namespace stateSpaceDetail {
 
-            // Diagnostics print at max_digits10 so that the value named in the message is the value
-            // the caller passed and not a six-digit rounding of it.
+            // max_digits10, so that the value named in a diagnostic is the value the caller passed.
             [[nodiscard]] inline std::string asText(double value) {
                 std::ostringstream stream;
                 stream << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
@@ -61,9 +59,8 @@ namespace rtb {
                 throw std::invalid_argument("StateSpaceFilter::setParameters: cutoffHz must be finite and "
                                             "positive, got cutoffHz="
                                             + stateSpaceDetail::asText(parameters.cutoffHz));
-            // Mode::Legacy exists to reproduce the pre-1.0 numbers exactly, and those were produced
-            // without pre-warping. Silently ignoring prewarp there would make getParameters()
-            // describe a filter that is not running.
+            // The pre-1.0 numbers were produced without pre-warping, and silently ignoring prewarp
+            // would make getParameters() describe a filter that is not running.
             if (parameters.mode == Mode::Legacy && parameters.prewarp)
                 throw std::invalid_argument("StateSpaceFilter::setParameters: Mode::Legacy reproduces the "
                                             "pre-1.0 numbers exactly and those had no pre-warping, got "
@@ -96,21 +93,10 @@ namespace rtb {
 
         template <std::floating_point T>
         double StateSpaceFilter<T>::angularCutoff(double h) const noexcept {
-            // Pre-warping puts the DIGITAL cutoff where it was asked for. The bilinear transform
-            // compresses the frequency axis, so without it a design lands low by a factor of
-            // tan(pi*f0*h)/(pi*f0*h): 300 Hz at 1 kHz turns over at 240.6 Hz and 6 Hz at 100 Hz at
-            // 5.93 Hz. Below about f0/fs = 0.01 the two agree to better than the 0.005 dB the gain
-            // is asserted to, which is why the pre-1.0 code got away without it at 6 Hz and 1 kHz.
-            //
-            // (2/h)*tan(pi*f0*h) tends to 2*pi*f0 as h tends to zero, so a repeated timestamp takes
-            // the limit rather than 0 * infinity. The tangent's argument never reaches pi/2 here:
-            // both entry points reseed instead of stepping across a gap that long.
-            //
-            // The limit is taken for every step below the smallest normal double, not only for
-            // h = 0: 2/h is already infinite there, the tangent's argument is subnormal, and their
-            // product overflows, after which h*h*a is 0 * infinity and a NaN goes into the state and
-            // stays there. Measured before this guard: h = 1e-310 returned a NaN from which the
-            // filter never recovered. No normal step is anywhere near, so this costs nothing.
+            // (2/h)*tan(pi*f0*h) tends to 2*pi*f0 as h tends to zero, so the limit is taken rather
+            // than 0 * infinity -- for every step below the smallest normal double and not only for
+            // h = 0, because 2/h is already infinite there: measured, h = 1e-310 put a NaN into the
+            // state that the filter never recovered from.
             if (!p_.prewarp || !(h > std::numeric_limits<double>::min()))
                 return 2 * std::numbers::pi * p_.cutoffHz;
             return (2 / h) * std::tan(std::numbers::pi * p_.cutoffHz * h);
@@ -118,22 +104,17 @@ namespace rtb {
 
         template <std::floating_point T>
         void StateSpaceFilter<T>::updateCoefficients(double h) noexcept {
-            // Cached on the EXACT step and cutoff they were built from. A stream that keeps one step
-            // for hours -- which is what filterTimeStep and a clock measured from the start of the
-            // stream give -- would otherwise recompute a tangent and five products per sample for an
-            // answer that has not changed; a stream whose step wanders by an ulp misses the cache
-            // and recomputes, which is the correct answer rather than a stale one. An epoch-sized
-            // clock misses it at nearly every sample, because the difference of two timestamps near
-            // 1.8e9 s is quantised differently each time: correct, and no faster than no cache.
+            // Cached on the EXACT step and cutoff they were built from: a step that wanders by an
+            // ulp misses the cache and recomputes, which is the correct answer rather than a stale
+            // one.
             if (h == cachedDt_ && p_.cutoffHz == cachedCutoffHz_)
                 return;
             const double w0 = angularCutoff(h);
             const double a = w0 * w0;
             const double b = std::numbers::sqrt2 * w0;
-            // One division, not seven: the five coefficients share a denominator, and the input
-            // coefficient of the second row is exactly the negative of derivativeFromValue -- the
-            // same product with the sign moved, which IEEE-754 multiplication makes bit-exact, and
-            // 358218 random (cutoffHz, h) pairs agree in every bit -- so it is not stored.
+            // The input coefficient of the second row is exactly the negative of
+            // derivativeFromValue -- bit-exact on all 358218 random (cutoffHz, h) pairs tried --
+            // so it is not stored.
             const double inverse = 1 / (4 + 2 * h * b + h * h * a);
             c_.squaredFrequency = a;
             c_.damping = b;
@@ -151,27 +132,18 @@ namespace rtb {
             updateCoefficients(h);
             const double a = c_.squaredFrequency;
             const double b = c_.damping;
-            // The trapezoid over the INPUT: the new sample averaged with the previous raw sample.
+            // The trapezoid is over the INPUT, not the previous output.
             const double middle = 0.5 * (static_cast<double>(value) + static_cast<double>(lastRawValue_));
             const double y = c_.valueFromValue * lastValue_ + c_.valueFromDerivative * lastFirstDerivative_
                              + c_.valueFromInput * middle;
             const double yd = c_.derivativeFromValue * lastValue_
                               + c_.derivativeFromDerivative * lastFirstDerivative_
                               - c_.derivativeFromValue * middle;
-            // The acceleration is read straight off the second state equation at the new state and
-            // the CURRENT raw input, rather than differenced backwards out of yd. Measured against
-            // the analytic acceleration of a filtered 1 Hz sine, 20 Hz cutoff at 1 kHz: 6.6e-6
-            // relative here, 3.1e-3 for the backward difference, 1.26 for the same equation
-            // evaluated at the midpoint input. It also removes a division by h, and with it the 0/0
-            // that a repeated timestamp used to produce: at h = 0 this step leaves the state exactly
-            // where it was and the acceleration stays finite.
-            //
-            // The price is that the sample itself reaches the acceleration directly -- the gain from
-            // input to ydd tends to a at high frequency -- so noise on the input is not smoothed out
-            // of the reported acceleration the way the backward difference smoothed it. Measured
-            // with 1 % white noise on a 1 Hz sine, 6 Hz at 1 kHz: rms 27.9 -> 31.4 and peak
-            // 39.5 -> 86.6, against 26.4 -> 27.4 and 37.4 -> 60.9 differenced. A caller who wants
-            // the old smoothing wants a lower cutoff, not a worse acceleration.
+            // Read off the second state equation at the new state and the CURRENT raw input rather
+            // than differenced out of yd: 6.6e-6 relative against 3.1e-3 differenced, on a filtered
+            // 1 Hz sine at a 20 Hz cutoff and 1 kHz. It also removes the division by h, so a
+            // repeated timestamp leaves the acceleration finite. The price is that the input
+            // reaches it directly, so noise on it is no longer smoothed.
             lastSecondDerivative_ = static_cast<T>(a * (value - y) - b * yd);
             lastValue_ = static_cast<T>(y);
             lastFirstDerivative_ = static_cast<T>(yd);
@@ -179,10 +151,9 @@ namespace rtb {
 
         template <std::floating_point T>
         void StateSpaceFilter<T>::advanceLegacy(T value, double h) noexcept {
-            // The pre-1.0 recursion, kept operation for operation because Mode::Legacy is only
-            // worth anything if it is bit-exact: same order of the products, same division by the
-            // denominator rather than a multiplication by its inverse, same backward-difference
-            // acceleration, and the input term taken against the previous filtered OUTPUT.
+            // Kept operation for operation because Mode::Legacy is only worth anything if it is
+            // bit-exact: same order of the products, same division by the denominator, same
+            // backward-difference acceleration, input term against the previous filtered OUTPUT.
             const double cutoff = p_.cutoffHz;
             const double a = (2 * std::numbers::pi * cutoff) * (2 * std::numbers::pi * cutoff);
             const double b = std::numbers::sqrt2 * 2 * std::numbers::pi * cutoff;
@@ -196,10 +167,7 @@ namespace rtb {
             const double y = A * lastValue_ + B * lastFirstDerivative_ + E * (value + lastValue_) / 2;
             const double yd = C * lastValue_ + D * lastFirstDerivative_ + F * (value + lastValue_) / 2;
             // The recursion runs in double whatever T is, so a float filter keeps double-precision
-            // state through the step and rounds once on the way out. The three conversions are
-            // written out because an implicit one is a warning the compiler is right to give: at
-            // T = float these lines do lose digits, and the loss should be somebody's decision
-            // rather than a silent consequence of the state being narrower than the arithmetic.
+            // state through the step and rounds once on the way out.
             lastSecondDerivative_ = static_cast<T>((yd - lastFirstDerivative_) / h);
             lastValue_ = static_cast<T>(y);
             lastFirstDerivative_ = static_cast<T>(yd);
@@ -216,9 +184,7 @@ namespace rtb {
                 lastInputFinite_ = true;
                 return false;
             }
-            // Hold: the last valid output is returned again and the state is not touched, so the
-            // samples after the bad one are the samples they would have been if it had never been
-            // offered. A NaN in a recursive filter is otherwise permanent.
+            // Held: a NaN in a recursive filter is otherwise permanent.
             lastInputFinite_ = false;
             return true;
         }
@@ -227,8 +193,7 @@ namespace rtb {
         T StateSpaceFilter<T>::reseedOrIgnore(T value, double newTime) noexcept {
             if (p_.outOfOrderTimestamps == TimestampPolicy::Ignore)
                 return lastValue_;
-            // Reset. A timestamp that is not finite cannot become the clock, so the clock stays
-            // where it was and only the state starts again.
+            // Reset. A timestamp that is not finite cannot become the clock.
             seedFrom(value, std::isfinite(newTime) ? newTime : lastTime_);
             return lastValue_;
         }
@@ -246,8 +211,6 @@ namespace rtb {
                                                 + stateSpaceDetail::asText(lastTime_));
                 return reseedOrIgnore(value, timeSeconds);
             }
-            // A first sample has nothing behind it, and a gap the pre-warped recursion has no
-            // meaning across leaves nothing behind it either.
             if (!initialised_ || isBeyondPrewarp(timeSeconds - lastTime_)) {
                 seedFrom(value, timeSeconds);
                 return lastValue_;
@@ -309,10 +272,9 @@ namespace rtb {
         template <std::floating_point T>
         void StateSpaceFilter<T>::resetState(double timeSeconds, T value, T firstDerivative,
                                              T secondDerivative) noexcept {
-            // A state that is not finite would be permanent, and this overload cannot report it, so
-            // it falls back to rest and lets the next sample seed the filter. Measured before this
-            // check: resetState(NaN, 1, 0, 0) left every later output NaN, with the out-of-order
-            // policy unable to fire because a NaN timestamp is never behind the one after it.
+            // A non-finite state is permanent and this overload cannot report it: measured,
+            // resetState(NaN, 1, 0, 0) left every later output NaN, and the out-of-order policy
+            // could not fire because a NaN timestamp is never behind the one after it.
             if (!std::isfinite(timeSeconds) || !std::isfinite(static_cast<double>(value))
                 || !std::isfinite(static_cast<double>(firstDerivative))
                 || !std::isfinite(static_cast<double>(secondDerivative))) {
@@ -321,14 +283,12 @@ namespace rtb {
             }
             lastTime_ = timeSeconds;
             lastValue_ = value;
-            // The raw value too, so that the next sample is filtered against the state it was given
-            // rather than seeding over it.
+            // The raw value too, so that the next sample is filtered against the given state.
             lastRawValue_ = value;
             lastFirstDerivative_ = firstDerivative;
             lastSecondDerivative_ = secondDerivative;
             initialised_ = true;
             lastInputFinite_ = true;
-            // The state came from the caller rather than from a sample, so nothing was seeded.
             lastSampleSeeded_ = false;
         }
 

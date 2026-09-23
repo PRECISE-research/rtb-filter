@@ -57,11 +57,8 @@ namespace rtb {
             const std::string where = "LmsFilter::setParameters: ";
             if (parameters.taps == 0)
                 throw std::invalid_argument(where + "taps must be at least 1, got taps=0");
-            // A tap count the buffers cannot even index is a bad parameter, and the contract says a
-            // bad parameter is a std::invalid_argument naming it: without this line SIZE_MAX leaves
-            // std::vector to throw std::length_error, which names nothing. A count that is
-            // representable but larger than the machine will allocate still arrives as
-            // std::bad_alloc from the two allocations below, and that is deliberate -- it is a
+            // Without this, SIZE_MAX leaves std::vector to throw std::length_error, which names
+            // nothing. A std::bad_alloc from the allocations below is left alone: that is a
             // resource failure and not a value the class can rule out.
             if (parameters.taps > weights_.max_size())
                 throw std::invalid_argument(where + "taps must be at most "
@@ -70,8 +67,8 @@ namespace rtb {
             if (!std::isfinite(parameters.stepSize))
                 throw std::invalid_argument(where + "stepSize must be finite, got stepSize="
                                             + asText(parameters.stepSize));
-            // The two rules do not share a range, and the message says which rule it is enforcing:
-            // a step size that is fine for one is a divergence or a crawl in the other.
+            // The message says which rule it is enforcing: a step size that is fine for one is a
+            // divergence or a crawl in the other.
             if (parameters.normalisation == Normalisation::Power) {
                 if (parameters.stepSize <= 0.0 || parameters.stepSize >= 2.0)
                     throw std::invalid_argument(where
@@ -79,9 +76,8 @@ namespace rtb {
                                                   "the open interval (0, 2), got stepSize="
                                                 + asText(parameters.stepSize));
             } else {
-                // The upper bound for unnormalised LMS is 1/(taps * E[u^2]), which depends on the
-                // reference and so cannot be checked here. Only the sign can be, and the header
-                // says where the rest of the bound lives.
+                // The unnormalised bound 1/(taps * E[u^2]) depends on the reference, so only the
+                // sign can be checked here.
                 if (parameters.stepSize <= 0.0)
                     throw std::invalid_argument(where
                                                 + "with Normalisation::None the stepSize must be "
@@ -98,11 +94,9 @@ namespace rtb {
                                               "regularisation="
                                             + asText(parameters.regularisation));
 
-            // Checked here and not left to the sample loop: with stepSize*leakage above 1 the decay
-            // factor is negative, so every weight changes sign on every sample and the filter
-            // oscillates instead of forgetting -- which reads as an unstable step size rather than
-            // as the leakage it actually is. At exactly 1 the weights are zeroed every sample and
-            // the canceller cancels nothing.
+            // Above 1 the decay factor is negative, so every weight changes sign on every sample
+            // and the filter oscillates instead of forgetting; at exactly 1 the weights are zeroed
+            // every sample and the canceller cancels nothing.
             const double leakFactor = 1.0 - parameters.stepSize * parameters.leakage;
             if (leakFactor <= 0.0)
                 throw std::invalid_argument(where
@@ -113,10 +107,8 @@ namespace rtb {
                                             + " with stepSize=" + asText(parameters.stepSize)
                                             + ", which gives " + asText(leakFactor));
 
-            // Both allocations happen before anything is stored, and the two stores are moves,
-            // which a vector's move assignment makes noexcept. A std::bad_alloc from either
-            // therefore leaves the filter describing the parameters it already had, rather than
-            // describing a tap count its buffers do not have.
+            // Both allocations happen before anything is stored and the two stores are noexcept
+            // moves, so a std::bad_alloc leaves the filter describing the parameters it had.
             std::vector<T> newWeights(parameters.taps, T{});
             std::vector<T> newHistory(parameters.taps, T{});
 
@@ -124,9 +116,8 @@ namespace rtb {
             weights_ = std::move(newWeights);
             history_ = std::move(newHistory);
             leakFactor_ = static_cast<T>(leakFactor);
-            // The LMS factor 2 is folded in here rather than written in the sample loop, so that
-            // the two rules share one multiply and the loop has nothing to branch on but the
-            // denominator.
+            // The LMS factor 2 is folded in here, so that the two rules share one multiply and the
+            // sample loop has nothing to branch on but the denominator.
             step_ = static_cast<T>(parameters.normalisation == Normalisation::Power
                                        ? parameters.stepSize
                                        : 2.0 * parameters.stepSize);
@@ -136,9 +127,7 @@ namespace rtb {
 
         template <std::floating_point T>
         T LmsFilter<T>::filter(T desired, T reference) noexcept {
-            // Both arguments, because either one poisons the weights: a non-finite reference enters
-            // the window and multiplies every future update, and a non-finite desired arrives as a
-            // non-finite error and does the same.
+            // Both arguments, because either one poisons the weights.
             if (!std::isfinite(desired) || !std::isfinite(reference)) {
                 lastInputFinite_ = false;
                 return error_;
@@ -146,18 +135,16 @@ namespace rtb {
             lastInputFinite_ = true;
 
             const std::size_t taps = history_.size();
-            // Only reachable on a moved-from object, whose buffers a move assignment empties. The
-            // alternative is an index of SIZE_MAX two lines below.
+            // Only reachable on a moved-from object; the alternative is an index of SIZE_MAX below.
             if (taps == 0) {
                 estimate_ = T{};
                 error_ = desired;
                 return desired;
             }
 
-            // The window walks BACKWARDS, so that the newest sample sits at writeIndex_ and the
-            // samples from there to the end of the buffer, then from the start back to writeIndex_,
-            // are the taps in order. That is what lets both loops below run over two contiguous
-            // runs with no modulo per tap.
+            // The window walks BACKWARDS, so that the taps in order are the samples from
+            // writeIndex_ to the end of the buffer and then from the start back to writeIndex_:
+            // two contiguous runs, and no modulo per tap.
             writeIndex_ = (writeIndex_ == 0 ? taps : writeIndex_) - 1;
             const T evicted = history_[writeIndex_];
             history_[writeIndex_] = reference;
@@ -172,23 +159,16 @@ namespace rtb {
 
             power_ += reference * reference - evicted * evicted;
             ++sinceRefresh_;
-            // A running sum that is not finite, or that has gone below zero, is recomputed on the
-            // spot and not at the next interval, because either one is a canceller that has stopped
-            // learning: the denominator guard below refuses the update, and nothing in the API says
-            // so. The unusable value is reachable from finite inputs alone -- a reference sample
-            // whose square overflows leaves power_ at +inf, and the eviction taps samples later
-            // computes inf - inf, which is a NaN that the incremental form can never clear.
-            // Measured before this line existed: one float reference sample of 1e30 among ordinary
-            // ones froze the weights for the whole rest of the run while isLastInputFinite() went
-            // on reporting true.
+            // Recomputed on the spot and not at the next interval, because either state is a
+            // canceller that has stopped learning and nothing in the API says so. Both are
+            // reachable from finite inputs alone: a reference sample whose square overflows leaves
+            // power_ at +inf, and the eviction taps samples later computes inf - inf. Measured
+            // before this line existed, one float sample of 1e30 among ordinary ones froze the
+            // weights for the rest of the run while isLastInputFinite() reported true.
             const bool powerIsUnusable = !std::isfinite(power_) || power_ < T{};
             if (powerIsUnusable
                 || (p_.powerRefreshInterval != 0 && sinceRefresh_ >= p_.powerRefreshInterval)) {
-                // O(taps) once every powerRefreshInterval samples, so O(taps/interval) amortised.
-                // At the default 4096 that is a fraction of a multiply per sample, and it allocates
-                // nothing, so the real-time contract holds. The repair arm is O(taps) on every
-                // sample for which the exact sum is itself infinite, which is the taps samples an
-                // overflowing reference spends inside the window and no longer.
+                // O(taps/interval) amortised, and it allocates nothing.
                 T exact{};
                 for (const T value : history_)
                     exact += value * value;
@@ -199,18 +179,16 @@ namespace rtb {
             T gain{};
             if (p_.normalisation == Normalisation::Power) {
                 const T denominator = regularisation_ + power_;
-                // Written as a positive test so that a NaN denominator skips the update instead of
-                // taking it. A denominator that is not positive means a silent reference with no
-                // regularisation, or a running sum that has drifted below zero: either way there is
-                // no step to take, and dividing would put an infinity into every weight.
+                // A positive test, so that a NaN denominator skips the update instead of taking it
+                // and putting an infinity into every weight.
                 if (denominator > T{})
                     gain = step_ / denominator;
             } else {
                 gain = step_;
             }
 
-            // One loop for both rules, and it runs even when gain is zero, because the leakage is
-            // part of it: a filter that is not adapting should still be forgetting.
+            // It runs even when gain is zero, because the leakage is part of it: a filter that is
+            // not adapting should still be forgetting.
             const T scaled = gain * error;
             k = 0;
             for (std::size_t i = writeIndex_; i < taps; ++i, ++k)
@@ -228,8 +206,6 @@ namespace rtb {
                                    std::span<T> out) noexcept {
             assert(desired.size() == reference.size());
             assert(desired.size() == out.size());
-            // Sample i is read from both inputs before sample i is written and no other sample is
-            // touched, which is what makes this correct when out aliases either input.
             for (std::size_t i = 0; i < desired.size(); ++i)
                 out[i] = filter(desired[i], reference[i]);
         }
@@ -256,10 +232,8 @@ namespace rtb {
                                             + std::to_string(weights.size())
                                             + " with taps=" + std::to_string(weights_.size()));
             for (std::size_t k = 0; k < weights.size(); ++k) {
-                // The same argument as SosFilter's non-finite steady-state seed: this value goes
-                // straight into the estimate and from there into every later weight, while
-                // filter() sees nothing but finite samples and isLastInputFinite() goes on
-                // reporting true.
+                // It would go straight into the estimate and from there into every later weight,
+                // while filter() saw nothing but finite samples.
                 if (!std::isfinite(weights[k]))
                     throw std::invalid_argument("LmsFilter::setWeights: weight " + std::to_string(k)
                                                 + " is not finite, got " + asText(static_cast<double>(weights[k])));

@@ -40,13 +40,9 @@ namespace rtb {
 
         namespace detail {
 
-            // Named apart from SosFilter.tpp's detail::asText rather than shared with it: two
-            // function templates of the same name and signature in the same namespace, defined in
-            // two headers that are routinely included together, is a redefinition, and there is no
-            // diagnostics header to hold the single copy that would fix it properly.
-            //
-            // Every value the caller passed is printed at max_digits10, so that the number named in
-            // the message is the number that was passed and not a six-digit rounding of it.
+            // Named apart from SosFilter.tpp's detail::asText rather than shared with it: one name
+            // defined twice in two headers that are routinely included together is a redefinition.
+            // max_digits10, so that the number named in a message is the number that was passed.
             template <typename T>
             [[nodiscard]] inline std::string combValueText(T value) {
                 std::ostringstream stream;
@@ -54,11 +50,8 @@ namespace rtb {
                 return stream.str();
             }
 
-            // Six significant digits, for the two DERIVED numbers in the integer-delay message.
-            // Those are not values anybody passed: one says "this ratio is not a whole number" and
-            // the other says "here is a fundamental that is". 16.6667 makes the first point and
-            // 58.8235 the second; 16.666666666666668 and 58.823529411764703 make both of them
-            // harder to read and neither of them better.
+            // Six significant digits, for the two DERIVED numbers in the integer-delay message:
+            // 16.6667 and 58.8235 make their point and the full expansions do not make it better.
             [[nodiscard]] inline std::string combShortText(double value) {
                 std::ostringstream stream;
                 stream << value;
@@ -86,8 +79,8 @@ namespace rtb {
                 throw std::invalid_argument(where + "fundamentalHz must be finite and positive, got "
                                             "fundamentalHz="
                                             + detail::combValueText(parameters.fundamentalHz));
-            // At or above Nyquist there is no comb: the delay would be two samples or fewer and the
-            // "harmonic series" would be the one feature the design already has at DC.
+            // At or above Nyquist the delay would be two samples or fewer and the harmonic series
+            // would be the one feature the design already has at DC.
             if (parameters.fundamentalHz >= 0.5 * parameters.sampleRateHz)
                 throw std::invalid_argument(where + "fundamentalHz must be below Nyquist, got fundamentalHz="
                                             + detail::combValueText(parameters.fundamentalHz)
@@ -99,23 +92,15 @@ namespace rtb {
                 throw std::invalid_argument(where + "integerDelayTolerance must be finite and "
                                             "non-negative, got integerDelayTolerance="
                                             + detail::combValueText(parameters.integerDelayTolerance));
-            // Validated for both forms, as Parameters says: r is what makes the feedback form
-            // stable, and a value that would be rejected there is rejected here whatever the form
-            // currently is.
             if (!std::isfinite(parameters.feedback) || parameters.feedback < 0.0
                 || parameters.feedback >= 1.0)
                 throw std::invalid_argument(where + "feedback must satisfy 0 <= feedback < 1, got feedback="
                                             + detail::combValueText(parameters.feedback));
 
             const double ratio = parameters.sampleRateHz / parameters.fundamentalHz;
-            // Nothing above bounds the ratio: fundamentalHz only has to be positive and below
-            // Nyquist, so a fundamental given in the wrong unit can ask for a delay line of 1e303
-            // samples. The cast to std::size_t below is undefined for a double the type cannot
-            // represent, and the two vectors are sized from it, so std::vector would be the one
-            // reporting the mistake -- as a std::length_error, which is not the exception this
-            // class promises. Ten million samples is a 160 MB pair of delay lines and, even at a
-            // 1 MHz sample rate, a fundamental of 0.1 Hz: past there it is a units mistake and not
-            // a comb.
+            // Nothing above bounds the ratio, so a fundamental in the wrong unit can ask for a
+            // delay line of 1e303 samples, which the cast to std::size_t below cannot represent.
+            // Ten million samples is a 160 MB pair of delay lines and, at 1 MHz, 0.1 Hz.
             constexpr std::size_t maximumDelaySamples = 10000000;
             if (ratio > static_cast<double>(maximumDelaySamples))
                 throw std::invalid_argument(
@@ -127,10 +112,8 @@ namespace rtb {
 
             const double rounded = std::round(ratio);
             const double deviation = std::abs(ratio - rounded);
-            // The deviation is printed as well as the ratio because it is the number the tolerance
-            // is compared against, and it is the only one that still says something when the ratio
-            // is just outside: six significant digits of 39.9999999999992 are "40", and a message
-            // that says "must be an integer ... gives 40" tells the caller nothing.
+            // The deviation is printed as well as the ratio: six significant digits of
+            // 39.9999999999992 are "40", and "must be an integer ... gives 40" says nothing.
             if (deviation > parameters.integerDelayTolerance)
                 throw std::invalid_argument(
                     where + "sampleRateHz/fundamentalHz must be an integer; sampleRateHz="
@@ -150,19 +133,16 @@ namespace rtb {
 
             const bool isFeedback = (parameters.form == Form::Feedback);
             const bool isNotching = (parameters.response == Response::Notching);
-            // The feedforward forms have no r at all, so theirs is 0 whatever Parameters carries;
-            // that is also what makes the sample loop one expression for all four combinations.
+            // The feedforward forms have no r, which is what makes the sample loop one expression
+            // for all four combinations.
             const double r = isFeedback ? parameters.feedback : 0.0;
-            // g is chosen to make |H| exactly 1 where the comb is meant to pass: midway between
-            // nulls for feedback notching, at the harmonics for feedback peaking, and at the single
-            // point the feedforward lobe peaks.
+            // g makes |H| exactly 1 where the comb is meant to pass.
             const double gain = isFeedback ? (isNotching ? (1.0 + r) / 2.0 : (1.0 - r) / 2.0) : 0.5;
             const double bandwidth = isFeedback ? (1.0 - r) * parameters.fundamentalHz / std::numbers::pi
                                                 : parameters.fundamentalHz / 2.0;
 
-            // Both allocations happen before anything is stored, and the two stores are moves,
-            // which a vector's move assignment makes noexcept. A std::bad_alloc from either
-            // therefore leaves the filter describing the design it already had.
+            // Both allocations happen before anything is stored and the two stores are noexcept
+            // moves, so a std::bad_alloc leaves the filter describing the design it already had.
             std::vector<T> newDelayX(delaySamples, T{});
             std::vector<T> newDelayY(delaySamples, T{});
 
@@ -192,13 +172,12 @@ namespace rtb {
             lastInputFinite_ = true;
             const std::size_t index = readWriteIndex_;
             // One expression for all four transfer functions: numeratorSign_ places the zeros and
-            // feedback_ is 0 for the feedforward forms. 3 multiplies and 2 adds, 2 loads and
-            // 2 stores into the delay line.
+            // feedback_ is 0 for the feedforward forms.
             const T y = gain_ * (x + numeratorSign_ * delayX_[index]) + feedback_ * delayY_[index];
             delayX_[index] = x;
             delayY_[index] = y;
-            // The wrap is a comparison, not a modulo: D is a run-time value, so % would put an
-            // integer division in the sample loop, and the index only ever advances by one.
+            // A comparison and not a modulo: D is a run-time value, so % would put an integer
+            // division in the sample loop.
             const std::size_t next = index + 1;
             readWriteIndex_ = (next < delayX_.size()) ? next : 0;
             lastOutput_ = y;
@@ -208,8 +187,6 @@ namespace rtb {
         template <std::floating_point T>
         void CombFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept {
             assert(in.size() == out.size());
-            // Sample i is read before sample i is written and no other sample is touched, which is
-            // what makes this correct when the two spans are the same memory.
             for (std::size_t i = 0; i < in.size(); ++i)
                 out[i] = filter(in[i]);
         }
@@ -234,16 +211,14 @@ namespace rtb {
                 resetState();
                 return;
             }
-            // H(z=1): gain*(1 + sign)/(1 - r), which is 0 for either notching form -- the zero at
-            // DC -- and exactly 1 for either peaking form. 1 - feedback_ is never 0, because
-            // setParameters rejects feedback >= 1.
+            // H(z=1): 0 for either notching form and exactly 1 for either peaking form.
+            // 1 - feedback_ is never 0, because setParameters rejects feedback >= 1.
             const T dcGain = gain_ * (T{ 1 } + numeratorSign_) / (T{ 1 } - feedback_);
             const T settled = steadyValue * dcGain;
             std::fill(delayX_.begin(), delayX_.end(), steadyValue);
             std::fill(delayY_.begin(), delayY_.end(), settled);
             readWriteIndex_ = 0;
-            // The held output for a non-finite first sample is the settled one, not zero: a filter
-            // that was told what it is starting from should not answer a dropout with 0.
+            // A filter that was told what it is starting from should not answer a dropout with 0.
             lastOutput_ = settled;
             lastInputFinite_ = true;
         }
@@ -279,9 +254,8 @@ namespace rtb {
                                             "bandwidthHz=" + detail::combValueText(bandwidthHz));
             const double feedback = 1.0 - std::numbers::pi * bandwidthHz / fundamentalHz;
             // r = 0 is a filter with no feedback, whose true -3 dB width is fundamentalHz/2 and not
-            // the fundamentalHz/pi this inverse would claim: the narrow-comb approximation has
-            // stopped meaning anything well before here. Refusing is more useful than returning a
-            // number the caller would then build a filter out of.
+            // the fundamentalHz/pi this inverse claims: the narrow-comb approximation has stopped
+            // meaning anything well before here.
             if (feedback <= 0.0)
                 throw std::invalid_argument(where + "bandwidthHz must be below fundamentalHz/pi, got "
                                             "bandwidthHz=" + detail::combValueText(bandwidthHz)
