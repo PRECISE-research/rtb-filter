@@ -28,62 +28,36 @@
 namespace rtb {
     namespace benchmark {
 
-        // A timing harness with no dependency, because this library has none and a benchmark that
-        // needs one is a benchmark nobody runs. It is not a CTest test either: a timing number
-        // depends on what else the machine is doing, so gating a build on one buys a red CI on a
-        // busy runner. The load-independent gates -- zero allocations, sizeof, noexcept -- live in
-        // test/testRealTimeSafety.cpp, and this file is for reading.
+        // A timing harness with no dependency. It is not a CTest test: a timing number depends on
+        // what else the machine is doing. The load-independent gates are in
+        // test/testRealTimeSafety.cpp.
         //
-        // The three things that make a microbenchmark of a filter lie, and what is done about each:
-        //
-        //  1. The compiler deletes the work. Every filter here is a header-only template whose
-        //     result the loop throws away, which is exactly what dead-code elimination is for. Each
-        //     call's result is handed to consume() below, and the harness MEASURES that this is
-        //     enough rather than asserting it: the first two rows the binary prints time the same
-        //     pure body with its result consumed and with its result unused. See the numbers beside
-        //     consume().
-        //  2. The clock is coarse and the work is small. A single Biquad::filter is a couple of
-        //     nanoseconds, which is below the resolution of steady_clock on Windows. So a "call"
-        //     here is a whole pass over a buffer of thousands of samples, and a repetition repeats
-        //     that call until at least 200 ms have gone by. The clock is read once per call, so a
-        //     50 us call pays about 0.03 % for it.
-        //  3. The machine is shared. Eleven repetitions, and the SMALLEST is reported. Each
-        //     repetition is itself a mean over the roughly 1400 passes that fill its 200 ms window,
-        //     so what comes out is the mean of the least disturbed window, not a floor on the cost:
-        //     on a machine that is busy for the whole session every window carries some
-        //     interference and so does this figure. It is the most stable statistic this structure
-        //     offers, and the only honest way to read it is the one doc/benchmarks.md uses --
-        //     record the spread between two runs of the same row and believe nothing smaller.
-        //
-        // What it still does not tell you: a benchmark loop keeps its coefficients and its state in
-        // L1 and its branch predictor perfectly trained, which a real application interleaving a
-        // hundred channels with everything else does not. Read these numbers as an upper bound on
-        // throughput, not as the cost inside a full pipeline.
+        // A "call" here is a whole pass over a buffer of thousands of samples, because a single
+        // Biquad::filter is below the resolution of steady_clock on Windows; a repetition repeats
+        // that call for at least 200 ms; and of the eleven repetitions the SMALLEST is reported.
+        // That is the mean of the least disturbed window and not a floor on the cost, so read it as
+        // doc/benchmarks.md does: record the spread between two runs of a row and believe nothing
+        // smaller. A benchmark loop also keeps its state in L1 and its branch predictor trained, so
+        // these are upper bounds on throughput.
 
-        // Written by every timed call, read by nobody here -- but it has external linkage, so a
-        // translation unit that is not in this program could read it, and neither the store inside
-        // consume() nor anything the stored value depends on can be dropped.
+        // Read by nobody here, but it has external linkage, so neither the store inside consume()
+        // nor anything the stored value depends on can be dropped.
         extern std::atomic<double> sink;
 
         // Where every timed result goes. Defined in Benchmark.cpp ON PURPOSE: the translation unit
-        // that compiles a case sees only this declaration, so it cannot prove the call does
-        // nothing and has to materialise the argument, and the translation unit that does see the
-        // body cannot drop a relaxed store to an object with external linkage. That holds without
-        // asking anything of the compiler -- a volatile local sink relies on the optimiser treating
-        // a volatile store as it should, and an empty-asm barrier does not exist on MSVC x64.
+        // compiling a case sees only this declaration, so it has to materialise the argument, and
+        // the one that sees the body cannot drop a relaxed store to an object with external
+        // linkage. A volatile local sink relies on the optimiser treating a volatile store as it
+        // should, and an empty-asm barrier does not exist on MSVC x64.
         //
-        // Measured on the machine doc/benchmarks.md describes, pinned, best of two runs, ns per
-        // sample for a pure sum of squares over the 16384-sample buffer: 0.634 with the result
-        // consumed against 0.001 with it unused under MSVC 19.44, 0.881 against 0.002 under
-        // clang-cl 19.1.5, and 0.670 against 0.001 under GCC 11.4. Four to seven hundred times,
-        // which is the pass being deleted outright rather than being run faster. So the sink is
-        // load-bearing on every compiler this library is built with, and the two control rows say
-        // so again every time the benchmark is run.
+        // Measured, ns per sample for a pure sum of squares over the 16384-sample buffer: 0.634
+        // consumed against 0.001 unused under MSVC 19.44, 0.881 against 0.002 under clang-cl
+        // 19.1.5, 0.670 against 0.001 under GCC 11.4 -- the pass deleted outright rather than run
+        // faster.
         void consume(double value) noexcept;
 
-        // Whether the timed body's result reaches consume(). Every real case is Consumed; Unused
-        // exists for the two control rows the benchmark prints first, and must not be used for
-        // anything reported as a cost, because what it measures is the compiler.
+        // Unused exists for the two control rows only, and must not be used for anything reported
+        // as a cost, because what it measures is the compiler.
         enum class ResultUse { Consumed, Unused };
 
         inline constexpr std::size_t repetitions{ 11 };
@@ -109,15 +83,11 @@ namespace rtb {
                       << std::fixed << std::setprecision(3) << result.nanosecondsPerOperation << "\n";
         }
 
-        // setup() is run once before each repetition and is NOT timed: it is where a filter's state
-        // is put back where the repetition expects to find it. body() does one call's worth of work
-        // and returns a value that depends on all of it; operationsPerCall says how many operations
-        // that was, and is what the reported nanoseconds are divided by. An "operation" is whatever
-        // the case name says it is -- usually one sample, sometimes one frame of channels or one
-        // response evaluation.
-        //
-        // The row is printed as soon as it is measured rather than at the end, so that a run that is
-        // interrupted still leaves the cases it finished.
+        // setup() is NOT timed: it is where a filter's state is put back where the repetition
+        // expects to find it. body() does one call's worth of work and returns a value that depends
+        // on all of it; operationsPerCall is what the reported nanoseconds are divided by, and an
+        // "operation" is whatever the case name says it is. The row is printed as soon as it is
+        // measured, so that an interrupted run still leaves the cases it finished.
         template <ResultUse resultUse = ResultUse::Consumed, class Setup, class Body>
         Result run(const std::string& name, std::size_t operationsPerCall, Setup setup, Body body) {
             using Clock = std::chrono::steady_clock;
@@ -131,9 +101,8 @@ namespace rtb {
                     static_cast<void>(body());
             };
 
-            // Warm-up. It pays for the first-touch page faults on the buffers, gets the code into
-            // the instruction cache, and gives a laptop's clock the chance to come off its idle
-            // frequency before the first repetition is the one that counts.
+            // Warm-up: the first-touch page faults, the instruction cache, and a laptop's clock
+            // coming off its idle frequency, all paid for before the first repetition counts.
             setup();
             const auto warmUpStart = Clock::now();
             while (Clock::now() - warmUpStart < warmUpTime)
@@ -162,12 +131,8 @@ namespace rtb {
             return result;
         }
 
-        // sizeof is part of the baseline and not an afterthought: it is what says whether a filter
-        // fits beside the data it filters, and it is the number that moves when somebody adds a
-        // state word or a vtable. Printed here so that the table and the sizes come out of the same
-        // binary, compiled the same way -- on Windows a size can differ between compilers and
-        // between /MD and /MT, so a size quoted from a different build is a size for a different
-        // program.
+        // Printed from this binary so that the table and the sizes are compiled the same way: a
+        // size can differ between compilers and between /MD and /MT.
         inline void printSizeRow(const std::string& name, std::size_t bytes) {
             std::cout << std::left << std::setw(54) << name << std::right << std::setw(12) << bytes
                       << "\n";

@@ -1,10 +1,10 @@
 # One executable, off by default, and deliberately NOT registered with add_test: a timing number
-# depends on what else the machine is doing, so gating a build on one buys a red CI on a busy
-# runner. The regression gates that hold under any load are in test/testRealTimeSafety.cpp.
+# depends on what else the machine is doing. The regression gates that hold under any load are in
+# test/testRealTimeSafety.cpp.
 
-# Benchmark.cpp is a second translation unit and has to stay one: it holds the sink the timed
-# bodies feed, and it is only a barrier for as long as the compiler translating benchmarkFilter.cpp
-# cannot see the body of consume().
+# Benchmark.cpp has to stay a second translation unit: it holds the sink the timed bodies feed, and
+# that is only a barrier while the compiler translating benchmarkFilter.cpp cannot see the body of
+# consume().
 add_executable(benchmarkFilter benchmarkFilter.cpp Benchmark.cpp)
 target_link_libraries(benchmarkFilter PRIVATE rtb::Filter)
 
@@ -19,9 +19,8 @@ set_target_properties(benchmarkFilter PROPERTIES
                       CXX_EXTENSIONS OFF)
 
 # The vendored pre-1.0 headers read M_PI and M_SQRT2 out of <cmath>, which on MSVC exist only when
-# _USE_MATH_DEFINES is defined first. Stated on this target rather than relied upon from the
-# library, because FILTER_DEFINE_USE_MATH_DEFINES is an option a consumer is meant to be able to
-# turn off and the baseline has to go on compiling when it is.
+# _USE_MATH_DEFINES is defined first. Stated on this target and not relied upon from the library,
+# because FILTER_DEFINE_USE_MATH_DEFINES is an option a consumer can turn off.
 target_compile_definitions(benchmarkFilter PRIVATE "_USE_MATH_DEFINES")
 
 if(MSVC)
