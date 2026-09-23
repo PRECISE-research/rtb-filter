@@ -1,11 +1,11 @@
-# The README's 30-second example is examples/lowPassDesignAndApply.cpp, and this script is what
-# keeps it that way: it lifts the code fence out of README.md and compares it with the file,
-# character for character, from the first line that is not the licence banner.
+# The README's quickstart is a file under examples/, and this script is what keeps it that way: it
+# lifts the code fence out of README.md and compares it with the file, character for character,
+# from the first line that is not the licence banner.
 #
 # A README example that is a paraphrase of a file nobody compiles is the one piece of documentation
 # that is certain to rot, because nothing reads it and nothing builds it. Here the fence IS the
-# file: it compiles under /W4 and -Wall like everything else in examples/, it runs as
-# example.lowPassDesignAndApply, and it asserts its own answer. The only thing left to go wrong is
+# file: it compiles under /W4 and -Wall like everything else in examples/, it runs as an
+# example.<name> test, and it asserts its own answer. The only thing left to go wrong is
 # the copy, and that is what this checks.
 #
 #   cmake -D readme=<path> -D example=<path> -P checkReadmeExample.cmake
@@ -18,7 +18,10 @@ if(NOT DEFINED readme OR NOT DEFINED example)
                         "-D example=<path to the example>")
 endif()
 
-set(beginMarker "<!-- example: examples/lowPassDesignAndApply.cpp -->")
+# The opening marker names the file, so a README that quotes a different example than the test
+# was pointed at fails loudly instead of matching by accident.
+get_filename_component(exampleName "${example}" NAME)
+set(beginMarker "<!-- example: examples/${exampleName} -->")
 set(endMarker "<!-- end example -->")
 
 # What a person has to write in the README for this to pass, quoted in every diagnostic below

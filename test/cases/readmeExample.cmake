@@ -1,4 +1,4 @@
-# The README's 30-second example, checked against the file it is copied from.
+# The README's quickstart, checked against the example it is copied from.
 #
 # It is not a filter_add_test_suite: it asserts on a document rather than on the library's numbers,
 # so there is no executable and no case list. The comparison itself is in
@@ -13,6 +13,6 @@
 add_test(NAME docs.readmeExample
          COMMAND ${CMAKE_COMMAND}
                  -D "readme=${PROJECT_SOURCE_DIR}/README.md"
-                 -D "example=${PROJECT_SOURCE_DIR}/examples/lowPassDesignAndApply.cpp"
+                 -D "example=${PROJECT_SOURCE_DIR}/examples/quickstart.cpp"
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/checkReadmeExample.cmake")
 set_tests_properties(docs.readmeExample PROPERTIES LABELS "docs")
