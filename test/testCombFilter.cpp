@@ -13,23 +13,9 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The comb filter.
-//
-// Two kinds of oracle, and neither of them is this library's own output. The first is
-// test/support/goldens/Adaptive.h, whose combCases hold |H| on a 201-point grid from DC to Nyquist
-// for all four form/response combinations at fs = 2000 Hz and f0 = 50 Hz, computed in numpy
-// straight from the four closed forms. The second is a set of identities that hold for any correct
-// comb and that no plausible defect satisfies: the impulse response of the feedback notching form
-// is g, then g(r-1)r^(k-1) at every k*D and exactly zero everywhere else; the feedforward notching
-// form has phase pi/2 - w*D/2 below its first null, which is a group delay of exactly D/2 samples;
-// and a notching comb driven by a constant settles to exactly zero, which is the DC null the header
-// warns about.
-//
-// Several cases measure the response of the REAL filter rather than reading getResponseAt: they
-// drive it with a sine until the transient is below 1e-17 and then correlate the output with
-// exp(-jwn) over an integer number of cycles, which recovers |H| and arg H from the samples the
-// filter actually produced. A closed form that were right while the recursion implementing it were
-// wrong would pass every getResponseAt case and fail these.
+// The comb filter. Two kinds of oracle, neither of them this library's own output: the numpy |H|
+// grid in support/goldens/Adaptive.h, and identities that hold for any correct comb. Several cases
+// measure the gain of the REAL filter rather than reading getResponseAt.
 
 #include <algorithm>
 #include <cmath>
@@ -56,8 +42,7 @@ namespace {
 
     using Comb = CombFilter<double>;
 
-    // The goldens are generated for one design, and every case here uses it: 50 Hz at 2000 Hz, so
-    // the delay line is exactly 40 samples.
+    // The one golden design, used by every case: 50 Hz at 2000 Hz, so the delay line is 40 samples.
     constexpr double fundamentalHz = goldens::combFundamentalHz;
     constexpr double sampleRateHz = goldens::combSampleRateHz;
     constexpr std::size_t delayLength = goldens::combDelaySamples;
@@ -66,8 +51,6 @@ namespace {
         return 2.0 * std::numbers::pi * frequencyHz / sampleRateHz;
     }
 
-    // The golden rows carry their form and response as the strings the generator wrote, so this is
-    // the one place they are turned back into the enumerators.
     [[nodiscard]] Comb::Parameters parametersFromGolden(const goldens::CombCase& golden) {
         Comb::Parameters p;
         p.fundamentalHz = fundamentalHz;
@@ -86,9 +69,7 @@ namespace {
                + atFullPrecision(golden.feedback);
     }
 
-    // The four transfer functions written out again here, independently of the class under test, so
-    // that the cases which need a PHASE as well as a magnitude have an oracle the goldens do not
-    // carry. It is the table in CombFilter.h read straight into code.
+    // The table in CombFilter.h read into code, so the cases needing a PHASE have an oracle.
     [[nodiscard]] std::complex<double> closedForm(const Comb::Parameters& p, double frequencyHz) {
         const double angle = radiansPerSampleAt(frequencyHz) * static_cast<double>(delayLength);
         const std::complex<double> delayed(std::cos(angle), -std::sin(angle));
@@ -101,17 +82,9 @@ namespace {
         return gain * (1.0 + sign * delayed) / (1.0 - r * delayed);
     }
 
-    // Drive the filter with sin(w n) until the transient is gone, then recover the complex gain by
-    // correlating the output with exp(-jwn) over an integer number of cycles. For y[n] =
-    // |H|sin(wn + phi) that sum is |H| exp(j phi)/j, so its magnitude is |H| and its argument is
-    // phi - pi/2.
-    //
-    // settleSamples is 4000 delay-line periods: the slowest pole this suite uses has radius r =
-    // 0.99 per period, so what is left of the start-up transient is 0.99^4000 = 5e-18, below the
-    // round-off of the measurement itself. windowSamples is 1600, which is a whole number of cycles
-    // of every frequency the probe list uses (all multiples of 5 Hz, and 1600*5/2000 = 4); a window
-    // that were not would leak one component into the estimate of another and the nulls would come
-    // out at 1e-4 instead of 1e-16.
+    // For y[n] = |H|sin(wn + phi) the correlation below is |H| exp(j phi)/j. 4000 delay periods
+    // leave 0.99^4000 = 5e-18 of the transient, and 1600 samples is a whole number of cycles of
+    // every probe frequency, which keeps one component out of another's estimate.
     constexpr std::size_t settleSamples = 160000;
     constexpr std::size_t windowSamples = 1600;
 
@@ -129,9 +102,7 @@ namespace {
         return sum * (2.0 / static_cast<double>(windowSamples));
     }
 
-    // Every probe frequency is a multiple of 5 Hz, so it is a point of the golden grid (index
-    // f/5) and a whole number of cycles fits in the measurement window. The list covers a harmonic
-    // (50, 100, 150, 200, 250), a midpoint (25, 75, 125, 225) and four points on the skirt.
+    // Every probe frequency is a multiple of 5 Hz: a golden grid point, and whole cycles.
     constexpr double probeFrequenciesHz[]{ 5.0,  15.0,  25.0,  35.0,  45.0,  50.0,  75.0,
                                            100.0, 125.0, 150.0, 200.0, 225.0, 250.0 };
     constexpr std::size_t probeCount = sizeof(probeFrequenciesHz) / sizeof(probeFrequenciesHz[0]);
@@ -196,8 +167,6 @@ namespace {
             const Comb filter(parametersFromGolden(golden));
             double worstHarmonic{ 0.0 };
             double worstMidpoint{ 0.0 };
-            // DC, then every harmonic up to Nyquist; the midpoints sit half a fundamental above
-            // each harmonic and stop before Nyquist.
             for (double harmonicHz = 0.0; harmonicHz <= 0.5 * sampleRateHz; harmonicHz += fundamentalHz) {
                 worstHarmonic = std::max(worstHarmonic,
                                          std::abs(filter.getResponseAt(radiansPerSampleAt(harmonicHz))));
@@ -240,8 +209,6 @@ namespace {
             failed |= checkClose(worstMidpoint, 0.0, 1e-10,
                                  "and the midpoints are nulls for " + nameOfGolden(golden));
         }
-        // The peaking comb keeps DC, which is the difference the header points at: a peaking comb
-        // is the interference on its own, and the signal is what is left after subtracting it.
         Comb::Parameters p;
         p.fundamentalHz = fundamentalHz;
         p.sampleRateHz = sampleRateHz;
@@ -253,9 +220,7 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // The frequency at which |H| crosses 1/sqrt(2), by bisection between a point where it is above
-    // and a point where it is below. 200 halvings takes the bracket below the representable
-    // spacing, so the loop ends on the exact crossing the double grid has.
+    // The frequency at which |H| crosses 1/sqrt(2); 200 halvings end on the exact double crossing.
     [[nodiscard]] double halfPowerCrossing(const Comb& filter, double lowHz, double highHz) {
         const double target = 1.0 / std::numbers::sqrt2;
         const bool risesWithFrequency =
@@ -272,15 +237,9 @@ namespace {
         return 0.5 * (lowHz + highHz);
     }
 
-    // (1-r)*f0/pi is a narrow-comb approximation, and how good it is was measured against the
-    // exact transfer function: it is 5.17 % low at r = 0.9, 2.54 % at 0.95, 1.01 % at 0.98 and
-    // 0.50 % at 0.99. The tolerances are those numbers with a fifth of themselves as headroom, so
-    // a formula that drifted -- an f0/(2pi) instead of an f0/pi, say -- fails by a factor of two
-    // rather than sneaking in.
-    //
-    // Keyed off r and not off the position of the row in the golden table: reordering combFeedbacks
-    // in the generator would otherwise pair each design with another design's tolerance, with
-    // nothing to say so. An r this table does not carry gets 0, which fails.
+    // (1-r)*f0/pi is a narrow-comb approximation, measured 5.17 % low at r = 0.9, 2.54 % at 0.95,
+    // 1.01 % at 0.98 and 0.50 % at 0.99; the tolerances are those with a fifth as headroom. Keyed
+    // off r, so that reordering the golden table cannot pair a design with another's tolerance.
     struct WidthTolerance {
         double feedback;
         double relative;
@@ -313,16 +272,13 @@ namespace {
                                         "and the exact -3 dB width is within that of it for "
                                         + nameOfGolden(golden));
             } else {
-                // |H| is |sin(wD/2)| or |cos(wD/2)|, whose half-power points sit a quarter of the
-                // way to the next feature, so the width is exactly f0/2 with nothing approximate
-                // about it.
+                // |H| is |sin(wD/2)| or |cos(wD/2)|, so the half-power width is exactly f0/2.
                 failed |= checkClose(filter.getNotchBandwidthHz(), 0.5 * fundamentalHz, 1e-15,
                                      "getNotchBandwidthHz is f0/2 for " + nameOfGolden(golden));
                 failed |= checkClose(measuredWidth, 0.5 * fundamentalHz, 1e-9,
                                      "and that is the exact -3 dB width for " + nameOfGolden(golden));
             }
         }
-        // The two free helpers are the same formula read in both directions.
         failed |= checkClose(combBandwidthFromFeedback(fundamentalHz, 0.98),
                              goldens::combCases[2].bandwidthHz, 1e-15,
                              "combBandwidthFromFeedback agrees with the golden width");
@@ -340,9 +296,7 @@ namespace {
         p.response = Comb::Response::Notching;
         Comb filter(p);
 
-        // (1 - e^-jwD)/2 = e^-jwD/2 * j sin(wD/2), so below the first null the phase is exactly
-        // pi/2 - wD/2: a constant term and a straight line in w, which is a group delay of D/2
-        // samples at every frequency.
+        // (1 - e^-jwD)/2 = e^-jwD/2 * j sin(wD/2), so the phase below the null is pi/2 - wD/2.
         double worstPhase{ 0.0 };
         for (double frequencyHz = 1.0; frequencyHz < 0.5 * fundamentalHz; frequencyHz += 1.0) {
             const double w = radiansPerSampleAt(frequencyHz);
@@ -352,9 +306,7 @@ namespace {
         }
         failed |= checkClose(worstPhase, 0.0, 1e-14, "the feedforward notching phase is pi/2 - wD/2");
 
-        // The same statement in the time domain, and the one that reads the recursion rather than
-        // the closed form: the impulse response is +1/2 at sample 0, -1/2 at sample D and zero at
-        // every other sample, which is a two-tap FIR centred on D/2.
+        // The same statement read off the recursion: a two-tap FIR centred on D/2.
         double worstTap{ 0.0 };
         for (std::size_t n = 0; n < 4 * delayLength; ++n) {
             const double wanted = (n == 0) ? 0.5 : ((n == delayLength) ? -0.5 : 0.0);
@@ -363,8 +315,7 @@ namespace {
         failed |= checkClose(worstTap, 0.0, 0.0,
                              "and its impulse response is exactly +1/2 at 0 and -1/2 at D");
 
-        // Measured on the running filter, at a frequency the golden grid covers, so the phase the
-        // samples carry is checked and not only the phase the formula predicts.
+        // Measured on the running filter, so the phase the samples carry is checked too.
         const std::complex<double> measured = measureGainAt(p, 15.0);
         // measureGainAt returns |H| exp(j(arg H - pi/2)).
         const double measuredPhase = std::arg(measured) + 0.5 * std::numbers::pi;
@@ -384,24 +335,18 @@ namespace {
         failed |= checkClose(std::abs(filter.getResponseAt(0.0)), 0.0, 0.0,
                              "the notching comb has an exact zero at DC");
 
-        // A force plate baseline. From rest the first D samples come out at the input level and
-        // then decay, because nothing has reached the delay line yet; the point of the case is
-        // where it ends up, which is zero and not 700. 3000 delay periods at r = 0.98 leaves
-        // 0.98^3000 = 5e-27 of that start-up transient, so what is measured is the steady state.
+        // A force plate baseline. 3000 delay periods at r = 0.98 leave 0.98^3000 = 5e-27 of it.
         constexpr double baselineNewtons = 700.0;
         double last{ 0.0 };
         for (std::size_t n = 0; n < 3000 * delayLength; ++n)
             last = filter.filter(baselineNewtons);
         failed |= checkClose(last, 0.0, 1e-12,
                              "so a constant 700 N baseline is removed entirely");
-        // What does survive is the change: one sample 1 N above the settled baseline comes through
-        // at the numerator gain (1+r)/2, because the delayed input is still the baseline and the
-        // delayed output is the settled zero.
+        // At that point the delayed input is still the baseline and the delayed output the zero.
         failed |= checkClose(filter.filter(baselineNewtons + 1.0), 0.5 * (1.0 + p.feedback), 1e-12,
                              "while a 1 N step above it arrives at the gain (1+r)/2");
 
-        // Seeding says "this level is not interference", and then there is no start-up transient at
-        // all: the very first sample is already 0.
+        // Seeding says "this level is not interference", leaving no start-up transient at all.
         filter.resetState(baselineNewtons);
         double worstSeeded{ 0.0 };
         for (std::size_t n = 0; n < 4 * delayLength; ++n)
@@ -409,7 +354,6 @@ namespace {
         failed |= checkClose(worstSeeded, 0.0, 1e-12,
                              "and a filter seeded with it puts out 0 from the first sample");
 
-        // The peaking form keeps the level, which is the alternative the header names.
         p.response = Comb::Response::Peaking;
         Comb peaking(p);
         peaking.resetState(baselineNewtons);
@@ -428,8 +372,7 @@ namespace {
             p.feedback = r;
             Comb filter(p);
 
-            // The D poles are the Dth roots of r, so they all have magnitude r^(1/D); 0 <= r < 1
-            // puts every one of them strictly inside the unit circle with no root-finding.
+            // The D poles are the Dth roots of r, so they all have magnitude r^(1/D).
             const double wantedRadius = std::pow(r, 1.0 / static_cast<double>(delayLength));
             failed |= checkClose(filter.getPoleRadius(), wantedRadius, 1e-15,
                                  "the pole radius is r^(1/D) at r=" + atFullPrecision(r));
@@ -437,8 +380,7 @@ namespace {
                             "and it is inside the unit circle at r=" + atFullPrecision(r));
 
             // The impulse response of ((1+r)/2)(1 - z^-D)/(1 - r z^-D) is g at 0, g(r-1)r^(k-1) at
-            // every k*D and nothing anywhere else. It decays by exactly r per delay period, which
-            // is the same statement as the pole radius and is read out of the recursion itself.
+            // every k*D and nothing anywhere else, which is the pole radius read off the recursion.
             const double gain = (1.0 + r) / 2.0;
             double worstTap{ 0.0 };
             for (std::size_t n = 0; n < 8 * delayLength; ++n) {
@@ -454,12 +396,8 @@ namespace {
                                  "and the impulse response is g(r-1)r^(k-1) at every k*D, r="
                                  + atFullPrecision(r));
         }
-        // The last double below 1, which setParameters accepts and which every ordinary design
-        // stays far away from. r^(1/D) rounds UP to exactly 1 there: the pole is still strictly
-        // inside the unit circle -- log(r)/D is -2.8e-18 -- but the double cannot say so, which is
-        // why the invariant the header states and this case asserts is "never above 1" and not
-        // "always below it". It is still a filter at that r, which the assertions after it check on
-        // the recursion rather than on the formula.
+        // At the last double below 1, r^(1/D) rounds UP to exactly 1 -- log(r)/D is -2.8e-18 --
+        // which is why the invariant is "never above 1" and not "always below it".
         Comb::Parameters boundary;
         boundary.fundamentalHz = fundamentalHz;
         boundary.sampleRateHz = sampleRateHz;
@@ -495,10 +433,7 @@ namespace {
 
     int runCancelsSyntheticMains() {
         bool failed{ false };
-        // 50 Hz and three harmonics on top of a 5 Hz sine, which is the shape of mains pickup on a
-        // slow biomechanical signal. 5 Hz is a golden grid point (index 1) so the signal's own
-        // attenuation has an oracle, and 1600 samples is a whole number of cycles of all five
-        // frequencies, so the estimates do not leak into each other.
+        // 5 Hz is a golden grid point (index 1) and 1600 samples is whole cycles of all five.
         constexpr double interferenceHz[]{ 50.0, 100.0, 150.0, 200.0 };
         constexpr double interferenceAmplitude[]{ 0.8, 0.4, 0.2, 0.1 };
         constexpr double interferencePhase[]{ 0.3, -1.1, 2.4, 0.9 };
@@ -520,9 +455,7 @@ namespace {
             return value;
         };
 
-        // 2000 delay periods at r = 0.98 leaves 0.98^2000 = 2.9e-18 of the start-up transient, so
-        // what is measured afterwards is the steady state and nothing else. The design's "5*D
-        // samples" is not enough: 0.98^5 is 0.90, which is 90 % of the transient still present.
+        // 2000 delay periods at r = 0.98 leave 0.98^2000 = 2.9e-18 of the start-up transient.
         constexpr std::size_t mainsSettleSamples = 2000 * delayLength;
         for (std::size_t n = 0; n < mainsSettleSamples; ++n)
             filter.filter(trace(n));
@@ -546,14 +479,11 @@ namespace {
                                  1e-9 * interferenceAmplitude[k],
                                  "the " + atFullPrecision(interferenceHz[k]) + " Hz component is gone");
         }
-        // The signal survives with exactly the attenuation the golden grid gives for this design at
-        // 5 Hz, which is 0.99952 rather than 1: a comb this narrow still has a skirt at DC.
+        // The golden gain at 5 Hz is 0.99952 rather than 1: even this comb has a skirt at DC.
         failed |= checkClose(std::abs(amplitudeAt(signalHz)),
                              signalAmplitude * goldens::comb2Magnitude[1], 1e-9,
                              "and the 5 Hz signal survives at the golden gain");
 
-        // The whole residual against the analytic steady-state output, which is the design's own
-        // statement of the case.
         double sumOfSquares{ 0.0 };
         const std::complex<double> signalResponse = closedForm(p, signalHz);
         for (std::size_t i = 0; i < windowSamples; ++i) {
@@ -571,8 +501,7 @@ namespace {
 
     int runRejectsNonIntegerDelay() {
         bool failed{ false };
-        // The case the header exists for: 60 Hz mains on a 1000 Hz recording is 16.667 samples, and
-        // silently rounding it to 17 would put the nulls at 58.82 Hz and its harmonics instead.
+        // 60 Hz on a 1000 Hz recording is 16.667 samples; rounding to 17 moves the nulls to 58.82.
         Comb::Parameters p;
         p.sampleRateHz = 1000.0;
         p.fundamentalHz = 60.0;
@@ -593,9 +522,7 @@ namespace {
         failed |= check(accepted.getDelaySamples() == delayLength,
                         "a fundamental within integerDelayTolerance is accepted");
 
-        // Six significant digits of 39.9999999999992 are "40", so the ratio on its own leaves the
-        // message reading "must be an integer ... gives 40". The deviation is the number the
-        // tolerance is compared against and it never degenerates, so it is what this asserts.
+        // Six significant digits of 39.9999999999992 are "40", so the message names the deviation.
         Comb::Parameters justOutside = nearlyExact;
         justOutside.integerDelayTolerance = 0.0;
         failed |= checkThrows([&] { Comb bad(justOutside); }, "off a whole number by 8.0291",
@@ -665,10 +592,8 @@ namespace {
         failed |= checkThrows([&] { Comb bad(infiniteRate); }, "sampleRateHz must be finite",
                               "and an infinite one is rejected");
 
-        // fundamentalHz only has to be positive and below Nyquist, so fs/f0 can be 1e303. The
-        // cast to std::size_t is undefined for a double that large and std::vector would answer
-        // with a std::length_error, which is not the exception the contract promises, so the delay
-        // length is bounded and the caller still gets an invalid_argument naming the value.
+        // fs/f0 can be 1e303, where the cast to std::size_t is undefined and std::vector would
+        // throw a std::length_error rather than the invalid_argument the contract promises.
         Comb::Parameters tinyFundamental = p;
         tinyFundamental.fundamentalHz = 1e-300;
         failed |= checkThrows([&] { Comb bad(tinyFundamental); }, "more than the supported 10000000",
@@ -676,15 +601,13 @@ namespace {
         failed |= checkThrows([&] { Comb bad(tinyFundamental); }, "fundamentalHz=1e-300",
                               "and the message names it");
 
-        // Twenty million samples: representable, and still refused rather than quietly allocating
-        // 320 MB of delay line.
+        // Twenty million samples: representable, and still refused rather than allocating 320 MB.
         Comb::Parameters hugeDelay = p;
         hugeDelay.fundamentalHz = 1e-4;
         failed |= checkThrows([&] { Comb bad(hugeDelay); }, "asks for a delay line of 2e+07 samples",
                               "and so is one twice the supported maximum");
 
-        // The largest delay the class does accept is built and not refused, so the bound is a bound
-        // and not a ban: 2000 Hz over 0.0002 Hz is exactly ten million samples.
+        // 2000 Hz over 0.0002 Hz is exactly ten million samples, so the bound is a bound not a ban.
         Comb::Parameters atTheLimit = p;
         atTheLimit.fundamentalHz = 0.0002;
         Comb largest(atTheLimit);
@@ -696,7 +619,6 @@ namespace {
         failed |= checkThrows([&] { Comb bad(badTolerance); }, "integerDelayTolerance=-1",
                               "a negative tolerance is rejected");
 
-        // A failed setParameters leaves the filter describing the design it already had.
         Comb filter(p);
         try {
             filter.setParameters(atNyquist);
@@ -705,7 +627,6 @@ namespace {
         failed |= check(filter.getDelaySamples() == delayLength,
                         "and a rejected setParameters leaves the previous design in place");
 
-        // The free helpers reject the same way.
         failed |= checkThrows([] { (void)combBandwidthFromFeedback(-50.0, 0.9); }, "fundamentalHz=-50",
                               "combBandwidthFromFeedback names a bad fundamental");
         failed |= checkThrows([] { (void)combBandwidthFromFeedback(50.0, 1.0); }, "feedback=1",
@@ -725,7 +646,6 @@ namespace {
         p.sampleRateHz = sampleRateHz;
         p.feedback = 0.98;
 
-        // The reference run, with no dropout at all.
         constexpr std::size_t length = 500;
         std::vector<double> clean(length);
         {
@@ -739,16 +659,14 @@ namespace {
         double worst{ 0.0 };
         for (std::size_t n = 0; n < length; ++n) {
             const double sample = std::sin(radiansPerSampleAt(7.0) * static_cast<double>(n));
-            // Three dropouts, offered between the good samples rather than instead of them, so that
-            // the good stream is unchanged and can be compared sample for sample.
+            // The dropouts go between the good samples, not instead of them.
             if (n == 100 || n == 101 || n == 300) {
                 const double bad = (n == 300) ? std::numeric_limits<double>::infinity()
                                               : std::numeric_limits<double>::quiet_NaN();
                 heldOutput = filter.filter(bad);
                 failed |= check(!filter.isLastInputFinite(),
                                 "isLastInputFinite is false after the dropout at " + std::to_string(n));
-                // Good samples 0..n-1 have been through the filter and the dropouts have changed
-                // nothing, so the held value is the reference run's sample n-1.
+                // The dropouts changed nothing, so the held value is the reference's sample n-1.
                 failed |= checkClose(heldOutput, clean[n - 1], 0.0,
                                      "and the held output is the last valid one");
             }
@@ -778,8 +696,7 @@ namespace {
         Comb whole(p);
         whole.process(std::span<const double>(input), std::span<double>(oneCall));
 
-        // The same signal in blocks that do not divide the delay length, so a state reset or an
-        // index that did not survive the call boundary shows up.
+        // Blocks that do not divide the delay length, so an index lost at a call boundary shows up.
         std::vector<double> inBlocks(length);
         Comb blocked(p);
         for (std::size_t start = 0; start < length; start += 37) {
@@ -792,7 +709,6 @@ namespace {
             worst = std::max(worst, std::abs(oneCall[n] - inBlocks[n]));
         failed |= checkClose(worst, 0.0, 0.0, "blocks of 37 give bit-identical samples to one call");
 
-        // And sample by sample, which is what a real-time caller does.
         std::vector<double> oneAtATime(length);
         Comb streamed(p);
         for (std::size_t n = 0; n < length; ++n)
@@ -847,9 +763,7 @@ namespace {
         failed |= check(narrowFilter.getDelaySamples() == delayLength,
                         "the float comb has the same delay line");
 
-        // Amplitude 1 signals, so an absolute tolerance is also a relative one. The measured worst
-        // divergence over 20000 samples is printed below; float carries about seven digits, and a
-        // pole at 0.9995 per sample neither amplifies nor suppresses that.
+        // Amplitude 1 signals, so an absolute tolerance is also a relative one.
         double worst{ 0.0 };
         for (std::size_t n = 0; n < 20000; ++n) {
             const double sample = std::sin(radiansPerSampleAt(7.0) * static_cast<double>(n))
@@ -860,9 +774,7 @@ namespace {
         }
         failed |= checkClose(worst, 0.0, 1e-5, "and tracks the double comb over 20000 samples");
 
-        // The float design's own response, against the same numpy golden the double one is checked
-        // against: getResponseAt is evaluated in double whatever the sample type, so the only error
-        // left is the narrowing of the two coefficients.
+        // getResponseAt is evaluated in double, so only the two coefficients are narrowed.
         double worstResponse{ 0.0 };
         for (std::size_t i = 0; i < goldens::combGridPointCount; ++i) {
             const double got =
@@ -871,7 +783,6 @@ namespace {
         }
         failed |= checkClose(worstResponse, 0.0, 1e-6, "and its response matches the golden");
 
-        // Set-up throws for float exactly as it does for double.
         CombFilter<float>::Parameters bad = narrow;
         bad.sampleRateHz = 1000.0;
         bad.fundamentalHz = 60.0;
@@ -916,10 +827,7 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // The sample loop and every observer are noexcept, and set-up is not: a filter whose filter()
-    // could throw cannot be called from a control thread, and one whose setParameters could not
-    // would have nowhere to report a bad design. Compile-time, so this case is the check that they
-    // were compiled at all, plus the run-time statement that a default-constructed comb is usable.
+    // The sample loop and every observer are noexcept, and set-up is not.
     static_assert(noexcept(std::declval<Comb&>().filter(0.0)));
     static_assert(noexcept(std::declval<Comb&>().process(std::span<const double>(),
                                                          std::span<double>())));
@@ -941,9 +849,7 @@ namespace {
 
     int runDefaultFilterIsUsable() {
         bool failed{ false };
-        // Unlike SosFilter there is no "no design yet" state: a default-constructed comb is the
-        // filter the default Parameters describe, so filter() is usable before setParameters is
-        // ever called.
+        // Unlike SosFilter there is no "no design yet" state: the defaults are a working filter.
         Comb filter;
         failed |= check(filter.getDelaySamples() == delayLength,
                         "a default-constructed comb already has its delay line");
@@ -952,8 +858,7 @@ namespace {
         failed |= checkClose(std::abs(filter.getResponseAt(0.0)), 0.0, 0.0,
                              "and it is the notching design, with a null at DC");
 
-        // 100000 samples through the loop the static_asserts above cover, ending where the closed
-        // form says it should: the delay line is sized once and the filter keeps working.
+        // The delay line is sized once, so 100000 samples later it is still the same length.
         const std::size_t before = filter.getDelaySamples();
         const double w = radiansPerSampleAt(25.0);
         double last{ 0.0 };

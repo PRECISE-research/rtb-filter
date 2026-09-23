@@ -13,23 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The frequency-response API.
-//
-// The oracles are scipy and nothing else. test/support/goldens/Designer.h carries
-// scipy.signal.sosfreqz for two hundred committed designs on one 32-point log grid, and
-// test/support/goldens/FrequencyResponse.h carries scipy.signal.freqz for a real and a
-// complex-coefficient transfer function on the same grid. Where a case cannot be settled by a
-// golden it is settled by an identity that holds for any correct response and that no plausible
-// defect satisfies: H is periodic in w and conjugate-symmetric for real coefficients; an unwrapped
-// phase re-wraps to the principal value it came from; a filter driven by a sinusoid settles on the
-// gain and the phase its response claims; -d(arg H)/dw has a closed form that no differencing rule
-// satisfies by construction.
-//
-// Two things here are deliberately NOT compared against this library's other answers.
-// getBode's point count is printed rather than asserted, because it belongs to TransferFunction and
-// this suite is not the place that pins it. And the expanded-polynomial response in
-// cascadeResponseIsTheProductOfSections is compared against scipy, not against the product form, so
-// that the case says which of the two is right rather than only that they differ.
+// The frequency-response API. The oracles are scipy.signal.sosfreqz and freqz on the committed
+// grids of goldens/Designer.h and goldens/FrequencyResponse.h, or an identity where neither fits.
 
 #include <algorithm>
 #include <cmath>
@@ -61,9 +46,7 @@ namespace {
 
     constexpr double pi = std::numbers::pi;
 
-    // The band the committed grid spans, in hertz, for a design at this rate. freqz is asked for
-    // exactly this band with exactly this many points, so its log grid lands on the golden
-    // frequencies to within the rounding of building them two different ways.
+    // The band the committed grid spans, in hertz, for a design at this rate.
     [[nodiscard]] double goldenBandLowHz(double sampleRateHz) {
         return goldens::responseGridNormalised[0] * sampleRateHz;
     }
@@ -72,11 +55,8 @@ namespace {
         return goldens::responseGridNormalised[goldens::responseGridPointCount - 1] * sampleRateHz;
     }
 
-    // scipy lays an sos row out as b0, b1, b2, a0, a1, a2. This suite reads the layout itself
-    // rather than sharing a reader with testDesigner, testBiquad and testSosFilter, for the reason
-    // those three give: a shared reader would be one more place for the column order to be wrong
-    // in, and the column order is the one thing a golden reader has to get right. That a0 really is
-    // the constant 1 the BiquadCoefficients layout assumes is asserted in freqzMatchesScipySos.
+    // scipy lays an sos row out as b0, b1, b2, a0, a1, a2; that a0 is the constant 1 the
+    // BiquadCoefficients layout assumes is asserted in freqzMatchesScipySos.
     [[nodiscard]] SosParameters<double> sosFromGolden(const goldens::SosDesign& golden) {
         SosParameters<double> design;
         design.sampleRateHz = golden.sampleRateHz;
@@ -97,26 +77,18 @@ namespace {
         return std::string(" for ") + golden.name;
     }
 
-    // The gain floor written out on the oracle's side of the comparison, so that a golden magnitude
-    // below 1e-20 is compared against the same -400 dB the library reports instead of against the
-    // -1280 dB that log10 would give.
+    // The library's floor on the oracle's side, so both say -400 dB rather than log10's -1280.
     [[nodiscard]] double goldenGainDb(double magnitude) {
         return 20.0 * std::log10(std::max(magnitude, 1e-20));
     }
 
-    // Two phases a round-off apart that straddle pi differ by 2*pi as plain numbers, and an
-    // unwrapped phase differs from the principal value by a multiple of 2*pi by construction. This
-    // reduces the difference to the branch it belongs on, so that both comparisons are the same
-    // one.
+    // Reduces a phase difference to its own branch, so a 2*pi straddle is not a disagreement.
     [[nodiscard]] double wrappedPhaseDifference(double a, double b) {
         return std::remainder(a - b, 2.0 * pi);
     }
 
-    // -d(arg H)/dw of a cascade in closed form, in seconds. For a polynomial
-    // P(w) = sum_k c_k exp(-j k w) the derivative d(arg P)/dw is Im(P'/P), so one section
-    // contributes -Im(N'/N) + Im(D'/D) samples and the cascade is their sum. It is an identity and
-    // not a second implementation of anything this file tests: nothing here differences a phase, so
-    // no differencing rule can be right against it by construction.
+    // -d(arg H)/dw of a cascade in closed form, in seconds: d(arg P)/dw is Im(P'/P), so a section
+    // contributes -Im(N'/N) + Im(D'/D) samples. No differencing rule can match it by construction.
     [[nodiscard]] double analyticGroupDelaySeconds(const SosParameters<double>& sos, double frequencyHz) {
         const double w = 2.0 * pi * frequencyHz / sos.sampleRateHz;
         const std::complex<double> zInverse(std::cos(w), -std::sin(w));
@@ -144,9 +116,7 @@ namespace {
             if (std::strcmp(golden.name, name) == 0)
                 return golden;
         }
-        // Not a check(): every case that calls this needs the row to exist before it can assert
-        // anything at all, and a missing row is a mistake in this file rather than a failure of the
-        // library.
+        // Not a check(): a missing row is a mistake in this file, not a failure of the library.
         throw std::runtime_error(std::string("no golden design named ") + name);
     }
 
@@ -175,29 +145,14 @@ namespace {
                                         1000.0);
     }
 
-    // ---------------------------------------------------------------------------------------- //
-
     int runFreqzMatchesScipySos() {
         bool failed{ false };
-        // TOLERANCES. 1e-6 dB on the gain and 1e-8 rad on the phase, against 4.2e-9 dB and 1.5e-11
-        // rad measured over the two hundred designs and their 6400 grid points -- the run prints
-        // the worst of each at the end of the case, so a platform that did worse would say so.
-        // Both are far wider than the measurement and far narrower than any defect this can have:
-        // a mis-paired pole, a dropped section or a sign error in the exponent moves a gain by
-        // whole decibels and a phase by whole radians. The phase is compared only where the golden
-        // magnitude is above 1e-6, because the argument of a number of magnitude 1e-40 is the
-        // argument of round-off.
-        //
-        // The gain is compared in DECIBELS and not as a magnitude, because that is what freqz
-        // returns, and because the golden magnitudes span sixty-four orders of magnitude: an
-        // absolute comparison of magnitudes asserts nothing at all about the stopband, and a
-        // relative one asserts the last digits of numbers no arithmetic reproduces. In dB the
-        // whole band is compared at the same strength.
+        // Measured 4.2e-9 dB and 1.5e-11 rad over the two hundred designs and their 6400 points.
+        // The gain is compared in DECIBELS because the magnitudes span sixty-four orders, and the
+        // phase only where the golden magnitude is above 1e-6.
         constexpr double gainToleranceDb = 1e-6;
         constexpr double phaseTolerance = 1e-8;
-        // The grid freqz rebuilds from the two band edges against the committed frequencies, which
-        // the generator built as logspace(-4, log10(0.4999), 32) * sampleRateHz. Two different
-        // roundings of the same points: measured 1.4e-15 relative.
+        // Two different roundings of logspace(-4, log10(0.4999), 32): measured 1.4e-15 relative.
         constexpr double gridTolerance = 1e-12;
 
         double worstGrid{ 0.0 };
@@ -205,12 +160,8 @@ namespace {
         double worstPhase{ 0.0 };
         bool everyA0IsOne{ true };
         std::size_t compared{ 0 };
-        // The phase exemption, counted rather than trusted. It is right in itself -- the argument
-        // of a magnitude of 1e-40 is the argument of round-off -- but it takes 1354 of the 6400
-        // points with it, and the design it takes most of is "highPass order 9, 449 Hz at 1000 Hz",
-        // which is left comparing TWO. A design whose 32 points were all exempted would leave
-        // `phase` at 0.0 and print "worst 0 (PASS)", which in a log is indistinguishable from a
-        // comparison that happened.
+        // The exemption takes 1354 of the 6400 points: a design whose 32 were all exempted would
+        // print "worst 0 (PASS)" and look like a comparison.
         std::size_t phasePoints{ 0 };
         std::size_t fewestPhasePoints{ goldens::responseGridPointCount };
         const char* fewestPhasePointsIn{ "" };
@@ -276,31 +227,9 @@ namespace {
 
     int runFreqzMatchesScipyTransferFunction() {
         bool failed{ false };
-        // TOLERANCES, and why the two rows do not share them.
-        //
-        // The complex-coefficient function is a first-order one, and this library's Horner
-        // evaluation reproduces scipy's to 3.1e-15 dB and 1.1e-16 rad. It is also the row that
-        // separates the two sign conventions -- H(e^{-jw}) is not the conjugate of H(e^{+jw}) when
-        // the coefficients are complex -- so a response evaluated at the wrong exponent fails it by
-        // 0.38 rad at the counter-example point.
-        //
-        // The real row is the SAME 4th-order 6 Hz design at 1000 Hz as the cascades above, but as
-        // ONE EXPANDED POLYNOMIAL, and it is two orders of magnitude worse: 3.1e-9 dB, 2.9e-10 rad
-        // and 3.6e-10 in magnitude. Nobody's arithmetic is wrong. The expanded denominator is
-        // 1 - 3.9015 z^-1 + 5.7093 z^-2 - 3.7140 z^-3 + 0.90618 z^-4, whose five terms sum to
-        // 1.92e-6 at DC: a last-bit difference between this Horner loop and numpy's is amplified by
-        // 5.7/1.92e-6, about 3e6, which puts a 2.2e-16 rounding at 6e-10. That is the conditioning
-        // cascadeResponseIsTheProductOfSections measures as 14.8 dB at order 6, seen here at order
-        // 4 where it is still only a rounding. The tolerances are set from the measurement rather
-        // than shared with the cascade's, because pretending an expanded polynomial is as well
-        // conditioned as a cascade is the mistake this whole file exists to avoid.
-        //
-        // The PHASE is compared only where the golden magnitude is above 1e-6, as it is for the
-        // cascades. The top grid point is 499.9 Hz, where this design's fourth-order zero at
-        // Nyquist leaves |H| = 1.2e-21 -- an exact cancellation down to round-off -- and the
-        // argument of that is the argument of round-off: measured 1.4e-6 rad away from scipy's,
-        // which is two round-off values disagreeing and not a response disagreeing. The GAIN there
-        // is compared, and agrees, because both sides floor at -400 dB.
+        // Measured 3.1e-15 dB and 1.1e-16 rad on the first-order complex row, against 3.1e-9 dB
+        // and 2.9e-10 rad on the real one, which is one EXPANDED POLYNOMIAL: its denominator's
+        // five terms sum to 1.92e-6 at DC from terms of size 5.7.
         constexpr double sampleRateHz = 1000.0;
         constexpr double phaseIsMeaningfulAbove = 1e-6;
 
@@ -338,8 +267,7 @@ namespace {
                     phase = std::max(phase, std::abs(wrappedPhaseDifference(response.phaseRad[i],
                                                                            row.phaseRad[i])));
                 }
-                // responseAtHz on its own, at the committed frequency rather than at freqz's
-                // rebuilt one, so that the point evaluation is pinned as well as the grid walk.
+                // At the committed frequency, so the point evaluation is pinned as well as the grid.
                 const double frequencyHz = goldens::responseGridNormalised[i] * sampleRateHz;
                 const std::complex<double> got(responseAtHz(row.tf, frequencyHz));
                 pointwise = std::max(pointwise, std::abs(std::abs(got) - row.magnitude[i]));
@@ -358,15 +286,13 @@ namespace {
                                 + atFullPrecision(pointwise) + label);
         }
 
-        // The single counter-example point, where the pre-1.0 convention gave 1.5234260 and
-        // -0.2536187 instead. 20 Hz at 1000 Hz is exactly counterExampleRadiansPerSample.
+        // The counter-example point, where the pre-1.0 convention gave 1.5234260 and -0.2536187.
         const std::complex<double> complexAt20(responseAtHz(goldenComplexTransferFunction(), 20.0));
         failed |= checkClose(std::abs(complexAt20), goldens::complexMagnitudeAtCounterExample, 1e-14,
                              "the complex response at 20 Hz matches scipy in magnitude");
         failed |= checkClose(std::arg(complexAt20), goldens::complexPhaseRadAtCounterExample, 1e-14,
                              "and in phase, which is the sign convention the whole counter-example is for");
-        // The real one at the same point, an order of magnitude looser for the conditioning reason
-        // above: measured 9.2e-13 relative in magnitude and 1.6e-12 rad in phase.
+        // Looser for the conditioning above: measured 9.2e-13 relative and 1.6e-12 rad.
         const std::complex<double> realAt20(responseAtHz(goldenRealTransferFunction(), 20.0));
         failed |= checkCloseRel(std::abs(realAt20), goldens::realMagnitudeAtCounterExample, 1e-11,
                                 "the real response at 20 Hz matches scipy in magnitude");
@@ -404,16 +330,12 @@ namespace {
             if (frequencyHz < cutoffHz)
                 ++belowCutoff;
         }
-        // Fifty is the number the design asked for and is not the measurement: the log grid puts
-        // 246 points under 6 Hz, because log10(6/0.1)/log10(500/0.1) is 0.48 of the band. The
-        // assertion is at fifty so that it states the requirement rather than the implementation,
-        // and it still fails for any linear grid of this size.
+        // Fifty is the requirement, not the measurement: the log grid puts 246 points under 6 Hz.
         failed |= check(belowCutoff >= 50,
                         "at least 50 of the 512 points are below the 6 Hz cutoff, got "
                             + std::to_string(belowCutoff));
 
-        // The alternative the library already had, measured and printed rather than asserted:
-        // getBode belongs to TransferFunction and this suite is not where its grid is pinned.
+        // Printed rather than asserted: getBode's grid is pinned where getBode lives.
         std::vector<double> bodeHz, bodeGain, bodePhase;
         SosFilter<double>(design).toTransferFunction().getBode(bodeHz, bodeGain, bodePhase);
         const std::size_t bodeBelowCutoff =
@@ -441,15 +363,13 @@ namespace {
             worstStep = std::max(worstStep,
                                  std::abs((linear.frequencyHz[i] - linear.frequencyHz[i - 1]) - step));
         }
-        // The step is 3.8984375 Hz and is exactly representable, but the points are built as
-        // minHz + (maxHz - minHz)*i/(n-1) and the ends are then placed exactly, so consecutive
-        // differences move by the round-off of that expression. 1e-12 Hz is 2.6e-13 of the step.
+        // The ends are placed exactly, so the differences move by the round-off of
+        // minHz + (maxHz - minHz)*i/(n-1); 1e-12 Hz is 2.6e-13 of the step.
         failed |= check(worstStep <= 1e-12,
                         "every difference is the same step to 1e-12 Hz, worst deviation "
                             + atFullPrecision(worstStep) + " from a step of " + atFullPrecision(step));
 
-        // And the log grid is uniform in RATIO instead, which is the thing that makes it a
-        // different grid rather than the same one with different numbers.
+        // The log grid is uniform in RATIO instead, which is what makes it a different grid.
         const FrequencyResponse logarithmic(freqz(design, points, Spacing::Logarithmic, minHz, maxHz));
         const double ratio = std::pow(maxHz / minHz, 1.0 / static_cast<double>(points - 1));
         double worstRatio{ 0.0 };
@@ -471,9 +391,7 @@ namespace {
 
     int runGainFloor() {
         bool failed{ false };
-        // A real design whose stopband goes under the floor, not a contrived one: the golden
-        // 10th-order 0.5 Hz low-pass at 1000 Hz reaches 8.6e-64 at the top of the committed grid,
-        // and nine of its 32 points are below 1e-20.
+        // A real design under the floor: this one reaches 8.6e-64 at the top of the grid.
         const goldens::SosDesign& golden = findGolden("lowPass order 10, 0.5 Hz at 1000 Hz");
         const SosParameters<double> design(sosFromGolden(golden));
         const FrequencyResponse response(freqz(design, goldens::responseGridPointCount,
@@ -504,8 +422,7 @@ namespace {
         failed |= check(unflooredIsAboveTheFloor, "and no gain above it was clamped");
         failed |= check(everyGainIsFinite, "no gain is an infinity");
 
-        // The exact zero the floor exists for: a section with an all-zero numerator is H == 0
-        // everywhere, so |H| is exactly 0 and log10 of it is -inf.
+        // The exact zero the floor exists for: log10 of an all-zero numerator's |H| is -inf.
         SosParameters<double> silence;
         silence.sampleRateHz = 1000.0;
         silence.sections.push_back(BiquadCoefficients<double>{ 0.0, 0.0, 0.0, 0.0, 0.0 });
@@ -534,10 +451,8 @@ namespace {
 
     int runCascadeResponseIsTheProductOfSections() {
         bool failed{ false };
-        // The golden 6th-order 0.5 Hz low-pass at 1000 Hz, which is the worst-conditioned
-        // configuration in the table: fc/fs = 0.0005, so the expanded numerator's coefficients span
-        // twenty orders of magnitude and the denominator's differences cancel almost every digit a
-        // double has.
+        // The worst-conditioned design in the table: at fc/fs = 0.0005 the expanded numerator
+        // spans twenty orders of magnitude.
         const goldens::SosDesign& golden = findGolden("lowPass order 6, 0.5 Hz at 1000 Hz");
         const SosParameters<double> design(sosFromGolden(golden));
         const double lowHz = goldenBandLowHz(golden.sampleRateHz);
@@ -545,8 +460,8 @@ namespace {
 
         const FrequencyResponse product(freqz(design, goldens::responseGridPointCount,
                                               Spacing::Logarithmic, lowHz, highHz));
-        // toTransferFunction is the expansion, and SosFilter.h already warns that the result must
-        // never be filtered with. This is what it costs to EVALUATE as well.
+        // SosFilter.h warns the expansion must never be filtered with; this is what it costs to
+        // evaluate.
         const TransferFunction<double> expanded(SosFilter<double>(design).toTransferFunction());
         const FrequencyResponse polynomial(freqz(expanded, goldens::responseGridPointCount,
                                                  Spacing::Logarithmic, lowHz, highHz));
@@ -566,10 +481,8 @@ namespace {
         failed |= check(worstProduct <= 1e-6,
                         "the product of the sections matches sosfreqz to 1e-6 dB, worst "
                             + atFullPrecision(worstProduct));
-        // Not a pin: the exact size of the loss depends on the order the expansion multiplies in
-        // and on the compiler's contraction of those products. What is asserted is that it is
-        // whole decibels and not round-off, which is the claim the header makes. Measured on MSVC
-        // 14.44 and GCC 11.4, printed below.
+        // Not a pin: the size of the loss depends on the order the expansion multiplies in, so
+        // what is asserted is that it is whole decibels.
         failed |= check(worstPolynomial > 1.0,
                         "and the same design expanded into one polynomial is out by more than 1 dB, "
                         "worst " + atFullPrecision(worstPolynomial) + " dB at "
@@ -583,21 +496,13 @@ namespace {
 
     int runGroupDelayAtDcMatchesFormula() {
         bool failed{ false };
-        // Designer.h's closed form for the analog prototype, which is exact for the prototype and
-        // therefore approximate for the bilinear design: it documents 1.2e-4 relative at
-        // fc/fs = 0.006, which is this configuration, and the run below measures 1.185e-4. 1e-3 is
-        // that band with room, and still four hundred times narrower than the gap between
-        // consecutive orders -- 0.026526 s at order 1 against 0.037513 s at order 2 -- so a design
-        // whose delay belonged to the wrong order could not pass it.
+        // Designer.h's closed form is exact for the analog prototype and so approximate here:
+        // measured 1.185e-4 relative, against 0.011 s between consecutive orders.
         constexpr double cutoffHz = 6.0;
         constexpr double sampleRateHz = 1000.0;
         constexpr double tolerance = 1e-3;
-        // A linear grid because a group delay is a derivative with respect to frequency and a
-        // central difference wants an even spacing. The band stops at 0.101 Hz, a sixtieth of the
-        // cutoff, because the closed form is a statement about DC and the delay of a real design
-        // has already begun to droop above it: at 0.2 Hz the order-1 delay is 0.11 per cent below
-        // its DC value, which is larger than the 0.012 per cent the bilinear warping costs and
-        // would be asserting the droop rather than the formula.
+        // A linear grid, because a central difference wants an even spacing, and stopping at
+        // 0.101 Hz because by 0.2 Hz the order-1 delay has drooped 0.11 per cent below DC.
         constexpr std::size_t points = 201;
         double worst{ 0.0 };
         for (std::size_t order = 1; order <= 10; ++order) {
@@ -609,8 +514,7 @@ namespace {
             worst = std::max(worst, std::abs(got - want) / want);
             failed |= checkCloseRel(got, want, tolerance,
                                     "the central difference at 0.0015 Hz is the DC group delay" + label);
-            // Index 0 has no left neighbour and falls back to a forward difference. On this grid
-            // the two agree to 1e-8 relative, so the fallback is covered without a second oracle.
+            // Index 0 falls back to a forward difference, which agrees here to 1e-8 relative.
             failed |= checkCloseRel(groupDelaySeconds(response, 0), got, 1e-6,
                                     "the forward difference at the first point agrees with it" + label);
             failed |= checkCloseRel(groupDelaySeconds(response, points - 1), want, tolerance,
@@ -624,14 +528,8 @@ namespace {
 
     int runGroupDelayIsACentralDifference() {
         bool failed{ false };
-        // What separates the central difference the header promises from a one-sided one is the
-        // order of its truncation error, and that is invisible on a grid fine enough: on the
-        // 201-point 0.0005 Hz grid groupDelayAtDcMatchesFormula uses, the two agree to 9e-9
-        // relative and no tolerance worth asserting could tell them apart. On the grid a caller
-        // actually gets -- the default 512-point log grid, whose step is 1.7 per cent of the
-        // frequency -- they are a factor of 45 apart against the analytic delay: measured, the
-        // central rule is out by 4.78e-4 relative at worst and a forward rule by 2.17e-2 at
-        // 8.42 Hz. 1e-3 lies between them and is twice the measurement.
+        // On a fine grid the two rules are indistinguishable. On the default 512-point log grid,
+        // measured, the central rule is out by 4.78e-4 relative and a forward rule by 2.17e-2.
         const SosParameters<double> design(butter<double>(4, 6.0, 1000.0));
         const FrequencyResponse response(freqz(design));
         const std::size_t points = response.frequencyHz.size();
@@ -642,8 +540,7 @@ namespace {
         std::size_t compared{ 0 };
         for (std::size_t i = 1; i + 1 < points; ++i) {
             const double got = groupDelaySeconds(response, i);
-            // The top of the default band has no phase to difference, which is
-            // phaseIsUnavailableBelowTheGainFloor's subject and not this one's.
+            // The top of the band has no phase to difference, which is another case's subject.
             if (std::isnan(got))
                 continue;
             ++compared;
@@ -663,10 +560,7 @@ namespace {
                             + " relative of the analytic -d(arg H)/dw, worst " + atFullPrecision(worst)
                             + " at " + atFullPrecision(worstAtHz) + " Hz");
 
-        // And the stencil itself, with no oracle and no tolerance: the value at an interior index,
-        // multiplied back by the span it claims to have differenced, is the difference of the two
-        // NEIGHBOURING phases. A forward or a backward rule differences a different pair, and on a
-        // log grid, whose steps are all different, it cannot land on the same number by accident.
+        // The stencil itself: on a log grid a one-sided rule cannot land on the same number.
         bool everyOneIsTheTwoNeighbours{ true };
         for (std::size_t i = 1; i + 1 < points; ++i) {
             const double spanHz = response.frequencyHz[i + 1] - response.frequencyHz[i - 1];
@@ -685,10 +579,8 @@ namespace {
 
     int runPhaseIsUnwrapped() {
         bool failed{ false };
-        // A 4th-order low-pass runs from 0 rad at DC to -2*pi at Nyquist, so its phase crosses -pi
-        // once and folds back through +pi in the principal value. The grid stops at 499 Hz rather
-        // than at Nyquist: at exactly Nyquist this design has a fourth-order zero, |H| is the
-        // round-off of an exact cancellation and its argument is the argument of round-off.
+        // A 4th-order low-pass folds once. The grid stops at 499 Hz: at Nyquist the fourth-order
+        // zero leaves only the round-off of a cancellation.
         const SosParameters<double> design(butter<double>(4, 6.0, 1000.0));
         constexpr std::size_t points = 2000;
         const FrequencyResponse response(freqz(design, points, Spacing::Linear, 0.1, 499.0));
@@ -722,8 +614,7 @@ namespace {
         failed |= check(lowest < -pi,
                         "the phase goes past -pi, which is what there was to unwrap, lowest "
                             + atFullPrecision(lowest));
-        // A minimum-phase low-pass never advances in phase, and an unwrap that picked a wrong
-        // branch anywhere would show up here as a jump back up.
+        // A minimum-phase low-pass never advances in phase, so a wrong branch shows as a jump up.
         bool monotone{ true };
         for (std::size_t i = 1; i < points; ++i) {
             if (response.phaseRad[i] > response.phaseRad[i - 1] + 1e-12)
@@ -735,11 +626,9 @@ namespace {
 
     int runPhaseIsUnavailableBelowTheGainFloor() {
         bool failed{ false };
-        // The top of the DEFAULT band is exactly Nyquist, which is exactly where a low-pass puts
-        // its transmission zero: |H| is exactly zero there and std::arg answers 0 for it. Placed
-        // on the branch nearest its neighbour, that 0 became the two top group delays -- measured
-        // on this grid before the floor rule, -0.030218 s at order 5 where the analytic delay is
-        // +3.0523e-5 s, and negative for 48 of the 200 committed designs.
+        // The default band ends at Nyquist, where a low-pass puts its transmission zero and
+        // std::arg answers 0. Before the floor rule that 0 gave -0.030218 s at order 5, where the
+        // analytic delay is +3.0523e-5 s.
         constexpr double sampleRateHz = 1000.0;
         for (std::size_t order : { std::size_t(3), std::size_t(4), std::size_t(5) }) {
             const std::string label = " at order " + std::to_string(order);
@@ -760,17 +649,14 @@ namespace {
             failed |= check(std::isnan(groupDelaySeconds(response, points - 2)),
                             "and so is the one before it, whose central difference reaches the last"
                                 + label);
-            // The boundary: the first index whose difference clears the floor is a delay again,
-            // and a causal minimum-phase filter's delay is positive.
+            // A causal minimum-phase filter's delay is positive.
             const double atBoundary = groupDelaySeconds(response, points - 3);
             failed |= check(std::isfinite(atBoundary) && atBoundary > 0.0,
                             "while the point before THAT reports a delay again, "
                                 + atFullPrecision(atBoundary) + " s" + label);
         }
 
-        // A design with a long floored tail rather than a single floored point, so that the rule is
-        // pinned as a rule and not as an end-of-grid special case: the 10th-order 0.5 Hz low-pass
-        // is under the floor from 50 Hz up.
+        // A long floored tail, so the rule is pinned as a rule and not as an end-of-grid case.
         const SosParameters<double> deep(butter<double>(10, 0.5, sampleRateHz));
         const FrequencyResponse response(freqz(deep));
         const std::size_t points = response.frequencyHz.size();
@@ -812,9 +698,7 @@ namespace {
         failed |= check(delays > 100, "and there are " + std::to_string(delays) + " of them, so the "
                                       "rule refuses the noise and not the response");
 
-        // The other shape the floor takes: a run at the BOTTOM of the band, where a high-pass has
-        // nothing. The curve has to start at the first point that has a phase, at its principal
-        // value, rather than carry a NaN forward through every point after it.
+        // A run at the BOTTOM of the band, which must be stepped over rather than carried forward.
         const goldens::SosDesign& golden = findGolden("highPass order 8, 6 Hz at 100 Hz");
         const SosParameters<double> highPass(sosFromGolden(golden));
         const FrequencyResponse rising(freqz(highPass));
@@ -840,12 +724,8 @@ namespace {
                              std::arg(responseAtHz(highPass, rising.frequencyHz[firstWithPhase])), 0.0,
                              "the curve starts at the principal value of the first point that has one");
 
-        // The third shape, and the one that says which rule is being used: a gap with points that
-        // have a phase on BOTH sides of it. A notch's null is an exact zero on the unit circle and
-        // this grid steps exactly on it; by 200 Hz the 10th-order low-pass under the notch has
-        // taken the phase two whole turns below its principal value, so carrying the branch across
-        // the gap and restarting it at the principal value are 4*pi apart and the case can say
-        // which happened.
+        // A gap with a phase on BOTH sides: by 200 Hz the low-pass under the notch has taken the
+        // phase two turns down, so carrying and restarting the branch are 4*pi apart.
         SosParameters<double> notched(butter<double>(10, 50.0, sampleRateHz));
         notched.sections.push_back(notchBiquad<double>(200.0, 30.0, sampleRateHz));
         const FrequencyResponse across(freqz(notched, 151, Spacing::Linear, 2.0, 302.0));
@@ -879,18 +759,9 @@ namespace {
 
     int runMeasuredResponseMatchesFreqz() {
         bool failed{ false };
-        // The response has to describe the filter that actually runs, not a formula beside it. Each
-        // frequency is fed through a real SosFilter until the transient is gone and then the
-        // complex gain is recovered by correlating the output with exp(-jwn) over a whole number of
-        // cycles: for y[n] = |H| sin(wn + phi) that sum is |H| exp(j phi)/j, so its magnitude is
-        // |H| and its argument is phi - pi/2.
-        //
-        // settleSamples is 20000, which is 20 s at this rate: the slowest pole of a 6 Hz 4th-order
-        // design has radius sqrt(a2) = 0.98568, and 0.98568^20000 is 5e-126, so nothing of the
-        // start-up transient survives into the window. windowSamples is 1000, a whole number of
-        // cycles of every probe frequency, so no component leaks into another's estimate -- and
-        // twice that many of the doubled frequency the correlation has to cancel, which is the
-        // condition that actually matters.
+        // The gain of a real SosFilter, by correlating its output with exp(-jwn): for
+        // y[n] = |H| sin(wn + phi) that sum is |H| exp(j phi)/j. 20000 samples leave 5e-126 of the
+        // transient and 1000 is a whole number of cycles of every probe frequency.
         constexpr double sampleRateHz = 1000.0;
         constexpr std::size_t settleSamples = 20000;
         constexpr std::size_t windowSamples = 1000;
@@ -921,13 +792,7 @@ namespace {
 
     int runFloatAgreesWithDouble() {
         bool failed{ false };
-        // The float instantiation of every entry point in this header, and a bound on what the
-        // narrower type costs. Both overloads EVALUATE in double -- Biquad::getResponseAt widens
-        // each coefficient, and the transfer-function overload runs its own Horner loop over
-        // widened coefficients -- so every difference below is the float DESIGN's and none of it is
-        // the evaluation's. Each is asserted the same way, by bit-identity with the same
-        // coefficients widened, because that is what "evaluated in double" has to mean to be worth
-        // writing down.
+        // Both overloads EVALUATE in double, so every difference below is the float DESIGN's.
         const SosParameters<float> designFloat(butter<float>(4, 6.0, 1000.0));
         const SosParameters<double> designDouble(butter<double>(4, 6.0, 1000.0));
         const FrequencyResponse fromFloat(freqz(designFloat, 129, Spacing::Logarithmic, 0.1, 500.0));
@@ -937,11 +802,7 @@ namespace {
                         "the grid does not depend on the coefficient type: it is in hertz and always "
                         "double");
 
-        // "Evaluated in double whatever the coefficients are stored as", asserted rather than
-        // asserted-about: the SAME float sections widened into a SosParameters<double> must give
-        // BIT-IDENTICAL answers, because that is the arithmetic the float path is supposed to be
-        // doing. An implementation that accumulated the product in T would agree to about 1e-7
-        // relative and fail this by a wide margin while passing every tolerance in the file.
+        // Accumulating the product in T would agree to 1e-7, passing every tolerance in this file.
         SosParameters<double> widened;
         widened.sampleRateHz = designFloat.sampleRateHz;
         for (const BiquadCoefficients<float>& section : designFloat.sections) {
@@ -959,8 +820,7 @@ namespace {
         double worstGainDb{ 0.0 };
         double worstPhase{ 0.0 };
         for (std::size_t i = 0; i < fromFloat.gainDb.size(); ++i) {
-            // Above -200 dB only: below that a float design's stopband is describing the difference
-            // between two float coefficients and nothing else.
+            // Below -200 dB a float design's stopband is the difference between two coefficients.
             if (fromDouble.gainDb[i] < -200.0)
                 continue;
             worstGainDb = std::max(worstGainDb, std::abs(fromFloat.gainDb[i] - fromDouble.gainDb[i]));
@@ -974,9 +834,7 @@ namespace {
         failed |= check(worstPhase < 1e-3,
                         "and its phase within 1e-3 rad, worst " + atFullPrecision(worstPhase));
 
-        // The other half of the instantiation: a float TransferFunction, evaluated in double as the
-        // float cascade above is. The first-order complex golden is used for it because it is well
-        // conditioned, so what is measured is the type and nothing else.
+        // The first-order complex golden, well conditioned, so only the type is measured.
         std::vector<std::complex<float>> numerator, denominator;
         std::vector<std::complex<double>> widenedNumerator, widenedDenominator;
         for (std::size_t i = 0; i < goldens::complexNumeratorSize; ++i) {
@@ -1001,11 +859,8 @@ namespace {
             worstTf = std::max(worstTf, std::abs(got - goldens::complexMagnitude[i])
                                             / goldens::complexMagnitude[i]);
         }
-        // The same assertion as the cascade's, for the same reason and against the same words in
-        // the header. Evaluated in std::complex<float> and widened afterwards, as
-        // TransferFunction::getResponseAt does it, these two are 1.34e-7 relative apart and this
-        // row sits 1.31e-7 from scipy instead of the 1.46e-8 the float STORAGE of the coefficients
-        // costs on its own.
+        // Evaluated in std::complex<float> and widened afterwards these two are 1.34e-7 apart,
+        // against the 1.46e-8 that float storage costs on its own.
         failed |= check(identicalTf,
                         "a float TransferFunction gives bit-identical answers to the same "
                         "coefficients widened to double, so that evaluation is in double as well");
@@ -1015,14 +870,9 @@ namespace {
         const FrequencyResponse tfResponse(freqz(tfFloat, 16, Spacing::Linear, 1.0, 500.0));
         failed |= check(tfResponse.gainDb.size() == 16, "and freqz instantiates for it as well");
 
-        // The case float does NOT survive, asserted rather than left as a warning: the same
-        // 4th-order 6 Hz design as one expanded polynomial, narrowed to float. Its denominator's
-        // five terms sum to 1.92e-6 at DC from terms of size 5.7, and float carries seven digits,
-        // so the passband is gone -- measured +0.314 dB at 1 Hz, where the design is down by
-        // 2.6e-6 dB and the same coefficients in double say so. Evaluating those coefficients in
-        // double is what makes it 0.314 dB rather than the 0.099 dB float arithmetic reported:
-        // float's own round-off was partly cancelling the damage its storage had already done.
-        // This is the expansion and not the response, and it is why a design travels as sections.
+        // The case float does NOT survive: as one expanded polynomial the denominator's five terms
+        // sum to 1.92e-6 at DC from terms of size 5.7, and float carries seven digits. Measured
+        // +0.314 dB at 1 Hz where the design is down by 2.6e-6 dB. The expansion, not the response.
         std::vector<float> expandedNumerator, expandedDenominator;
         for (std::size_t i = 0; i < goldens::realNumeratorSize; ++i)
             expandedNumerator.push_back(static_cast<float>(goldens::realNumerator[i]));
@@ -1048,8 +898,7 @@ namespace {
                         "and the band it covers");
         failed |= check(printed.find("gainDb") != std::string::npos, "and the extreme gains");
 
-        // A default-constructed response has no points, and a summary that read front() would be
-        // undefined rather than empty.
+        // A summary that read front() on an empty response would be undefined rather than empty.
         std::ostringstream empty;
         empty << FrequencyResponse{};
         failed |= check(empty.str() == "FrequencyResponse points=0",
@@ -1059,10 +908,7 @@ namespace {
 
     int runResponseAtHzIsPeriodicAndConjugateSymmetric() {
         bool failed{ false };
-        // Why responseAtHz does not refuse a frequency outside [0, Nyquist] when freqz refuses it
-        // for a grid: H(e^{jw}) is periodic with period 2*pi and, for real coefficients, conjugate
-        // symmetric. Both are exact statements about any correct response, and asking what a
-        // component above Nyquist folds onto is a real question.
+        // Why responseAtHz does not refuse a frequency outside [0, Nyquist] when freqz does.
         const SosParameters<double> design(butter<double>(3, 20.0, 1000.0));
         double worstPeriod{ 0.0 };
         double worstSymmetry{ 0.0 };
@@ -1080,10 +926,7 @@ namespace {
         failed |= checkClose(std::abs(responseAtHz(design, 0.0)), 1.0, 1e-12,
                              "and DC is allowed, where this low-pass has unit gain");
 
-        // The third identity the header states and nothing else here checks: the product over no
-        // sections is one. SosFilter refuses to be BUILT from a design with no sections, because a
-        // filter that filters nothing is a mistake; describing one is a different question and the
-        // answer to it is the identity.
+        // The product over no sections is one; SosFilter refuses to be BUILT from such a design.
         SosParameters<double> empty;
         empty.sampleRateHz = 1000.0;
         failed |= check(responseAtHz(empty, 137.0) == std::complex<double>(1.0, 0.0),
@@ -1128,8 +971,7 @@ namespace {
         failed |= checkThrows([&] { return responseAtHz(design, quietNaN); },
                               "frequencyHz must be finite",
                               "and a point evaluation at a NaN frequency is refused too");
-        // Both values finite and their ratio not. cos of the infinity that comes out is a NaN, so
-        // without this the answer was a pair of NaNs and no reason given for them.
+        // Both values finite and their ratio not: without this the answer was a pair of NaNs.
         SosParameters<double> denormalRate(butter<double>(2, 6.0, 1000.0));
         denormalRate.sampleRateHz = 1e-300;
         failed |= checkThrows([&] { return responseAtHz(denormalRate, 1e300); },
@@ -1161,9 +1003,7 @@ namespace {
         failed |= checkThrows([&] { return freqz(noRate); }, "sampleRateHz must be finite and positive",
                               "and so is a NaN one");
 
-        // A TransferFunction built from pasted coefficients carries 0 until somebody sets it, which
-        // is the case this check is really about; the message names samplingFrequency because that
-        // is what the argument is called there.
+        // A TransferFunction built from pasted coefficients carries 0 until somebody sets it.
         const TransferFunction<double> pasted(std::vector<double>{ 1.0, 2.0, 1.0 },
                                               std::vector<double>{ 1.0, -0.5, 0.25 });
         failed |= checkThrows([&] { return freqz(pasted); },
@@ -1180,11 +1020,8 @@ namespace {
 
     int runRejectsNonFiniteCoefficients() {
         bool failed{ false };
-        // Set-up in this library refuses a coefficient that is not a number and names it, and
-        // describing a design is set-up: SosFilter<double>(design) refuses the same sections before
-        // the first sample. Without the check freqz answered a NaN gain and a NaN phase at every
-        // point and said nothing, because the -400 dB floor cannot catch this one --
-        // std::max(NaN, 1e-20) is NaN, and so is everything a caller computes from it afterwards.
+        // Without the check freqz answered NaN everywhere and said nothing: the -400 dB floor
+        // cannot catch it, because std::max(NaN, 1e-20) is NaN.
         const double quietNaN = std::numeric_limits<double>::quiet_NaN();
         const double infinity = std::numeric_limits<double>::infinity();
 
@@ -1199,8 +1036,7 @@ namespace {
         };
         for (const Coefficient& coefficient : coefficients) {
             SosParameters<double> design(butter<double>(4, 6.0, 1000.0));
-            // The second section rather than the first, so that the index in the message is a
-            // number this case would notice being wrong.
+            // The second section, so the index in the message is a number that could be wrong.
             design.sections[1].*(coefficient.member) = quietNaN;
             failed |= checkThrows([&] { return freqz(design); },
                                   std::string("section 1 coefficient ") + coefficient.name
@@ -1220,10 +1056,8 @@ namespace {
                               "and a design with no response is reported before the band it would "
                               "have been walked over");
 
-        // The neighbouring case that is NOT refused, so that the refusal above is a statement about
-        // numbers and not about designs this file dislikes: an unstable cascade -- a double pole at
-        // z = 1 -- has a response, and a large finite gain is the answer to what it does. SosFilter
-        // refuses to RUN it, which is a different question.
+        // An unstable cascade has a response, so the refusal above is about numbers and not about
+        // designs this file dislikes.
         SosParameters<double> unstable;
         unstable.sampleRateHz = 1000.0;
         unstable.sections.push_back(BiquadCoefficients<double>{ 1.0, 0.0, 0.0, -2.0, 1.0 });

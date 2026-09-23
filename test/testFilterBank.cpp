@@ -13,15 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The multi-channel bank.
-//
-// Two kinds of oracle. The outer one is scipy: channel 0 carries the golden noise input unchanged,
-// so its output has to be scipy.signal.sosfilt's, which is what says the bank filters correctly at
-// all rather than merely consistently. The inner one is equivalence: every other channel is checked
-// against an independent SosFilter object fed the same samples, BIT FOR BIT, because the bank
-// exists to be a faster spelling of exactly that and any difference is a defect in the layout or in
-// the order the recursion is walked. The two together close the loop -- SosFilter itself is pinned
-// against scipy in testSosFilter -- and neither on its own would.
+// The multi-channel bank. Two oracles: channel 0 carries the golden noise unchanged and is checked
+// against scipy, and every other channel BIT FOR BIT against an independent SosFilter.
 
 #include <algorithm>
 #include <cmath>
@@ -49,9 +42,7 @@ using namespace rtb::test;
 
 namespace {
 
-    // The whole sample loop is noexcept, as the contract requires. Asserted at compile time here
-    // rather than in the shared testRealTimeSafety, so that this suite carries the statement about
-    // its own class; the allocation counting for processFrame lives there.
+    // The whole sample loop is noexcept; the allocation counting lives in testRealTimeSafety.
     static_assert(noexcept(std::declval<SosFilterBank<double>&>().filter(std::size_t{ 0 }, 0.0)));
     static_assert(noexcept(std::declval<SosFilterBank<float>&>().filter(std::size_t{ 0 }, 0.0f)));
     static_assert(noexcept(std::declval<SosFilterBank<double>&>().processFrame(
@@ -69,15 +60,11 @@ namespace {
     static_assert(noexcept(std::declval<const SosFilterBank<double>&>().getState1(0, 0)));
     static_assert(noexcept(std::declval<const SosFilterBank<double>&>().getState2(0, 0)));
 
-    // A golden design is sectionCount rows of six doubles laid out as scipy lays them out:
-    // b0, b1, b2, a0, a1, a2. testSosFilter.cpp, testBiquad.cpp and testTypes.cpp each have their
-    // own reader of the same layout, and so does this file: they differ in what they return and in
-    // the sample type, and a shared header would be one more file for parallel work to collide on.
+    // A golden design is rows of six doubles as scipy lays them out: b0, b1, b2, a0, a1, a2.
     template <std::floating_point T>
     [[nodiscard]] SosParameters<T> parametersFromGolden(const goldens::SosFilterCase& golden) {
         SosParameters<T> sos;
-        // The golden filtering cases carry no sample rate of their own -- sosfilt does not need one
-        // -- so a nominal positive rate satisfies the set-up contract. Nothing here depends on it.
+        // The golden cases carry no sample rate, so a nominal one satisfies the set-up contract.
         sos.sampleRateHz = 1000.0;
         for (std::size_t k = 0; k < golden.sectionCount; ++k) {
             const double* row = golden.sections + 6 * k;
@@ -88,8 +75,7 @@ namespace {
         return sos;
     }
 
-    // The order-4 low-pass at 6 Hz and 1000 Hz: two sections, so a bank that treated a cascade as
-    // one section would show, and narrow enough that the state runs far from the output.
+    // Two sections, so a bank that treated a cascade as one section would show.
     [[nodiscard]] const goldens::SosFilterCase& twoSectionGolden() {
         return goldens::sosFilterCases[3];
     }
@@ -100,10 +86,7 @@ namespace {
 
     constexpr std::size_t bankChannels = 256;
 
-    // Channel c carries the golden noise rotated by c samples and scaled by 1 + c/100, so that no
-    // two channels carry the same signal -- a bank that filtered channel 0 and copied it everywhere
-    // would pass every equality below otherwise -- and so that channel 0 carries the golden input
-    // unchanged and can be compared against scipy.
+    // No two channels carry the same signal, and channel 0 carries the golden input unchanged.
     [[nodiscard]] double channelInput(std::size_t channel, std::size_t sample) {
         const double rotated = goldens::noiseInput[(sample + channel) % goldens::noiseLength];
         return rotated * (1.0 + static_cast<double>(channel) / 100.0);
@@ -143,9 +126,7 @@ namespace {
             failed |= check(differences == 0,
                             std::string("256 bank channels are bit for bit 256 SosFilters for ")
                                 + golden.name + ", differing samples " + std::to_string(differences));
-            // The tolerance testSosFilter uses against the same golden, for the same reason: the
-            // measured difference is 0 on both compilers, and 1e-12 is where a contracted
-            // multiply-add stops and a dropped section starts.
+            // Measured 0 on both compilers; 1e-12 is where a contracted multiply-add stops.
             failed |= checkClose(scipyWorst, 0.0, 1e-12,
                                  std::string("and channel 0 is scipy.signal.sosfilt's own output for ")
                                      + golden.name);
@@ -160,9 +141,7 @@ namespace {
                   << totalDifferences << ", worst error against scipy "
                   << atFullPrecision(worstAgainstScipy) << " (" << worstName << ")" << std::endl;
 
-        // filter(channel, x) has to give the same answer as processFrame, and the channel order it
-        // is called in must not matter. Driven backwards so that an implementation which had come
-        // to depend on ascending order fails here.
+        // Driven backwards, so a dependence on ascending channel order fails here.
         const SosParameters<double> design(twoSectionDesign());
         SosFilterBank<double> byFrame(design, bankChannels);
         SosFilterBank<double> byChannel(design, bankChannels);
@@ -184,8 +163,7 @@ namespace {
         failed |= check(perChannelDifferences == 0,
                         "filter(channel, x) called in descending channel order is bit for bit "
                         "processFrame, differing samples " + std::to_string(perChannelDifferences));
-        // Without this every equality above would also hold for a bank that wrote one channel's
-        // answer into all 256 slots.
+        // Otherwise every equality above would hold for a bank that wrote one answer everywhere.
         failed |= check(channelsThatDiffer == goldens::noiseLength,
                         "and the channels really do carry different signals, frames where channel 1 "
                         "differs from channel 0 " + std::to_string(channelsThatDiffer));
@@ -201,8 +179,7 @@ namespace {
         // Channel 3 is asked for a seed it cannot use. Its neighbours must still be seeded.
         const std::vector<double> seeds{ 700.0, 0.0, -12.5, notANumber };
         SosFilterBank<double> bank(design, channels);
-        // Drive it somewhere else first, so that the seeding is writing over live state rather than
-        // over the zeros it was constructed with.
+        // Driven first, so the seeding writes over live state and not over the constructed zeros.
         std::vector<double> junk(channels, 123.0), junkOut(channels);
         for (std::size_t i = 0; i < 50; ++i)
             bank.processFrame(std::span<const double>(junk), std::span<double>(junkOut));
@@ -210,8 +187,7 @@ namespace {
 
         std::size_t stateDifferences{ 0 };
         for (std::size_t channel = 0; channel < channels; ++channel) {
-            // The oracle is SosFilter's own chained seeding, which testSosFilter pins against
-            // scipy.signal.sosfilt_zi. A non-finite seed is SosFilter's fall-back to rest.
+            // The oracle is SosFilter's own chained seeding; a non-finite seed falls back to rest.
             SosFilter<double> reference(design);
             reference.resetState(seeds[channel]);
             for (std::size_t section = 0; section < bank.getSectionCount(); ++section) {
@@ -227,7 +203,6 @@ namespace {
 
         std::size_t seededChannelsDisturbed{ 0 };
         for (std::size_t section = 0; section < bank.getSectionCount(); ++section) {
-            // Channel 3 is the one whose seed was a NaN: it, and only it, is at rest.
             if (bank.getState1(section, 3) != 0.0 || bank.getState2(section, 3) != 0.0)
                 ++seededChannelsDisturbed;
             for (std::size_t channel = 0; channel < 3; ++channel) {
@@ -241,21 +216,16 @@ namespace {
                         "the NaN seed left its own channel at rest and every other channel seeded, "
                         "channels in the wrong state " + std::to_string(seededChannelsDisturbed));
 
-        // The point of the seeding: a seeded channel is settled from its first sample, and the
-        // channel whose seed was a NaN is at rest and shows the full transient instead.
         std::vector<double> constantFrame{ 700.0, 0.0, -12.5, 700.0 };
         std::vector<double> out(channels);
         bank.processFrame(std::span<const double>(constantFrame), std::span<double>(out));
         failed |= checkClose(out[0], 700.0, 1e-9, "a channel seeded with 700 is settled on its first sample");
         failed |= checkClose(out[1], 0.0, 1e-9, "a channel seeded with 0 stays at 0 on a 0 input");
         failed |= checkClose(out[2], -12.5, 1e-9, "and a channel seeded with -12.5 is settled too");
-        // The negative control for the whole case: from rest the first output of the same 700 is
-        // nowhere near settled, so "settled" above is a statement about the seeding and not about
-        // the filter being fast.
+        // From rest the same 700 is nowhere near settled, so "settled" is about the seeding.
         failed |= check(std::abs(out[3] - 700.0) > 100.0,
                         "while the channel whose seed was a NaN is at rest and far below it, first "
                         "output " + atFullPrecision(out[3]));
-        // resetState() puts every channel back to rest, and what follows is a fresh bank's answer.
         SosFilterBank<double> driven(design, channels);
         std::vector<double> frame(channels), drivenOut(channels);
         for (std::size_t sample = 0; sample < 200; ++sample) {
@@ -318,8 +288,7 @@ namespace {
                 frame[channel] = channelInput(channel, sample);
                 samples[channel] = frame[channel];
             }
-            // A dropout in the middle of the frame, so that the in-place path is exercised on the
-            // branch that writes a held value rather than a filtered one.
+            // A dropout mid-frame, so the in-place path writes a held value and not a filtered one.
             if (sample == 100) {
                 frame[3] = std::numeric_limits<double>::quiet_NaN();
                 samples[3] = frame[3];
@@ -336,8 +305,7 @@ namespace {
         failed |= check(differences == 0,
                         "processFrame with in and out the same memory is bit for bit the two-buffer "
                         "answer, differing samples " + std::to_string(differences));
-        // Without this the equality above would also hold for a processFrame that wrote nothing at
-        // all, or that copied its input through.
+        // Without this the equality above would hold for a processFrame that wrote nothing at all.
         failed |= check(actuallyFiltered > channels * goldens::noiseLength / 2,
                         "and the output is not the input copied through, samples that differ from "
                         "their input " + std::to_string(actuallyFiltered) + " of "
@@ -363,8 +331,7 @@ namespace {
                         "the bank is holding live state before the channel count changes, largest |s1| "
                             + atFullPrecision(largestState));
 
-        // The same count is still a change: the arrays are rebuilt, and carrying the old state
-        // across would be carrying state whose meaning depends on a layout that was just rewritten.
+        // The same count is still a change: the arrays are rebuilt under the old state.
         bank.setChannelCount(channels);
         std::size_t stillHolding{ 0 };
         for (std::size_t section = 0; section < bank.getSectionCount(); ++section) {
@@ -396,8 +363,7 @@ namespace {
                         "and the bank filters as a newly built one does, differing samples "
                             + std::to_string(differences));
 
-        // Growing and shrinking. The state array is sections*channels long, so a count that changed
-        // without the arrays being rebuilt would read another channel's state or run off the end.
+        // The state array is sections*channels long: a stale count reads another channel's state.
         bank.setChannelCount(9);
         failed |= check(bank.getChannelCount() == 9, "the bank can grow to 9 channels");
         std::size_t grownHolding{ 0 };
@@ -421,9 +387,7 @@ namespace {
         failed |= check(bank.getState1(1, 1) == 0.0 && bank.getState2(1, 1) == 0.0,
                         "with its state at rest again");
 
-        // setParameters resets the state too, and the bank is driven to a live state first so that
-        // the reset is asserted and not merely assumed: the shrink above left every word at zero,
-        // where a setParameters that carried the old state across would be invisible.
+        // Driven to a live state first: the shrink above left every word at zero.
         std::vector<double> twoIn(2, 700.0), twoOut(2);
         for (std::size_t i = 0; i < 2000; ++i)
             bank.processFrame(std::span<const double>(twoIn), std::span<double>(twoOut));
@@ -438,7 +402,6 @@ namespace {
                         "the bank is holding live state before the design changes, largest |s1| "
                             + atFullPrecision(largestBeforeDesignChange));
 
-        // setParameters keeps the channel count, and takes the new section count with it.
         const SosParameters<double> order10(parametersFromGolden<double>(goldens::sosFilterCases[9]));
         bank.setParameters(order10);
         failed |= check(bank.getChannelCount() == 2, "setParameters keeps the channel count");
@@ -456,8 +419,7 @@ namespace {
                         "and resets every state word, because the old state belongs to the old "
                         "design, words holding something else " + std::to_string(carriedAcross));
 
-        // The same statement read out of the output rather than out of the arrays: the first frame
-        // after the change is the first frame of a bank that has only ever had this design.
+        // The same statement read out of the output rather than out of the state arrays.
         SosFilterBank<double> freshOrder10(order10, 2);
         std::vector<double> fromFreshOrder10(2);
         bank.processFrame(std::span<const double>(twoIn), std::span<double>(twoOut));
@@ -484,10 +446,7 @@ namespace {
         const char* const badNames[channels]{ "nothing", "a NaN", "a positive infinity",
                                               "a negative infinity" };
 
-        // Two oracles, both SosFilter fed one channel's samples: the clean channel gets the whole
-        // signal, and a channel that held gets the signal with that one sample REMOVED, because the
-        // contract says its state is untouched and so every later sample must be exactly what it
-        // would have been had the bad one never been offered.
+        // Two SosFilter oracles: the whole signal, and the signal with that one sample REMOVED.
         std::vector<std::vector<double>> reference(channels);
         for (std::size_t channel = 0; channel < channels; ++channel) {
             SosFilter<double> oracle(design);
@@ -548,18 +507,12 @@ namespace {
                                      + " holds its own previous output, exactly");
         }
 
-        // The whole frame is not poisoned by one channel: channel 0, whose sample was fine, is the
-        // full-signal oracle at that very frame and afterwards, which the loop above already
-        // asserted -- what is added here is that the held channels really did differ from it, so
-        // "held" is not "happened to agree".
+        // Without this, "held" could be "happened to agree with the clean channel".
         failed |= check(heldValue[1] != reference[0][badSample],
                         "while the channel that held is not the clean channel's answer");
 
-        // The same per channel through filter(channel, x), including the value the channel HOLDS,
-        // which is what the call returns on the bad sample itself. Everything else here is about
-        // the samples AFTER the hold, and those come out right even for a filter() that returned a
-        // stale or a zero held value, so the returned value is compared against the channel's own
-        // previous return on the very sample it holds.
+        // The samples after a hold are right even for a filter() that returned a stale held value,
+        // so the value returned on the bad sample is compared against the channel's own previous.
         SosFilterBank<double> bySample(design, channels);
         std::size_t sampleDifferences{ 0 };
         std::size_t heldWrong{ 0 };
@@ -591,23 +544,19 @@ namespace {
                         "and returns that channel's own previous output on the sample it holds, "
                         "exactly, wrong holds " + std::to_string(heldWrong));
         for (std::size_t channel = 1; channel < channels; ++channel) {
-            // Otherwise "it held" would be satisfied by a filter that returned the zero it started
-            // from and never wrote a held value at all.
+            // Otherwise "it held" holds for a filter that returned the zero it started from.
             failed |= check(heldFromFilter[channel] != 0.0,
                             std::string("with a held value that is a real output, the channel fed ")
                                 + badNames[channel] + " holding "
                                 + atFullPrecision(heldFromFilter[channel]));
         }
 
-        // The negative control that says the hold is doing something: the atom this is built from
-        // deliberately does not check, and one NaN poisons it for ever.
+        // The atom the bank is built from deliberately does not check, so the hold is doing work.
         Biquad<double> unguarded(design.sections[0]);
         unguarded.filter(notANumber);
         failed |= check(!std::isfinite(unguarded.filter(1.0)),
                         "while a raw Biquad, which does not check, is poisoned for ever by one NaN");
 
-        // A non-finite sample before there is any output to hold gives the initial held value, and
-        // a seeded channel holds its seeded level.
         SosFilterBank<double> fresh(design, channels);
         std::vector<double> allBad(channels, notANumber), freshOut(channels);
         fresh.processFrame(std::span<const double>(allBad), std::span<double>(freshOut));
@@ -680,8 +629,7 @@ namespace {
             "SosFilterBank::setChannelCount: channelCount must be positive",
             "and so is setChannelCount(0)");
 
-        // And the design every rejection above was a perturbation of is accepted, so the throws are
-        // about the perturbation and not about the bank refusing everything.
+        // The unperturbed design is accepted, so the throws are not the bank refusing everything.
         SosFilterBank<double> accepted(good, 4);
         failed |= check(accepted.getSectionCount() == 2 && accepted.getChannelCount() == 4,
                         "while the unperturbed design and channel count are accepted");
@@ -693,11 +641,7 @@ namespace {
         const goldens::SosFilterCase& golden = twoSectionGolden();
         constexpr std::size_t channels = 4;
 
-        // float is a first-class instantiation, and the statement about it is the same one made
-        // about double: a bank channel is bit for bit a SosFilter of the same type. Against scipy a
-        // float cascade is only good to about 1e-5 of the peak (testSosFilter measures it), so the
-        // equality here is against SosFilter<float> and the accuracy claim is left where it is
-        // measured.
+        // A float cascade is only good to 1e-5 against scipy, so the oracle is SosFilter<float>.
         const SosParameters<float> narrowDesign(parametersFromGolden<float>(golden));
         SosFilterBank<float> narrowBank(narrowDesign, channels);
         std::vector<SosFilter<float>> narrowReference;
@@ -718,12 +662,7 @@ namespace {
         failed |= check(differences == 0,
                         "a float bank is bit for bit float SosFilters, differing samples "
                             + std::to_string(differences));
-        // And it really ran in float: the double bank on the same samples gives a different answer.
-        // Both banks are stepped in ONE loop, so every comparison is a sample against the sample
-        // that matches it. Run as two loops, with the double bank's output frame read after its own
-        // loop had finished, this measured every float sample against one frozen final frame and
-        // reported 0.14554973968567528 -- the signal's own excursion, not a precision difference --
-        // and a "> 0" assertion on it held whatever either bank computed.
+        // Both banks are stepped in ONE loop, so each comparison is a sample against its match.
         SosFilterBank<double> wideBank(twoSectionDesign(), channels);
         SosFilterBank<float> narrowAgain(narrowDesign, channels);
         std::vector<double> wideFrame(channels), wideOut(channels);
@@ -739,14 +678,9 @@ namespace {
                 largestGap = std::max(largestGap, std::abs(static_cast<double>(out[channel])
                                                            - wideOut[channel]));
         }
-        // A band and not "> 0". The gap is the float cascade's own round-off on this two-section
-        // design over the golden noise: 3.0750702191481571e-06, the same digits on MSVC 14.44 and
-        // on GCC 11.4. Both ends were measured on a broken bank. A bank that ran the recursion in
-        // double and only stored its output as float lands at 3.7226328408745957e-09 -- one
-        // rounding rather than a whole cascade of them -- which is what the floor separates it
-        // from; a bank compared against the wrong sample lands at 0.14554973968567528, the signal's
-        // own excursion, which is what the ceiling separates it from. The measured value sits about
-        // thirty times inside each end.
+        // A band and not "> 0": measured 3.0750702191481571e-06 on MSVC 14.44 and GCC 11.4, against
+        // 3.7226328408745957e-09 for a double recursion stored as float and 0.1455 for a misaligned
+        // comparison.
         failed |= check(largestGap > 1e-7 && largestGap < 1e-4,
                         "and the float run is not the double run relabelled, largest difference "
                             + atFullPrecision(largestGap));
@@ -773,7 +707,7 @@ namespace {
         failed |= check(afterBadSample.str().find("lastInputFinite[channel 0]=false") != std::string::npos,
                         "which turns false after a NaN");
 
-        // float has its own specialisation of operator<<, and nothing else here instantiates it.
+        // Nothing else here instantiates operator<< for float.
         std::ostringstream floatStream;
         floatStream << narrowBank;
         failed |= check(floatStream.str().find("state [0][channel 0] s1=") != std::string::npos,

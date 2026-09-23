@@ -13,16 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// Zero-lag offline filtering.
-//
-// The oracle is scipy.signal.sosfiltfilt: the default odd padding on six designs and four signals
-// from Filtering.h, and the other three pad modes plus the pad-length table from ZeroLag.h. The two
-// cases that are not scipy's are identities that hold for any correct implementation -- a constant
-// comes back exactly, and a filter used for a filtfilt is left exactly where it was.
-//
-// The pad-length table is deliberately unflattering. With scipy's default pad a ramp through a 6 Hz
-// order-4 low-pass at 1000 Hz comes back 2.7 per cent out at its worst point, and the case asserts
-// that number rather than a small one taken somewhere else.
+// Zero-lag offline filtering. The oracle is scipy.signal.sosfiltfilt on the goldens of Filtering.h
+// and ZeroLag.h; the two cases that are not scipy's are identities any implementation must hold.
 
 #include <algorithm>
 #include <cmath>
@@ -46,15 +38,11 @@ using namespace rtb::test;
 
 namespace {
 
-    // A golden design is sectionCount rows of six doubles laid out as scipy lays them out:
-    // b0, b1, b2, a0, a1, a2. testSosFilter.cpp, testBiquad.cpp and testTypes.cpp each have their
-    // own reader of the same layout on purpose, and this is the fourth: they differ in what they
-    // return, and a shared header would be one more file for parallel work to collide on.
+    // A golden design is rows of six doubles as scipy lays them out: b0, b1, b2, a0, a1, a2.
     [[nodiscard]] SosParameters<double> parametersFromGolden(const double* sections,
                                                              std::size_t sectionCount) {
         SosParameters<double> sos;
-        // The filtfilt goldens carry no sample rate of their own -- sosfiltfilt does not need one --
-        // so a nominal positive rate satisfies the set-up contract. Nothing here depends on it.
+        // The goldens carry no sample rate, so a nominal one satisfies the set-up contract.
         sos.sampleRateHz = 1000.0;
         for (std::size_t k = 0; k < sectionCount; ++k) {
             const double* row = sections + 6 * k;
@@ -64,16 +52,8 @@ namespace {
         return sos;
     }
 
-    // Scaled to the signal, with a floor of one, because the signals are not all of the same size:
-    // the 700 N constant carries its round-off at 700 times the scale of the unit noise, and a flat
-    // absolute tolerance would either be vacuous for the noise or wrong for the constant.
-    //
-    // Measured worst |got - scipy| / max(1, largest sample) over the six golden designs and the four
-    // signals, MSVC 14.44 and GCC 11.4 agreeing: 5.2e-13, on the 48-52 Hz band-stop with the
-    // constant, where the absolute difference is 3.7e-10 of a signal of 700. 1e-10 is two hundred
-    // times that, and is where a difference stops being round-off and starts being a defect: a pad
-    // length off by one, a pass run in the wrong direction, or a seeding dropped, each move the ends
-    // of the signal by 1e-1 or more.
+    // Relative, because a 700 N constant carries its round-off at 700 times the scale of unit
+    // noise. Measured worst 5.2e-13 on MSVC 14.44 and GCC 11.4; 1e-10 is two hundred times that.
     constexpr double scipyTolerance = 1e-10;
 
     [[nodiscard]] double scaleOf(const double* values, std::size_t length) {
@@ -97,8 +77,7 @@ namespace {
             const goldens::FiltfiltCase& golden = goldens::filtfiltCases[index];
             const SosFilter<double> filter(parametersFromGolden(golden.sections, golden.sectionCount));
 
-            // The pad length is part of what is being compared, not an input to it: the library has
-            // to reproduce scipy's formula and not merely its filtering.
+            // The pad length is part of what is compared, not an input to it.
             failed |= check(filter.getDefaultPadLength() == golden.padLength,
                             std::string("the default pad length for ") + golden.name + " is "
                                 + std::to_string(golden.padLength) + ", measured "
@@ -136,12 +115,8 @@ namespace {
 
     int runDefaultPadLengthMatchesScipy() {
         bool failed{ false };
-        // scipy's padlen is 3*(2*sections + 1 - min(#{b2 == 0}, #{a2 == 0})), and the subtraction is
-        // the half the six even-order designs in matchesScipySosFiltFilt cannot see: they have no
-        // first-order section, so the term is zero for every one of them and a library that dropped
-        // it entirely would still match them sample for sample. These rows are orders 1 to 6 of the
-        // same low-pass plus two odd-order high-passes, and five of the eight carry a section that
-        // holds an unpaired real pole with b2 and a2 both zero.
+        // scipy's padlen is 3*(2*sections + 1 - min(#{b2 == 0}, #{a2 == 0})), and the subtraction
+        // is zero for every even-order design, so a library that dropped it would still match them.
         std::size_t withFirstOrderSection{ 0 };
         for (std::size_t index = 0; index < goldens::padLengthCaseCount; ++index) {
             const goldens::PadLengthCase& golden = goldens::padLengthCases[index];
@@ -161,9 +136,7 @@ namespace {
                         "five of the eight designs carry a first-order section, so the subtraction in the "
                         "formula is exercised, measured " + std::to_string(withFirstOrderSection));
 
-        // And that the pad length is not merely reported but USED: the same signal through the same
-        // design gives a different answer at a different pad length, which is what makes the number
-        // above worth being right about.
+        // And that the pad length is not merely reported but USED.
         const SosFilter<double> odd(
             parametersFromGolden(goldens::padLengthCases[2].sections, goldens::padLengthCases[2].sectionCount));
         const std::vector<double> ramp(fromGolden<double>(goldens::rampInput, goldens::padModeSignalLength));
@@ -198,10 +171,8 @@ namespace {
                                                                                      : PadMode::None;
             const SosFilter<double> filter(parametersFromGolden(golden.sections, golden.sectionCount));
 
-            // The pad the golden was generated with, which for Even and Constant is scipy's default
-            // for this design and for None is nothing at all. Asserted here because these calls take
-            // the default pad length, so a disagreement would move every sample below and the
-            // comparison would be against scipy's answer to a different question.
+            // These calls take the default pad length, so a disagreement with the pad the golden
+            // was generated with would compare against scipy's answer to a different question.
             const std::size_t wanted = (padMode == PadMode::None) ? 0 : filter.getDefaultPadLength();
             failed |= check(wanted == golden.padLength,
                             std::string("the pad length this call uses is the one scipy used for ")
@@ -235,9 +206,7 @@ namespace {
                         "three pad modes times three designs times two signals, measured "
                             + std::to_string(compared));
 
-        // The half a golden comparison alone would not say: the four modes are actually DIFFERENT.
-        // If PadMode were ignored and every call ran Odd, the goldens above would fail -- but only
-        // by the small amounts the modes differ by at the ends, so this states the size of it.
+        // The modes differ only at the ends, so the size of the difference is stated here.
         const goldens::PadModeCase& reference = goldens::padModeCases[3];
         const SosFilter<double> filter(parametersFromGolden(reference.sections, reference.sectionCount));
         const std::vector<double> ramp(fromGolden<double>(goldens::rampInput, goldens::padModeSignalLength));
@@ -271,9 +240,7 @@ namespace {
 
     int runConstantInputIsExact() {
         bool failed{ false };
-        // The one input the steady-state seeding makes exact whatever the padding is: every padded
-        // sample is the same number, so both passes start settled and stay settled. A 700 N force
-        // plate held still is the recording this matters for.
+        // Every padded sample is the same number, so both passes start settled and stay settled.
         const double level = 700.0;
         const std::vector<double> constant(makeConstant<double>(600, level));
         double worst{ 0.0 };
@@ -281,10 +248,8 @@ namespace {
         const char* const modeNames[]{ "odd", "even", "constant", "none" };
         for (std::size_t index = 0; index < goldens::filtfiltCaseCount; ++index) {
             const goldens::FiltfiltCase& golden = goldens::filtfiltCases[index];
-            // A high-pass or a band-stop does not pass DC at unit gain, so the exact answer is the
-            // cascade's DC gain squared times the level -- squared because a filtfilt applies the
-            // magnitude twice. The gain is worked out here from the golden coefficients rather than
-            // read out of the filter, so that the oracle stays independent of getResponseAt.
+            // The exact answer is the level times the DC gain SQUARED, a filtfilt applying the
+            // magnitude twice; taken from the coefficients so the oracle does not use getResponseAt.
             const SosFilter<double> filter(parametersFromGolden(golden.sections, golden.sectionCount));
             double dcGain{ 1.0 };
             for (std::size_t k = 0; k < golden.sectionCount; ++k) {
@@ -298,12 +263,8 @@ namespace {
                 for (double value : got)
                     caseWorst = std::max(caseWorst, std::abs(value - settled));
                 worst = std::max(worst, caseWorst);
-                // Measured worst 5.9e-10 on a level of 700, which is 8.5e-13 of the signal, across
-                // all six designs and all four pad modes on MSVC 14.44 and GCC 11.4. The tolerance
-                // is a fraction of the level rather than an absolute number, because the error
-                // scales with the signal and an absolute one would mean something different for a
-                // force plate and for a normalised EMG. 1e-11 of 700 is twelve times the worst
-                // measurement; a filtfilt that had lost its seeding is out by more than 100.
+                // Measured worst 5.9e-10 on a level of 700 across all six designs and all four pad
+                // modes, on MSVC 14.44 and GCC 11.4; 1e-11 of 700 is twelve times that.
                 failed |= checkClose(caseWorst, 0.0, 1e-11 * level,
                                      std::string("a constant 700 comes back exactly for ") + golden.name
                                          + " with " + modeNames[m] + " padding");
@@ -312,9 +273,7 @@ namespace {
         std::cout << "\tworst |y - 700*H(1)^2| over all six designs and all four pad modes: "
                   << atFullPrecision(worst) << std::endl;
 
-        // The negative control: without the steady-state seeding a constant does NOT come back
-        // exactly, and the error is at the ends. A forward-and-back pass built by hand out of pass()
-        // from a zero state is the same algorithm with the seeding taken out.
+        // The same algorithm by hand with the seeding taken out, which does NOT come back exactly.
         SosFilter<double> plain(parametersFromGolden(goldens::filtfiltCases[1].sections,
                                                      goldens::filtfiltCases[1].sectionCount));
         std::vector<double> forward(plain.pass(constant, InitialState::Zero));
@@ -332,10 +291,7 @@ namespace {
 
     int runRampErrorMatchesDocumentedTable() {
         bool failed{ false };
-        // The honest table. A zero-lag filter reproduces a LINEAR TREND only as well as its padding
-        // extrapolates one, and scipy's default pad is 15 samples for this design. The oracle for
-        // "reproduces" is the ramp itself, which is exact; the oracle for "and our numbers are
-        // scipy's numbers" is the committed trace of scipy's own output at each pad length.
+        // A zero-lag filter reproduces a LINEAR TREND only as well as its padding extrapolates one.
         const SosFilter<double> filter(
             parametersFromGolden(goldens::rampTableSections, goldens::rampTableSectionCount));
         const std::vector<double> ramp(fromGolden<double>(goldens::longRampInput, goldens::longRampLength));
@@ -350,9 +306,7 @@ namespace {
             double worstAgainstRamp{ 0.0 };
             for (std::size_t i = 0; i < ramp.size(); ++i)
                 worstAgainstRamp = std::max(worstAgainstRamp, std::abs(got[i] - ramp[i]));
-            // Asserted as a band around what scipy itself achieves, plus and minus one per cent: the
-            // number is a property of the design and the pad length, and a library that reproduced
-            // the ramp BETTER than scipy would not be reproducing sosfiltfilt.
+            // A band around what scipy achieves: reproducing the ramp BETTER is not reproducing it.
             failed |= checkCloseRel(worstAgainstRamp, golden.maxAbsoluteError, 1e-2,
                                     "pad length " + std::to_string(golden.padLength)
                                         + " reproduces the ramp to the error scipy measures");
@@ -372,8 +326,7 @@ namespace {
                       << "signal's range" << std::endl;
         }
 
-        // The ordering, which is the statement the table is for: a longer pad is monotonically
-        // better, and the default is the worst of the four by three orders of magnitude.
+        // A longer pad is monotonically better, and the default is the worst of the four.
         for (std::size_t index = 1; index < goldens::rampPadCaseCount; ++index) {
             failed |= check(goldens::rampPadCases[index].maxAbsoluteError
                                 < goldens::rampPadCases[index - 1].maxAbsoluteError,
@@ -387,9 +340,7 @@ namespace {
 
     int runFiltfiltDoesNotDisturbStreamingState() {
         bool failed{ false };
-        // filtfilt is const and works on a scratch copy, so a filter that is halfway through a live
-        // recording can be asked for a zero-lag pass over what it has collected so far without the
-        // live stream moving by a bit.
+        // filtfilt is const and works on a scratch copy, so a live stream can survive one.
         const SosParameters<double> design(
             parametersFromGolden(goldens::filtfiltCases[2].sections, goldens::filtfiltCases[2].sectionCount));
         const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
@@ -425,8 +376,7 @@ namespace {
                         "so the rest of the stream is bit-for-bit what it would have been, differing "
                         "samples " + std::to_string(sampleDifferences));
 
-        // And the control that says the comparison could have failed: a resetState() on the same
-        // filter DOES move the stream.
+        // The control that says the comparison could have failed.
         streaming.resetState();
         failed |= check(streaming.filter(input[0]) != undisturbed.filter(input[0]),
                         "while a filter that HAD been reset produces a different next sample");
@@ -450,8 +400,7 @@ namespace {
             },
             "padLength=500", "an explicit pad longer than the signal is rejected too");
 
-        // The boundary, both sides of it. scipy's rule is size > padLength and not size >= padLength,
-        // so a signal of exactly the pad length is refused and one sample more is accepted.
+        // scipy's rule is size > padLength and not size >= padLength.
         failed |= checkThrows(
             [&] { const std::vector<double> y(filter.filtfilt(makeConstant<double>(15, 1.0))); },
             "padLength=15", "a signal of exactly the pad length is refused");
@@ -459,16 +408,14 @@ namespace {
         failed |= check(justLongEnough.size() == 16,
                         "while one sample more is accepted, measured " + std::to_string(justLongEnough.size()));
 
-        // An empty signal, and a filter with no design at all.
         failed |= checkThrows([&] { const std::vector<double> y(filter.filtfilt(std::vector<double>())); },
                               "padLength", "an empty signal is rejected");
         const SosFilter<double> unconfigured;
         failed |= checkThrows(
             [&] { const std::vector<double> y(unconfigured.filtfilt(makeConstant<double>(100, 1.0))); },
             "sectionCount=0", "and so is a filter that has no sections");
-        // And it says so through the accessor as well. The formula answers 3 for an empty cascade,
-        // which would tell a caller sizing its recording against getDefaultPadLength() that four
-        // samples are enough for a filter that refuses every signal it is given.
+        // The formula answers 3 for an empty cascade, which would tell a caller sizing a recording
+        // that four samples are enough for a filter that refuses every signal it is given.
         failed |= check(unconfigured.getDefaultPadLength() == 0,
                         "a filter with no sections reports a default pad length of 0, measured "
                             + std::to_string(unconfigured.getDefaultPadLength()));
