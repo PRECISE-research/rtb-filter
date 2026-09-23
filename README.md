@@ -152,6 +152,14 @@ project builds nothing but the library.
 - [doc/development/coding-conventions.md](doc/development/coding-conventions.md): how the code is written
 - [doc/README.md](doc/README.md): index
 
+## Related work
+
+Designs are checked against `scipy.signal` (`butter`, `sosfilt`, `sosfiltfilt`, `freqz`) and the
+state-space filter against van den Bogert et al. (2013). The library is used by
+[rtosim](https://github.com/RealTimeBiomechanics/rtosim) and [CEINMS](https://github.com/CEINMS/CEINMS);
+[doc/downstream-usage.md](doc/downstream-usage.md) lists what those call. Results tied to a release
+are reproduced from its tag and the numbers in [CHANGELOG.md](CHANGELOG.md).
+
 ## Citing
 
 See [CITATION.cff](CITATION.cff). `StateSpaceFilter` implements van den Bogert AJ, Geijtenbeek T,
