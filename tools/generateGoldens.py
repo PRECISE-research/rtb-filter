@@ -56,31 +56,39 @@ def writeHeader(path, text):
 
 
 numberPattern = re.compile(r"-?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
-# Relative to the larger magnitude; 1e-14 is about 45 ulp of a double, well above what a libm
-# difference produces and far below any tolerance a test applies to these numbers.
-checkTolerance = 1e-14
+# Deviation is measured against the largest magnitude on the same line, because a sample at a zero
+# crossing carries the array's absolute rounding error and no relative meaning of its own. 1e-9 is
+# far above what a libm difference produces on a well-conditioned quantity and far below any
+# tolerance a test applies; a module whose numbers are ill-conditioned by design declares its own
+# checkTolerance.
+defaultCheckTolerance = 1e-9
 
 
-def compareWithinTolerance(existing, regenerated):
-    """None when the two texts agree to within checkTolerance, else a reason."""
+def compareWithinTolerance(existing, regenerated, tolerance):
+    """None when the two texts agree to within tolerance, else a reason."""
     if numberPattern.sub("#", existing) != numberPattern.sub("#", regenerated):
         return "the text around the numbers differs"
     worst = 0.0
     worstPair = None
-    for old, new in zip(numberPattern.finditer(existing), numberPattern.findall(regenerated)):
-        a, b = float(old.group(0)), float(new)
-        if a == b:
+    oldLines = existing.split(chr(10))
+    newLines = regenerated.split(chr(10))
+    for lineNumber, (oldLine, newLine) in enumerate(zip(oldLines, newLines), 1):
+        olds = numberPattern.findall(oldLine)
+        news = numberPattern.findall(newLine)
+        if olds == news:
             continue
-        if not (math.isfinite(a) and math.isfinite(b)):
-            return "%s became %s" % (old.group(0), new)
-        relative = abs(a - b) / max(abs(a), abs(b))
-        if relative > worst:
-            worst = relative
-            line = existing.count(chr(10), 0, old.start()) + 1
-            worstPair = "%s became %s at line %d" % (old.group(0), new, line)
-    if worst > checkTolerance:
-        return "a number moved by %.3g relative: %s" % (worst, worstPair)
-    return None if worst == 0.0 else "within tolerance, worst %.3g relative: %s" % (worst, worstPair)
+        values = [float(x) for x in olds + news]
+        if not all(math.isfinite(v) for v in values):
+            return "line %d: %s became %s" % (lineNumber, " ".join(olds), " ".join(news))
+        scale = max(abs(v) for v in values)
+        for old, new in zip(olds, news):
+            deviation = abs(float(old) - float(new)) / scale
+            if deviation > worst:
+                worst = deviation
+                worstPair = "%s became %s at line %d" % (old, new, lineNumber)
+    if worst > tolerance:
+        return "a number moved by %.3g of its line's scale: %s" % (worst, worstPair)
+    return None if worst == 0.0 else "within tolerance, worst %.3g of scale: %s" % (worst, worstPair)
 
 
 def main():
@@ -107,7 +115,8 @@ def main():
             print("  %-20s %-24s unchanged" % (name, module.headerName))
             continue
         if arguments.check:
-            verdict = compareWithinTolerance(existing or "", text)
+            tolerance = getattr(module, "checkTolerance", defaultCheckTolerance)
+            verdict = compareWithinTolerance(existing or "", text, tolerance)
             if verdict is None or verdict.startswith("within tolerance"):
                 print("  %-20s %-24s %s" % (name, module.headerName, verdict or "unchanged"))
                 continue

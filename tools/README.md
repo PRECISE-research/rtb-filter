@@ -53,5 +53,7 @@ adding one module and one header and editing nothing that anybody else is editin
 scipy 1.15.3 four of the nine headers came back different in the last digit or two, on 5267 lines
 between them. Even under the pins, another platform's libm rounds a few last digits differently
 (measured: seven of nine headers on Linux against copies written on Windows), so `--check` compares
-the text around the numbers exactly and the numbers to 1e-14 relative, and reports the worst
+the text around the numbers exactly and each number against the largest magnitude on its line, to
+1e-9 by default; `filtering.py` and `legacyCascade.py` declare a looser `checkTolerance` because
+their expanded high-order polynomials are ill-conditioned by design. The check reports the worst
 deviation. Regenerating on the machine that wrote the committed copies leaves `git diff` empty.

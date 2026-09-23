@@ -21,6 +21,9 @@ import scipy.optimize
 
 from . import writer
 
+# The expanded order-7 and order-8 polynomials are ill-conditioned by design; their -3 dB points
+# move by up to 2e-4 of their scale between platforms.
+checkTolerance = 1e-3
 headerName = "LegacyCascade.h"
 
 configurations = [

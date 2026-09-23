@@ -11,6 +11,9 @@ import scipy.signal
 from . import grid
 from . import writer
 
+# The 6th-order notch at 10240 Hz is ill-conditioned by design; another platform's summation order
+# moves its impulse response by up to 3e-5 of its scale.
+checkTolerance = 1e-4
 headerName = "Filtering.h"
 
 
