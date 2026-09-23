@@ -24,8 +24,8 @@
 namespace rtb {
     namespace filter {
 
-        // The shape a designer is asked for. Kept here rather than in Designer.h because a filter
-        // that carries a design has to be able to say what kind it is without including a designer.
+        // Here rather than in Designer.h so that a filter carrying a design can say what kind it is
+        // without including a designer.
         enum class Response { LowPass, HighPass, BandPass, BandStop };
 
         // How an offline pass extends a signal beyond its ends before filtering it. Odd is
@@ -33,17 +33,12 @@ namespace rtb {
         // boundary; None leaves the signal alone and pays for it with an end transient.
         enum class PadMode { Odd, Even, Constant, None };
 
-        // Whether a pass starts from rest or from the state the filter would have settled into for
-        // the first sample. Zero is the default everywhere, because it is what a streaming filter
-        // does and so is the only choice that makes an offline pass agree with a live one.
+        // Zero is the default everywhere, because it is what a streaming filter does and so is the
+        // only choice that makes an offline pass agree with a live one.
         enum class InitialState { Zero, SteadyState };
 
-        // One second-order section of a cascade, as
-        //
-        //     H(z) = (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2)
-        //
-        // a0 is not stored: it is 1 by construction, because every designer here divides the
-        // section through by it. That is also scipy's sos layout minus its constant a0 column.
+        // One second-order section, H(z) = (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2). a0
+        // is not stored: it is 1 by construction, which is scipy's sos layout minus its a0 column.
         // A FIRST-ORDER section is this with b2 == a2 == 0, which is how an odd-order design
         // carries its unpaired real pole; nothing downstream needs to know which it is holding.
         template <std::floating_point T = double>
@@ -51,9 +46,9 @@ namespace rtb {
             T b0{ 1 }, b1{ 0 }, b2{ 0 }, a1{ 0 }, a2{ 0 };
         };
 
-        // A complete cascade design: stateless, copyable, printable, and the currency between the
-        // designers and the run-time filters. sampleRateHz is a double whatever the sample type,
-        // because it describes the acquisition and not the arithmetic.
+        // A complete cascade design, the currency between the designers and the run-time filters.
+        // sampleRateHz is a double whatever the sample type: it describes the acquisition, not the
+        // arithmetic.
         template <std::floating_point T = double>
         struct SosParameters {
             std::vector<BiquadCoefficients<T>> sections;
@@ -62,30 +57,16 @@ namespace rtb {
 
         // The Jury (Schur-Cohn) stability condition for a second-order denominator: both poles lie
         // strictly inside the unit circle exactly when |a2| < 1 and |a1| < 1 + a2. Checked against
-        // 400000 random (a1, a2) pairs with numpy.roots: zero mismatches.
+        // 400000 random (a1, a2) pairs with numpy.roots: zero mismatches. The agreement is
+        // one-sided, and the half a caller depends on is the exact half -- NO section whose poles
+        // reach the circle is ever called stable, while one within about 1e-12 of it can be
+        // rejected. Per section there is nothing to root-find, which is why a cascade is never
+        // expanded and root-found instead: at order 8 numpy.roots reports max|z| = 1.0029 for the
+        // expanded 6 Hz at 2000 Hz denominator whose exact value is 0.9957, calling a stable filter
+        // unstable.
         //
-        // The agreement is not two-sided, and the half a caller depends on is the half that is
-        // exactly true: NO section whose poles reach the unit circle is ever called stable. The
-        // other direction rounds, because 1 + a2 does: a section whose poles sit within about 1e-12
-        // of the circle can be rejected. Uniformly random pairs never show this,
-        // because the boundary has measure zero. Against an exact rational root oracle on 105000
-        // pairs weighted onto the boundaries a1 = +-(1 + a2) and |a2| = 1, their one-ulp
-        // neighbours, and the first-order line a2 == 0: zero false positives, and 2505 conservative
-        // rejections, every one of them with |z| within 8.8e-13 of 1.
-        //
-        // This is why a cascade is never expanded into one polynomial and root-found instead. At
-        // order 8 numpy.roots on the expanded denominator of a 6 Hz at 2000 Hz Butterworth reports
-        // max|z| = 1.0029, where the exact value of that same double-precision polynomial in
-        // 60-digit arithmetic is 0.9957 and the sections' own poles are at 0.99633: the root finder
-        // calls a stable filter unstable. The rate is part of the example and not a detail -- the
-        // same design at 1000 Hz gives 0.99271 against an exact 0.99267, and the verdict comes out
-        // right -- which is the point, because nothing tells a caller which of the two they have.
-        // Per section there is nothing to root-find.
-        //
-        // Written as four comparisons rather than with std::abs so that it is constexpr before
-        // C++23, and so that a NaN coefficient answers false rather than slipping through: every
-        // comparison against a NaN is false, so a section that cannot be evaluated is not called
-        // stable. A first-order section (b2 == a2 == 0) reduces to |a1| < 1, which is right.
+        // Four comparisons rather than std::abs, so that it is constexpr before C++23 and so that a
+        // NaN coefficient answers false: every comparison against a NaN is false.
         template <std::floating_point T>
         [[nodiscard]] constexpr bool isStable(const BiquadCoefficients<T>& coefficients) noexcept {
             const T onePlusA2 = T{ 1 } + coefficients.a2;
@@ -93,10 +74,8 @@ namespace rtb {
                 && coefficients.a1 < onePlusA2 && coefficients.a1 > -onePlusA2;
         }
 
-        // A cascade is stable exactly when every section is: the poles of a product are the union
-        // of the poles of its factors. An empty cascade is vacuously stable -- it is the identity,
-        // and it has no poles at all. Whether an empty design is USABLE is a separate question,
-        // and SosFilter answers it by throwing.
+        // A cascade is stable exactly when every section is. An empty one is vacuously stable;
+        // whether an empty design is USABLE is a separate question, and SosFilter throws on it.
         template <std::floating_point T>
         [[nodiscard]] bool isStable(const SosParameters<T>& sos) noexcept {
             for (const BiquadCoefficients<T>& section : sos.sections) {
@@ -113,7 +92,6 @@ namespace rtb {
             return os;
         }
 
-        // No trailing newline: the caller decides where this sits in its own output.
         template <std::floating_point T>
         std::ostream& operator<<(std::ostream& os, const SosParameters<T>& sos) {
             os << "SosParameters sampleRateHz=" << sos.sampleRateHz

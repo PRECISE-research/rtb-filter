@@ -16,21 +16,13 @@
 #ifndef rtb_Filter_All_h
 #define rtb_Filter_All_h
 
-// Every public header, for the two cases where naming them one at a time buys nothing: a first
-// look at the library, and a consumer's own umbrella header that re-exports the lot anyway (rtosim
-// has one, listing the five pre-1.0 headers by hand). Production code that needs one filter should
-// include that filter's header, which is smaller and says what the file depends on.
+// Every public header, for a first look at the library and for a consumer's own umbrella header.
+// Production code that needs one filter should include that filter's header.
 //
-// Filter.h is deliberately absent. It is the compatibility header -- it declares nothing of its own
-// and exists so that #include "rtb/Filter/Filter.h" keeps resolving -- and everything it provides
-// comes from DirectFormFilter.h, which is here. Code written against rtb::Filter goes on including
-// the header it always did.
-//
-// The list is alphabetical and covers the directory, and nothing here is maintained by hand for
-// long: cmake/CheckHeaderList.cmake fails the configure when the directory, Filter_HEADERS and the
-// includes below stop agreeing, naming what is missing from which. Filter.h is the one exception it
-// is told about, at the call in lib/CMakeLists.txt. test/headerSelfContained then compiles this
-// file on its own, so the umbrella is a translation unit like any other.
+// Filter.h is deliberately absent: it is the compatibility header, and everything it provides comes
+// from DirectFormFilter.h, which is here. cmake/CheckHeaderList.cmake fails the configure when the
+// directory, Filter_HEADERS and the includes below stop agreeing, and is told about that one
+// exception at the call in lib/CMakeLists.txt.
 #include "AdaptiveLineCanceller.h"
 #include "Biquad.h"
 #include "CombFilter.h"

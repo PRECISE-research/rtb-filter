@@ -21,19 +21,12 @@
 
 namespace rtb {
     // The pre-1.0 spelling. Every public header reopens this namespace and re-exports the names it
-    // defines in rtb::filter, so code written against the old name keeps compiling; it is removed
-    // in 2.0.
+    // defines in rtb::filter; it is removed in 2.0. A namespace ALIAS cannot carry the attribute at
+    // all, which is why this is a real namespace whose members are using-declarations.
     //
-    // A namespace ALIAS cannot carry the attribute at all -- the grammar has no place for it --
-    // which is why this is a real namespace whose members are using-declarations rather than
-    // "namespace Filter = filter;".
-    //
-    // Every reopening repeats the attribute. Clang honours it only when it is on the most recent
-    // declaration of the namespace: with the attribute here alone and the reopenings plain, clang-cl
-    // 19.1.5 compiled every old spelling without a word, while MSVC 19.44 and GCC 11.4 warned. With
-    // it repeated all three warn, and none of them objects to the repetition. GCC 11.4 still says
-    // nothing about a qualified TYPE name; it does report a qualified function name and anything
-    // reached through a using-directive.
+    // Every reopening repeats the attribute, because Clang honours it only on the most recent
+    // declaration of the namespace: with it here alone, clang-cl 19.1.5 compiled every old spelling
+    // without a word, while MSVC 19.44 and GCC 11.4 warned.
     namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {}
 }// namespace rtb
 

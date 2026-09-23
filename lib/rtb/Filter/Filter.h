@@ -16,13 +16,11 @@
 #ifndef rtb_Filter_Filter_h
 #define rtb_Filter_Filter_h
 
-// The class this header used to declare is now rtb::filter::DirectFormFilter, in
-// DirectFormFilter.h, and rtb::Filter::Filter is an alias template for it declared there. This file
-// stays because every surveyed consumer writes #include "rtb/Filter/Filter.h", and an include path
-// that stops resolving is a build break with nothing to migrate towards.
-//
-// It carries no [[deprecated]] of its own: there is no portable way to deprecate a header, and the
-// names it provides already warn through the namespace.
+// The class this header used to declare is now rtb::filter::DirectFormFilter, and
+// rtb::Filter::Filter is an alias template for it declared there. This file stays so that
+// #include "rtb/Filter/Filter.h" keeps resolving. It carries no [[deprecated]] of its own: there is
+// no portable way to deprecate a header, and the names it provides already warn through the
+// namespace.
 #include "DirectFormFilter.h"
 
 #endif
