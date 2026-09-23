@@ -40,10 +40,8 @@ namespace rtb {
 
         namespace detail {
 
-            // Every number in a diagnostic is printed at max_digits10, so that the value named in
-            // the message is the value the caller passed and not a six-digit rounding of it: a
-            // cutoff of 500.0000001 at a sample rate of 1000 is rejected, and "got 500" would send
-            // the reader looking in the wrong place.
+            // max_digits10, so that the message names the value the caller passed: a cutoff of
+            // 500.0000001 at a sample rate of 1000 is rejected, and "got 500" misleads.
             template <typename T>
             [[nodiscard]] inline std::string asText(T value) {
                 std::ostringstream stream;
@@ -70,8 +68,7 @@ namespace rtb {
             for (std::size_t k = 0; k < parameters.sections.size(); ++k) {
                 const BiquadCoefficients<T>& c = parameters.sections[k];
                 const std::string where = "SosFilter::setParameters: section " + std::to_string(k) + " ";
-                // Named one at a time rather than as "a coefficient": which of the five is wrong is
-                // the whole of the diagnosis when a designer has produced one bad number.
+                // Named one at a time: which of the five is wrong is the whole of the diagnosis.
                 const T values[]{ c.b0, c.b1, c.b2, c.a1, c.a2 };
                 const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
                 for (std::size_t i = 0; i < 5; ++i) {
@@ -80,18 +77,15 @@ namespace rtb {
                                                     + names[i] + "=" + detail::asText(values[i]));
                 }
                 // Checked here and not left to the first NaN in the output: an unstable section
-                // produces numbers that grow quietly for hundreds of samples before they overflow,
-                // and by then the design that caused it is far away.
+                // grows quietly for hundreds of samples, and by then the design is far away.
                 if (!isStable(c))
                     throw std::invalid_argument(where + "is unstable: the Jury condition |a2| < 1 and "
                                                 "|a1| < 1 + a2 fails, got a1=" + detail::asText(c.a1)
                                                 + ", a2=" + detail::asText(c.a2));
             }
 
-            // Both allocations happen before anything is stored, and the two stores are moves,
-            // which a vector's move assignment makes noexcept. A std::bad_alloc from either
-            // allocation therefore leaves the filter describing the design it already had, rather
-            // than describing a design its sections do not implement.
+            // Both allocations happen before anything is stored, and the two stores are noexcept
+            // moves, so a std::bad_alloc leaves the filter describing the design it already had.
             Parameters validated = parameters;
             std::vector<Biquad<T>> newSections(validated.sections.size());
             for (std::size_t k = 0; k < validated.sections.size(); ++k)
@@ -118,8 +112,8 @@ namespace rtb {
         template <std::floating_point T>
         void SosFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept {
             assert(in.size() == out.size());
-            // Sample i is read before sample i is written and no other sample is touched, which is
-            // what makes this correct when the two spans are the same memory.
+            // Sample i is read before it is written, which is what makes this correct when the two
+            // spans are the same memory.
             for (std::size_t i = 0; i < in.size(); ++i)
                 out[i] = filter(in[i]);
         }
@@ -139,12 +133,8 @@ namespace rtb {
 
         template <std::floating_point T>
         void SosFilter<T>::resetState(T steadyValue) noexcept {
-            // A non-finite seed would be written straight into s1_ and s2_ of every section, and
-            // from there into every later output, while filter() saw nothing but finite samples and
-            // isLastInputFinite() went on reporting true -- the one failure the non-finite input
-            // policy exists to prevent, arriving through the door marked "I trust this sample". A
-            // seed that cannot be used is no seed, so this falls back to rest. It is also what
-            // makes pass(values, SteadyState) safe when values.front() is a sensor dropout.
+            // A non-finite seed would go straight into every section's state and from there into
+            // every later output, while isLastInputFinite() went on reporting true.
             if (!std::isfinite(steadyValue)) {
                 resetState();
                 return;
@@ -153,14 +143,12 @@ namespace rtb {
             T level = steadyValue;
             for (Biquad<T>& section : sections_) {
                 section.resetState(level);
-                // What the next section sees is this section's settled OUTPUT, which is the input
-                // times this section's DC gain. Reusing Biquad's own expression here would mean
-                // calling filter() and advancing the state that was just seeded.
+                // What the next section sees is this one's settled OUTPUT, the input times its DC
+                // gain; going through filter() would advance the state that was just seeded.
                 const BiquadCoefficients<T>& c = section.getCoefficients();
                 level = level * (c.b0 + c.b1 + c.b2) / (T{ 1 } + c.a1 + c.a2);
             }
-            // The held output for a non-finite first sample is the settled one, not zero: a filter
-            // that was told what it is starting from should not answer a dropout with 0.
+            // The held output for a non-finite first sample is the settled one, not zero.
             lastOutput_ = level;
             lastInputFinite_ = true;
         }
@@ -181,20 +169,13 @@ namespace rtb {
 
         template <std::floating_point T>
         std::size_t SosFilter<T>::getDefaultPadLength() const noexcept {
-            // A filter with no design has no default to report. The formula below would answer 3 for
-            // it, and a caller that asks this before it calls -- which is what the accessor is for --
-            // would be told a four-sample recording is long enough for a filter filtfilt refuses
-            // outright.
+            // A filter with no design has no default to report; the formula below would answer 3,
+            // for a filter filtfilt refuses outright.
             if (p_.sections.empty())
                 return 0;
-            // scipy's ntaps for a cascade: 2*sections + 1, less the sections that are really
-            // first-order. It counts those as the MINIMUM of two separate counts, how many sections
-            // have b2 == 0 and how many have a2 == 0, and not as how many have both -- so the two
-            // are counted separately here and the smaller kept, which is the same number only when
-            // the two coincide. For every Butterworth design in the suite they do coincide, because
-            // a design's unpaired real pole and its matching zero land in the same section; a
-            // cascade assembled by hand need not have that property, and this is what scipy would
-            // answer for it.
+            // scipy's ntaps for a cascade: 2*sections + 1, less the first-order sections, which it
+            // counts as the MINIMUM of how many have b2 == 0 and how many have a2 == 0 rather than
+            // as how many have both. The two differ only for a cascade assembled by hand.
             std::size_t numeratorFirstOrder{ 0 };
             std::size_t denominatorFirstOrder{ 0 };
             for (const BiquadCoefficients<T>& c : p_.sections) {
@@ -211,24 +192,15 @@ namespace rtb {
 
         namespace detail {
 
-            // The four extensions scipy's _validate_pad builds, written as one function because they
-            // differ only in what the reflected sample is measured against.
-            //
-            //   odd:       2*x[0] - x[k]        reflect through the end POINT, so a straight line
-            //                                   continues straight across the boundary
-            //   even:      x[k]                 reflect through the end SAMPLE, which folds a trend
-            //                                   back on itself
-            //   constant:  x[0]                 hold the end sample
-            //
-            // Indexing follows scipy's slices exactly: the leading pad is x[edge], ..., x[1] and the
-            // trailing pad is x[n-2], ..., x[n-1-edge], so neither pad repeats the end sample itself.
+            // The four extensions scipy's _validate_pad builds: Odd reflects through the end POINT,
+            // so a straight line continues straight across the boundary, Even through the end
+            // SAMPLE, which folds a trend back on itself. Indexing follows scipy's slices exactly --
+            // the leading pad is x[edge], ..., x[1] -- so neither pad repeats the end sample.
             template <std::floating_point T>
             [[nodiscard]] inline std::vector<T> extend(const std::vector<T>& values, std::size_t edge,
                                                        PadMode padMode) {
-                // PadMode::None is not a fourth reflection: filtfilt forces its pad length to 0, so
-                // it arrives with nothing to build and returns below. Asserted rather than tested
-                // for, because a None that did arrive with an edge would fall through the chain
-                // below to the constant branch and pad a signal that asked for no padding.
+                // PadMode::None is not a fourth reflection: filtfilt forces its pad length to 0.
+                // A None that did arrive with an edge would fall through to the constant branch.
                 assert(padMode != PadMode::None || edge == 0);
                 if (edge == 0)
                     return values;
@@ -261,8 +233,7 @@ namespace rtb {
             if (sections_.empty())
                 throw std::invalid_argument("SosFilter::filtfilt: the filter has no sections, got "
                                             "sectionCount=0");
-            // scipy forces padlen to 0 for padtype None before it validates anything, so a caller
-            // that asks for no padding and a pad length of 500 gets no padding rather than an error.
+            // scipy forces padlen to 0 for padtype None before it validates anything.
             const std::size_t edge = (padMode == PadMode::None) ? 0
                                      : (padLength == 0)         ? getDefaultPadLength()
                                                                 : padLength;
@@ -271,18 +242,14 @@ namespace rtb {
                                             "padLength, got padLength=" + std::to_string(edge)
                                             + " and values.size()=" + std::to_string(values.size()));
 
-            // A scratch copy, so that a filter in the middle of a live stream is not disturbed. The
-            // copy carries this object's state as well as its design and is immediately reseeded, so
-            // what it starts from is the first padded sample and nothing of the stream.
+            // A scratch copy, so that a filter in the middle of a live stream is not disturbed; it
+            // is reseeded below, so it starts from the first padded sample and nothing of a stream.
             SosFilter<T> scratch(*this);
 
             std::vector<T> working = detail::extend(values, edge, padMode);
 
-            // Forward, then reversed, then forward again, then reversed back: two passes over the
-            // signal in opposite directions, each seeded with the steady state for the first sample
-            // IT sees. The seeding is what makes the result independent of where the signal happens
-            // to start; without it each pass would begin with its own transient and the two would
-            // not cancel.
+            // Each pass is seeded with the steady state for the first sample IT sees; without that
+            // each would begin with its own transient and the two would not cancel.
             scratch.resetState(working.front());
             scratch.process(std::span<T>(working));
             std::reverse(working.begin(), working.end());

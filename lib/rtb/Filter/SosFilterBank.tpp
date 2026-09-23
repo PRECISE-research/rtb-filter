@@ -36,20 +36,16 @@ namespace rtb {
 
         template <std::floating_point T>
         SosFilterBank<T>::SosFilterBank(const Parameters& parameters, std::size_t channelCount) {
-            // The channel count first, so that a bank asked for zero channels says so before it is
-            // told anything about a design that is not the thing that is wrong.
+            // The channel count first, so that a bank asked for zero channels says so.
             setChannelCount(channelCount);
             setParameters(parameters);
         }
 
         template <std::floating_point T>
         void SosFilterBank<T>::setParameters(const Parameters& parameters) {
-            // The same checks SosFilter::setParameters makes, in the same order, written out here
-            // rather than shared. A shared checker would have to be handed the name of the call the
-            // caller actually made -- a caller who called SosFilterBank::setParameters must not be
-            // told that SosFilter::setParameters rejected its design -- and that helper would have
-            // to live in one of the two headers and be reached from the other. Twenty lines of
-            // comparisons is the cheaper of the two. If a third cascade class appears, write it.
+            // The same checks SosFilter::setParameters makes, written out here rather than shared:
+            // a shared checker would have to carry the name of the call the caller actually made,
+            // and live in one of the two headers to be reached from the other.
             if (parameters.sections.empty())
                 throw std::invalid_argument("SosFilterBank::setParameters: sections must not be empty, got "
                                             "sections.size()=0");
@@ -75,8 +71,7 @@ namespace rtb {
             }
 
             // Everything is allocated before anything is stored, and the stores are moves, so a
-            // std::bad_alloc leaves the bank describing the design it already had rather than
-            // describing a design whose state arrays are the wrong length.
+            // std::bad_alloc leaves the bank describing the design it already had.
             Parameters validated = parameters;
             std::vector<T> newState1(validated.sections.size() * channelCount_, T{});
             std::vector<T> newState2(validated.sections.size() * channelCount_, T{});
@@ -89,10 +84,8 @@ namespace rtb {
 
         template <std::floating_point T>
         void SosFilterBank<T>::setChannelCount(std::size_t channelCount) {
-            // Zero is rejected rather than accepted as an empty bank: a channel count reaches this
-            // from a configuration file or from a device query, and zero there is the answer of a
-            // device that was not found. A bank that is genuinely not configured yet is the
-            // default-constructed one, which nothing has asked a question of.
+            // Zero is rejected rather than accepted as an empty bank: from a device query it is
+            // the answer of a device that was not found.
             if (channelCount == 0)
                 throw std::invalid_argument("SosFilterBank::setChannelCount: channelCount must be positive, "
                                             "got channelCount=0");
@@ -115,9 +108,8 @@ namespace rtb {
             assert(out.size() == channelCount_);
 
             // Pass one reads every input sample before pass two writes anything through it, which
-            // is what makes the whole frame in-place safe however the sections are walked. A
-            // channel that is holding is seeded with the value it will keep, so the section loop
-            // can leave it alone and the final copy needs no test.
+            // is what makes the whole frame in-place safe. A channel that is holding is seeded here
+            // with the value it will keep.
             for (std::size_t channel = 0; channel < channelCount_; ++channel) {
                 const T x = in[channel];
                 const bool finite = std::isfinite(x);
@@ -130,18 +122,14 @@ namespace rtb {
                 const BiquadCoefficients<T>& c = p_.sections[section];
                 const std::size_t base = section * channelCount_;
                 for (std::size_t channel = 0; channel < channelCount_; ++channel) {
-                    // Re-read per section rather than partitioning the frame into good and bad
-                    // channels once: a partition needs a list of indices, and a list is either an
-                    // allocation or a fixed cap on the channel count. This is one predictable
-                    // compare against a byte that is already in cache.
+                    // Re-read per section rather than partitioning the frame once: a partition
+                    // needs a list of indices, which is an allocation or a cap on the channel count.
                     if (lastInputFinite_[channel] == char{ 0 })
                         continue;
                     const std::size_t i = base + channel;
                     const T x = out[channel];
-                    // Direct form II transposed, written as Biquad::filter writes it. The three
-                    // lines are the same expressions in the same order, which is what makes a bank
-                    // channel bit for bit a SosFilter fed the same samples; testFilterBank asserts
-                    // it over 256 channels and fifteen designs.
+                    // The same expressions in the same order as Biquad::filter, which is what
+                    // makes a bank channel bit for bit a SosFilter fed the same samples.
                     const T y = c.b0 * x + s1_[i];
                     s1_[i] = c.b1 * x - c.a1 * y + s2_[i];
                     s2_[i] = c.b2 * x - c.a2 * y;
@@ -149,8 +137,7 @@ namespace rtb {
                 }
             }
 
-            // Unconditional: a holding channel already carries its held value in out, so there is
-            // nothing to choose between here.
+            // Unconditional: a holding channel already carries its held value in out.
             for (std::size_t channel = 0; channel < channelCount_; ++channel)
                 lastOutput_[channel] = out[channel];
         }
@@ -208,9 +195,8 @@ namespace rtb {
 
                 T level = steadyValue;
                 for (std::size_t section = 0; section < sectionCount; ++section) {
-                    // The fixed point of the recursion for a constant input, as derived in
-                    // Biquad::resetState(steadyValue): y is the section's DC gain times its input,
-                    // and it is also what the next section sees.
+                    // The fixed point of the recursion for a constant input, as in
+                    // Biquad::resetState(steadyValue); y is also what the next section sees.
                     const BiquadCoefficients<T>& c = p_.sections[section];
                     const std::size_t i = section * channelCount_ + channel;
                     const T y = level * (c.b0 + c.b1 + c.b2) / (T{ 1 } + c.a1 + c.a2);
@@ -228,9 +214,8 @@ namespace rtb {
         std::ostream& operator<<(std::ostream& os, const SosFilterBank<T>& bank) {
             os << "SosFilterBank of " << bank.getChannelCount() << " channels over "
                << bank.getParameters();
-            // The per-channel state is sections*channels numbers and a bank is built for hundreds of
-            // channels, so what is printed is the first channel and the count of the rest. A caller
-            // that wants all of it reads getState1/getState2.
+            // The per-channel state is sections*channels numbers, so only channel 0 is printed;
+            // getState1 and getState2 have the rest.
             if (bank.getChannelCount() > 0) {
                 for (std::size_t section = 0; section < bank.getSectionCount(); ++section)
                     os << "\n  state [" << section << "][channel 0] s1=" << bank.getState1(section, 0)

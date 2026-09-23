@@ -39,11 +39,9 @@ namespace rtb {
 
         namespace detail {
 
-            // The same job as asText in SosFilter.tpp, and deliberately a second definition under a
-            // different name: both headers are compiled into the same translation unit by the tests,
-            // so one shared spelling would have to live in a header that neither of the two owns.
-            // Every number in a diagnostic is printed at max_digits10 so that the value named in the
-            // message is the value the caller passed and not a six-digit rounding of it.
+            // The same job as asText in SosFilter.tpp, under a different name because both headers
+            // reach the same translation unit. max_digits10, so that the message names the value
+            // the caller passed.
             template <typename T>
             [[nodiscard]] inline std::string coefficientText(const std::complex<T>& value) {
                 std::ostringstream stream;
@@ -60,27 +58,19 @@ namespace rtb {
                 return stream.str();
             }
 
-            // A coefficient is real when its imaginary part is zero to within a relative tolerance,
-            // and the tolerance is relative to the coefficient's own magnitude with a floor of one,
-            // so that it means the same thing for a coefficient of 1e-6 as for one of 1e6. 1e-12
-            // rather than the type's epsilon: a value that survived a bilinear transform and a
-            // polynomial multiplication carries a few ulps of imaginary dirt, and a value that was
+            // Relative to the coefficient's own magnitude with a floor of one, so that it means the
+            // same thing at 1e-6 as at 1e6. 1e-12 rather than the type's epsilon: a value that
+            // survived a bilinear transform carries a few ulps of imaginary dirt, and one that was
             // MEANT to be complex is never within twelve digits of the real axis by accident.
-            //
-            // The case this exists for is the one that must NOT throw: a consumer that declares its
-            // coefficient vectors as std::vector<std::complex<double>> and fills them with real
-            // literals. Those have an imaginary part of exactly zero and are real.
             template <typename T>
             [[nodiscard]] inline bool isRealCoefficient(const std::complex<T>& value) noexcept {
                 const T scale = std::max(T{ 1 }, std::abs(value.real()));
                 return std::abs(value.imag()) <= static_cast<T>(1e-12) * scale;
             }
 
-            // Both parts, and tested BEFORE the one above, because the two questions overlap in a
-            // way that makes the diagnostic wrong otherwise: an infinite real part divided by a[0]
-            // leaves a NaN in the imaginary part on both compilers here, so an infinity that was
-            // never complex arrives at isRealCoefficient as "inf + nani" and is reported as a
-            // complex coefficient.
+            // Tested BEFORE the one above: an infinite real part divided by a[0] leaves a NaN in
+            // the imaginary part on both compilers here, so an infinity that was never complex
+            // would be reported as a complex coefficient.
             template <typename T>
             [[nodiscard]] inline bool isFiniteCoefficient(const std::complex<T>& value) noexcept {
                 return std::isfinite(value.real()) && std::isfinite(value.imag());
@@ -97,8 +87,7 @@ namespace rtb {
             const std::size_t numeratorSize = tf.getNumeratorSize();
             const std::size_t denominatorSize = tf.getDenominatorSize();
             // An empty polynomial has no leading coefficient to normalise by and no difference
-            // equation to run; Polynomial reports its order as SIZE_MAX for one, which is how it
-            // used to reach the sample loop.
+            // equation to run.
             if (numeratorSize == 0)
                 throw std::invalid_argument("DirectFormFilter::setTransferFunction: the numerator must not be "
                                             "empty, got numeratorSize=0");
@@ -134,20 +123,9 @@ namespace rtb {
                 denominator[i] = value.real();
             }
 
-            // Dividing through by a[0] is what makes the recursion above a difference equation for
-            // y[n] rather than for a[0]*y[n]. TransferFunction normalises already, so this is
-            // normally a division by exactly 1; it is done anyway so that the invariant a[0] == 1
-            // belongs to this class and not to the argument's history.
-            //
-            // Which is also why the coefficients are tested for finiteness where they are read and
-            // not after this division: a design whose leading coefficient is subnormal has already
-            // been divided through by it before it gets here -- a[0] = 1e-320 under a numerator of
-            // 1 arrives as b[0] = inf -- so the overflow is a coefficient of this transfer function
-            // and is named as one above.
-            //
-            // Zero is all that is left to test here: a non-finite a[0] was refused as a coefficient
-            // by the loop above, and TransferFunction::normalize() skips its division when a[0] is
-            // zero rather than throwing, so a zero one arrives unnormalised and only this stops it.
+            // TransferFunction normalises already, so this is normally a division by exactly 1; it
+            // is done anyway so that the invariant a[0] == 1 belongs to this class. Zero is all
+            // that is left to test: a non-finite a[0] was refused by the loop above.
             const T leading = denominator[0];
             if (leading == T{})
                 throw std::invalid_argument("DirectFormFilter::setTransferFunction: the leading denominator "
@@ -160,8 +138,7 @@ namespace rtb {
             denominator[0] = T{ 1 };
 
             // Everything is allocated before anything is stored, and the stores are moves, so a
-            // std::bad_alloc leaves the filter describing the design it already had rather than one
-            // its coefficients do not implement.
+            // std::bad_alloc leaves the filter describing the design it already had.
             TransferFunction<T> validated = tf;
             std::vector<T> newState(width - 1, T{});
 
@@ -196,8 +173,8 @@ namespace rtb {
         template <std::floating_point T>
         void DirectFormFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept {
             assert(in.size() == out.size());
-            // Sample i is read before sample i is written and no other sample is touched, which is
-            // what makes this correct when the two spans are the same memory.
+            // Sample i is read before it is written, which is what makes this correct when the two
+            // spans are the same memory.
             for (std::size_t i = 0; i < in.size(); ++i)
                 out[i] = filter(in[i]);
         }
@@ -225,26 +202,20 @@ namespace rtb {
             }
             const T settled = steadyValue * numeratorSum / denominatorSum;
             // One test for both ways a seed can be unusable, because both arrive here as a
-            // non-finite settled value: a steadyValue that is itself a NaN or an infinity, which is
-            // what a first-sample sensor dropout looks like, and a finite one through a filter whose
-            // coefficient sums make the DC gain infinite. Either would be written straight into the
-            // state and from there into every later output, while filter() saw nothing but finite
-            // samples and isLastInputFinite() went on reporting true -- the one failure the
-            // non-finite input policy exists to prevent, arriving through the door marked "I trust
-            // this sample". A seed that cannot be used is no seed, so this falls back to rest.
+            // non-finite settled value: a steadyValue that is itself a NaN or an infinity, and a
+            // finite one through a filter whose coefficient sums make the DC gain infinite. Either
+            // would go straight into the state while isLastInputFinite() went on reporting true.
             if (!std::isfinite(settled)) {
                 resetState();
                 return;
             }
-            // Accumulated from the far end inwards, so that the sum over j > k is built once rather
-            // than recomputed for every k: s[k] is s[k+1] plus this tap's own contribution.
+            // From the far end inwards, so the sum over j > k is built once rather than recomputed.
             T running{};
             for (std::size_t k = s_.size(); k-- > 0;) {
                 running += b_[k + 1] * steadyValue - a_[k + 1] * settled;
                 s_[k] = running;
             }
-            // The held output for a non-finite first sample is the settled one, not zero: a filter
-            // that was told what it is starting from should not answer a dropout with 0.
+            // The held output for a non-finite first sample is the settled one, not zero.
             lastOutput_ = settled;
             lastInputFinite_ = true;
         }
@@ -264,8 +235,6 @@ namespace rtb {
 
         template <std::floating_point T>
         std::ostream& operator<<(std::ostream& os, const DirectFormFilter<T>& filter) {
-            // A newline and not std::endl: this writes a whole object, and when the caller wants it
-            // on disk is the caller's to decide, as it is for every other stream operator here.
             os << filter.getTransferFunction();
             os << "State\n";
             os << "s: ";
