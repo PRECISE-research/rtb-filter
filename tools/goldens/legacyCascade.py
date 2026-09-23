@@ -30,8 +30,6 @@ configurations = [
 ]
 maximumOrder = 8
 
-# 20*log10(1/sqrt(2)). One section is down by this much at its cutoff, and n sections by n times it,
-# which is the defect the cascade characterisation pins.
 # Kept in Python for the root finder below; the header takes its copy from ResponseGrid.h.
 minusThreeDecibels = 20.0 * math.log10(1.0 / math.sqrt(2.0))
 

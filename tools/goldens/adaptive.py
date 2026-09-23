@@ -18,18 +18,14 @@ headerName = "Adaptive.h"
 combFundamentalHz = 50.0
 combSampleRateHz = 2000.0
 combFeedbacks = [0.9, 0.95, 0.98, 0.99]
-# 201 points from DC to Nyquist is a spacing of 5 Hz, so every harmonic of the 50 Hz fundamental is
-# a grid point (every tenth) and so is every midpoint between two harmonics (every tenth offset by
-# five). Those are the only points the nulls-and-unit-gain assertion reads; the rest draw the lobes.
+# 201 points from DC to Nyquist is 5 Hz apart, so every harmonic and midpoint is a grid point.
 combGridPointCount = 201
 
 lineCancellerFrequenciesHz = [10.0, 40.0, 48.0, 50.0, 52.0, 60.0, 100.0, 200.0]
 lineCancellerStepSizes = [0.002, 0.01, 0.05]
 
 firTapCount = 4
-# NLMS at a step size of 0.5, run in numpy on this system and this reference, recovers the taps to
-# 1.1e-16 after 256 samples and exactly after 1024, so a longer reference adds committed lines to a
-# header and no coverage.
+# NLMS at mu=0.5 recovers these taps to 1.1e-16 after 256 samples in numpy and exactly after 1024.
 referenceLength = 1024
 
 
@@ -86,8 +82,7 @@ def generate():
             feedbacks = combFeedbacks if form == "feedback" else [0.0]
             for feedback in feedbacks:
                 magnitude = numpy.abs(combResponse(form, response, delaySamples, feedback, radiansPerSample))
-                # (1-r)*f0/pi is only meaningful for the resonant form; the feedforward comb's
-                # lobes are set by the delay alone.
+                # (1-r)*f0/pi is only meaningful for the resonant form.
                 bandwidthHz = (1.0 - feedback) * combFundamentalHz / math.pi if form == "feedback" else 0.0
                 pieces.append(writer.emitDoubleArray("comb%dMagnitude" % index, magnitude))
                 rows.append('        { "%s", "%s", %s, %s, comb%dMagnitude },'

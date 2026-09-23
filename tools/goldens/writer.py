@@ -5,8 +5,7 @@ This module has no generate(), so the driver does not treat it as an area.
 
 import math
 
-# Enough digits that every value round-trips through the C++ compiler unchanged. Anything shorter
-# would quietly move the goldens by an ulp or two and make a tolerance of 1e-15 meaningless.
+# Enough digits that every value round-trips through the C++ compiler unchanged.
 doubleFormat = "%.17g"
 
 licenceBlock = """/* -------------------------------------------------------------------------- *
@@ -62,7 +61,6 @@ def emitHeader(guardName, moduleName, description, includes, body):
     lines.append("#define %s" % guardName)
     lines.append("")
     for include in includes:
-        # An empty entry is the blank line between the standard-library block and the project block.
         lines.append("#include %s" % include if include else "")
     if includes:
         lines.append("")

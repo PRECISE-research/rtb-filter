@@ -13,8 +13,7 @@ from . import writer
 
 headerName = "Designer.h"
 
-# fc/fs runs from 0.0005 to 0.449, which spans the whole usable range of a bilinear design: the two
-# ends are where such a design is worst conditioned.
+# fc/fs from 0.0005 to 0.449: the two ends are where a bilinear design is worst conditioned.
 lowPassConfigurations = [
     (0.5, 1000.0),
     (6.0, 1000.0),
@@ -26,8 +25,7 @@ lowPassConfigurations = [
     (449.0, 1000.0),
 ]
 
-# 48-52 Hz at 10240 Hz is the downstream 50 Hz mains notch; the other three spread the band across
-# the spectrum so that a transform that only works near DC is caught.
+# 48-52 Hz at 10240 Hz is the downstream mains notch; the others spread across the spectrum.
 bandConfigurations = [
     (4.0, 20.0, 1000.0),
     (48.0, 52.0, 10240.0),
@@ -118,7 +116,6 @@ def generate():
     pieces.append("    };")
     pieces.append("")
 
-    # The expanded (b, a) form, for the one design the library already gets right.
     pieces.append(writer.emitComment(
         "butter2ndOrder's oracle: the same second-order low-pass in expanded (b, a) form. The\n"
         "library reproduces them to 3.7e-16 relative on b and 4.6e-16 on a, worst case over the\n"

@@ -19,8 +19,7 @@ import pathlib
 import pkgutil
 import sys
 
-# The goldens package is imported from inside the repository, and a __pycache__ next to the modules
-# is untracked clutter in a tree whose whole freshness check is "git diff is empty".
+# A __pycache__ beside the modules is untracked clutter in a tree whose freshness check is a diff.
 sys.dont_write_bytecode = True
 
 toolsDirectory = pathlib.Path(__file__).resolve().parent
@@ -43,13 +42,11 @@ def findAreaModules():
 def readExisting(path):
     if not path.exists():
         return None
-    # newline="" so that a stray CR would show up as a difference instead of being normalised away.
     with io.open(path, "r", encoding="utf-8", newline="") as handle:
         return handle.read()
 
 
 def writeHeader(path, text):
-    # LF on every platform, to match .gitattributes.
     with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
 
@@ -64,8 +61,7 @@ def main():
     import numpy
     import scipy
 
-    # On stdout, not in the headers: a version stamped into a generated file makes a regeneration
-    # differ from the committed copy on a machine with a different scipy, for no numerical reason.
+    # On stdout, not in the headers, where a different scipy would show as a regenerated diff.
     print("numpy %s, scipy %s, python %d.%d.%d"
           % (numpy.__version__, scipy.__version__, *sys.version_info[:3]))
 

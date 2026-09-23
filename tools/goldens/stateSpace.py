@@ -24,22 +24,13 @@ headerName = "StateSpace.h"
 
 demoTimes = [0.01, 0.02, 0.032, 0.038, 0.05, 0.063, 0.07, 0.09, 0.102, 0.11, 0.119, 0.14]
 
-# Both sequences are asserted sample by sample at a tolerance of zero, so their length buys coverage
-# of the recursion's arithmetic and of nothing else, while every sample costs a line in a header that
-# every consumer of the tests compiles. 400 samples at 1 kHz is 0.4 s, by which the legacy recursion
-# at 6 Hz -- it turns over at 2.7 Hz -- has come within 3.5e-4 of its final value, so the whole
-# settling is in the data. The sine only has to carry whole cycles, and 256 samples carry one and a
-# quarter of them at 5 Hz.
+# 400 samples at 1 kHz leaves the legacy recursion at 6 Hz within 3.5e-4 of its final value.
 stepSampleCount = 400
 sineSampleCount = 256
 
-# Whole cycles inside sineSampleCount samples at 1 kHz, with the zero crossings and the turning
-# points that make an input the recursion has to follow, and still inside the 20 Hz cutoff.
 sineFrequencyHz = 5.0
 
-# Pre-warping needs cutoffHz * dt below 0.5, so the response table only carries the pairs where all
-# three modes are defined. 300 Hz at 100 Hz is not a filter, and 300 Hz on the demo's 21 ms gap is
-# not pre-warpable, which is itself part of the contract.
+# Pre-warping needs cutoffHz * dt below 0.5, so only pairs defined in all three modes are here.
 responsePairs = [(f0, fs) for fs in (100.0, 200.0, 1000.0, 2000.0)
                  for f0 in (2.0, 6.0, 10.0, 20.0, 50.0, 300.0)
                  if f0 / fs < 0.4]
@@ -80,8 +71,6 @@ def runLegacy(times, values, cutoffHz):
     valueOut, firstOut, secondOut = [], [], []
     for time, sample in zip(times, values):
         if time < lastTime:
-            # The infinity sentinel makes this the first-sample branch, and it throws the
-            # derivatives away rather than seeding them.
             value = sample
             firstDerivative = 0.0
             secondDerivative = 0.0
@@ -122,8 +111,7 @@ def runCorrected(times, values, cutoffHz, prewarp):
             middle = 0.5 * (sample + lastRawValue)
             y = c["A"] * value + c["B"] * firstDerivative + c["E"] * middle
             yd = c["C"] * value + c["D"] * firstDerivative - c["C"] * middle
-            # The state equation itself, at the current raw input: no division by h, so a repeated
-            # timestamp gives a finite acceleration instead of 0/0.
+            # No division by h, so a repeated timestamp gives a finite acceleration, not 0/0.
             secondDerivative = c["a"] * (sample - y) - c["b"] * yd
             value = y
             firstDerivative = yd
@@ -164,7 +152,6 @@ def analyse(matrices, cutoffHz, sampleRateHz):
 
     minusThreeDbHz = scipy.optimize.brentq(excess, sampleRateHz * 1e-7, sampleRateHz * 0.4999,
                                            xtol=1e-12, rtol=1e-14)
-    # Group delay at DC, from the phase of a frequency small enough that the slope is still linear.
     small = 1e-6
     groupDelaySeconds = -numpy.angle(responseAt(matrices, small)) / (small * sampleRateHz)
     return dcGain, gainAtCutoffDb, minusThreeDbHz, groupDelaySeconds
@@ -178,7 +165,6 @@ def signals():
     sineTimes = [i * 0.001 for i in range(sineSampleCount)]
     sineValues = [math.sin(2.0 * math.pi * sineFrequencyHz * t) for t in sineTimes]
     return [
-        # name, times, values, cutoffHz, whether pre-warping is defined for every gap
         ("step, 1000 Hz", stepTimes, stepValues, 6.0, True),
         ("demo timestamps", demoTimeList, demoValues, 300.0, False),
         ("sine %g Hz, 1000 Hz" % sineFrequencyHz, sineTimes, sineValues, 20.0, True),

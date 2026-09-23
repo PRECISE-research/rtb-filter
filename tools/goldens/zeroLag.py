@@ -20,13 +20,11 @@ from . import writer
 
 headerName = "ZeroLag.h"
 
-# 2000 samples at 1000 Hz, slope 0.01 per sample, so the signal runs from 0 to 19.99. It has to be
-# longer than the largest pad length in the table, because scipy refuses a signal that is not.
+# Longer than the largest pad length in the table, because scipy refuses a signal that is not.
 longRampLength = 2000
 longRampSlope = 0.01
 
-# Every 25th sample: 80 points, enough to pin the shape and the ends without committing 2000 doubles
-# four times over.
+# Every 25th sample: enough to pin the shape and the ends without committing 8000 doubles.
 decimation = 25
 
 padLengths = (100, 500, 1000)
@@ -119,8 +117,7 @@ def generate():
         filtered = scipy.signal.sosfiltfilt(sos, ramp, padlen=padLength)
         pieces.append(writer.emitDoubleArray("rampPad%dTrace" % index, filtered[::decimation]))
         pieces.append("")
-        # The first row is written with padLength 0, the spelling that asks for the default, so
-        # that the test exercises the formula rather than repeating its answer.
+        # padLength 0 asks for the default, so the test exercises the formula.
         rows.append("        { %d, %s, rampPad%dTrace },"
                     % (0 if index == 0 else padLength,
                        writer.formatDouble(numpy.max(numpy.abs(filtered - ramp))), index))
