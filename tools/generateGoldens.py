@@ -76,8 +76,7 @@ def compareWithinTolerance(existing, regenerated):
         relative = abs(a - b) / max(abs(a), abs(b))
         if relative > worst:
             worst = relative
-            line = existing.count("
-", 0, old.start()) + 1
+            line = existing.count(chr(10), 0, old.start()) + 1
             worstPair = "%s became %s at line %d" % (old.group(0), new, line)
     if worst > checkTolerance:
         return "a number moved by %.3g relative: %s" % (worst, worstPair)
