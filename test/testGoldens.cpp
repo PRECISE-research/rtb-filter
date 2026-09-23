@@ -13,12 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The goldens have no other caller until the suites that use them land, and an uncompiled header
-// rots invisibly. This suite includes every one of them and asserts the invariants that hold by
-// construction, so that a generator change that quietly breaks a table is caught by the commit that
-// makes it rather than by whichever suite happens to use that table next.
-//
-// Nothing here tests the library. Every assertion is about the golden data itself.
+// Every golden header, included and checked against the invariants that hold by construction.
+// Nothing here tests the library: every assertion is about the golden data itself.
 
 #include <algorithm>
 #include <cmath>
@@ -45,8 +41,7 @@ using namespace rtb::test;
 
 namespace {
 
-    // A section is six numbers: b0, b1, b2, a0, a1, a2. Its gain at DC is the ratio of the two sums,
-    // which is z = 1 in both polynomials.
+    // A section is six numbers: b0, b1, b2, a0, a1, a2, and its gain at z = 1 is the two sums.
     [[nodiscard]] double sectionGainAtDc(const double* section) {
         return (section[0] + section[1] + section[2]) / (section[3] + section[4] + section[5]);
     }
@@ -104,9 +99,7 @@ namespace {
                         "the three offline inputs are as long as the header says");
         failed |= check(goldens::longRampLength == std::size(goldens::longRampInput),
                         "the zero-lag ramp is as long as the header says");
-        // These four drive loop bounds in testFiltfilt against the arrays they describe, so a count
-        // left larger than its array by a generator change reads off the end there rather than
-        // failing here. Six doubles per section, as scipy lays a section out.
+        // These four drive loop bounds in testFiltfilt, where too large a count reads off the end.
         failed |= check(6 * goldens::rampTableSectionCount == std::size(goldens::rampTableSections),
                         "the zero-lag ramp design holds as many sections as it says it does");
         failed |= check(goldens::rampPadCaseCount == std::size(goldens::rampPadCases),
@@ -116,7 +109,6 @@ namespace {
         failed |= check(goldens::padModeCaseCount == std::size(goldens::padModeCases),
                         "the pad-mode table holds as many cases as it says it does");
 
-        // Sizes that follow from the structure rather than from a count written next to them.
         bool cascadeSizesFollow{ true };
         for (const goldens::LegacyCascade& cascade : goldens::legacyCascades)
             cascadeSizesFollow &= (cascade.coefficientCount == 2 * cascade.sectionCount + 1);
@@ -145,8 +137,7 @@ namespace {
             increasing &= (goldens::responseGridNormalised[i] > goldens::responseGridNormalised[i - 1]);
         failed |= check(increasing, "the normalised response grid is strictly increasing");
         failed |= check(goldens::responseGridNormalised[0] > 0.0, "the grid starts above DC");
-        // Strictly below Nyquist, so that a design with a zero at Nyquist never has its phase
-        // sampled where the response is exactly zero.
+        // Strictly below Nyquist, so a zero there is never sampled for its phase.
         failed |= check(goldens::responseGridNormalised[std::size(goldens::responseGridNormalised) - 1] < 0.5,
                         "the grid stops below Nyquist");
         failed |= checkClose(goldens::responseGridRadiansPerSample[7],
@@ -162,9 +153,8 @@ namespace {
             if (!isSameText(design.response, "lowPass"))
                 continue;
             ++counted;
-            // 5e-11 and not 1e-12 because the tightest design here, 0.5 Hz at 1 kHz, has a1 within
-            // 3e-3 of -2, so 1 + a1 + a2 cancels away eleven digits before the division. Measured
-            // worst over the eighty designs: 1.74e-11, at order 7 of that same configuration.
+            // Measured worst 1.74e-11 over the eighty designs, where 1 + a1 + a2 cancels eleven
+            // digits before the division.
             failed |= checkClose(cascadeGainAtDc(design), 1.0, 5e-11, std::string("dc gain of ") + design.name);
         }
         failed |= check(counted == 80, "eighty low-pass designs were checked");
@@ -186,9 +176,7 @@ namespace {
 
     int runAllDesignSectionsAreStable() {
         bool failed{ false };
-        // Jury for a second-order denominator: |a2| < 1 and |a1| < 1 + a2. Verified against 400000
-        // random pairs; it never needs the roots, which at order 8 an expanded polynomial cannot
-        // give reliably anyway.
+        // Jury for a second-order denominator: |a2| < 1 and |a1| < 1 + a2, which needs no roots.
         std::size_t sections{ 0 };
         bool stable{ true };
         for (const goldens::SosDesign& design : goldens::sosDesigns) {
@@ -213,12 +201,8 @@ namespace {
 
     int runDesignEdgeGainsAreMinusThreeDecibels() {
         bool failed{ false };
-        // The one exact statement there is about a Butterworth: whatever its order, it is 3.0103 dB
-        // down at every band edge it has. The one grid these designs share does not land on any of
-        // their edges, so the response AT the edges is committed as scalars beside the arrays,
-        // and this case is what says those scalars belong to the design they sit next to. Measured
-        // worst over the two hundred designs: 7.0e-12, at high-pass order 10, 0.5 Hz at 1 kHz,
-        // where 1 + a1 + a2 cancels eleven digits before the division.
+        // Whatever its order, a Butterworth is 3.0103 dB down at every band edge it has, and the
+        // shared grid lands on none of them. Measured worst 7.0e-12 over the two hundred designs.
         const double atMinusThreeDecibels = std::pow(10.0, goldens::minusThreeDecibels / 20.0);
         std::size_t bandDesigns{ 0 };
         double worstEdge{ 0.0 };
@@ -229,9 +213,7 @@ namespace {
                 ++bandDesigns;
                 worstEdge = std::max(worstEdge, std::abs(design.magnitudeAtSecondHz - atMinusThreeDecibels));
             } else {
-                // secondHz is 0 for a low-pass or a high-pass, so magnitudeAtSecondHz is the gain at
-                // DC -- which the sections give independently as the product of their own. Two
-                // routes to one number, agreeing to 6.7e-16 across the hundred and sixty designs.
+                // secondHz is 0 here, so this is a second route to the DC gain: measured 6.7e-16.
                 worstDcRoute = std::max(worstDcRoute,
                                         std::abs(design.magnitudeAtSecondHz - cascadeGainAtDc(design)));
             }
@@ -252,10 +234,8 @@ namespace {
                                      + std::to_string(cascade.order) + " at "
                                      + std::to_string(static_cast<int>(cascade.cutoffHz)) + " Hz");
         }
-        // The same design read off the expanded polynomial instead of section by section. The two
-        // agree to twelve digits while the polynomial is well conditioned and part company at order
-        // 7, which is the defect the characterisation pins and the reason the expanded numbers are
-        // recorded as a band.
+        // The same design off the expanded polynomial: the two agree to twelve digits while it is
+        // well conditioned and part company at order 7, which is why the band is recorded.
         std::size_t agreeing{ 0 };
         std::size_t disagreeing{ 0 };
         for (const goldens::LegacyCascade& cascade : goldens::legacyCascades) {
@@ -300,11 +280,7 @@ namespace {
 
     int runCombNullsAreAtTheHarmonics() {
         bool failed{ false };
-        // The grid is linear from DC to Nyquist, so a harmonic of the fundamental is every
-        // (pointCount - 1) * fundamental / (rate/2) points and the midway point between two
-        // harmonics is halfway between those. Both have to be grid points or this case reads the
-        // lobes instead of the nulls, so both are checked before they are used rather than counted
-        // out in a comment that a change to the grid would quietly falsify.
+        // Both have to be grid points or this case reads the lobes instead of the nulls.
         const std::size_t perHarmonic = static_cast<std::size_t>(
             goldens::combFundamentalHz * static_cast<double>(goldens::combGridPointCount - 1)
             / (0.5 * goldens::combSampleRateHz));
@@ -328,8 +304,8 @@ namespace {
                     worstUnity = std::max(worstUnity, std::abs(magnitude - 1.0));
             }
             const std::string what = std::string(comb.form) + " " + comb.response;
-            // 1e-11: the null is exact in exact arithmetic, and what is left is the rounding of
-            // exp(-jwD) at D = 40. Measured worst over the ten cases: 1.17e-12.
+            // The null is exact in exact arithmetic, so what is left is the rounding of exp(-jwD)
+            // at D = 40; measured worst 1.17e-12.
             failed |= checkClose(worstNull, 0.0, 1e-11, what + ": the nulls are nulls");
             failed |= checkClose(worstUnity, 0.0, 1e-11, what + ": the pass points are at unit gain");
         }
@@ -338,8 +314,7 @@ namespace {
 
     int runPolynomialProductsMatchTheirFactors() {
         bool failed{ false };
-        // Convolving the two factors again is an independent route to the product, so this catches a
-        // table where the rows have drifted out of step with each other.
+        // An independent route to the product, so a table whose rows drifted apart is caught.
         double worst{ 0.0 };
         for (const goldens::ProductCase& product : goldens::productCases) {
             for (std::size_t k = 0; k < product.productCount; ++k) {
@@ -362,10 +337,9 @@ namespace {
 
     int runFilteringInputsMatchTheSignalHelpers() {
         bool failed{ false };
-        // The committed inputs and test/support/Signals.h have to agree, or a suite that builds its
-        // input with the helper is comparing against an output produced from different samples.
-        // Every generator in that header is called from here, makeStep included: a template nobody
-        // instantiates is never compiled, so an unused one is not type-checked either.
+        // A suite building its input with the helper would otherwise compare against an output
+        // from different samples. Every generator is called, because an uninstantiated template is
+        // never compiled.
         const std::vector<double> impulse = makeImpulse<double>(goldens::impulseLength, 0, 1.0);
         const std::vector<double> step = makeStep<double>(goldens::stepLength, 0, 1.0);
         const std::vector<double> constant = makeConstant<double>(goldens::offlineLength, 700.0);
@@ -393,9 +367,8 @@ namespace {
 
     int runFrequencyResponseCounterExampleIsAsymmetric() {
         bool failed{ false };
-        // The complex case only earns its place if the two sign conventions actually disagree on it.
-        // Recompute H from the stored coefficients both ways: at exp(-jw), which is what scipy and
-        // the z^-1 convention mean, and at exp(+jw), which is what the library evaluates today.
+        // The complex case only earns its place if the two sign conventions disagree on it, so H
+        // is recomputed from the stored coefficients at exp(-jw) and at exp(+jw).
         const std::complex<double> b0(goldens::complexNumerator[0], goldens::complexNumerator[1]);
         const std::complex<double> b1(goldens::complexNumerator[2], goldens::complexNumerator[3]);
         const std::complex<double> a0(goldens::complexDenominator[0], goldens::complexDenominator[1]);
@@ -416,9 +389,7 @@ namespace {
                             || std::abs(std::arg(atPositive) + std::arg(atNegative)) > 0.1,
                         "and phases that are not each other's negation, so a compensating sign cannot hide");
 
-        // The second-order real design at the same point is what testLegacyBehaviour pins. The
-        // value recorded for it before this refresh, also from scipy, was -2.705878368795703 rad;
-        // this golden is an independent run of scipy and agrees with it to 1e-12.
+        // The value recorded before this refresh, also from scipy, was -2.705878368795703 rad.
         failed |= checkClose(goldens::secondOrderPhaseRadAtCounterExample, -2.705878368795703, 1e-12,
                              "the real second-order phase agrees with the published measurement");
         failed |= check(goldens::secondOrderPhaseRadAtCounterExample < 0.0,

@@ -13,10 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The helpers every other suite reports through, so they get a suite of their own. Most of these
-// cases exercise the FAILURE path: the case passes when the helper correctly reports a failure, and
-// the helper's own "(FAIL)" line is captured rather than printed, so that a green log stays readable
-// and so that the printed text itself can be asserted on.
+// The helpers every other suite reports through. Most cases drive one into FAILING and capture
+// its own "(FAIL)" line rather than printing it, so a green log stays readable.
 
 #include <cstring>
 #include <iostream>
@@ -31,8 +29,6 @@ using namespace rtb::test;
 
 namespace {
 
-    // Redirects std::cout for as long as it is alive. The helpers print unconditionally, which is
-    // the point of them, so a case that drives one into failing has to take the output somewhere.
     class CaptureCout {
     public:
         CaptureCout() : buffer_(), previous_(std::cout.rdbuf(buffer_.rdbuf())) {}
@@ -86,8 +82,7 @@ namespace {
         const Outcome outcome = runCaptured([] { return checkClose(1.0 + 5e-13, 1.0, 1e-12, "inside"); });
         failed |= check(!outcome.failed, "checkClose accepts an error of 5e-13 against a tolerance of 1e-12");
         failed |= check(contains(outcome.text, "(PASS)"), "checkClose prints (PASS) when it accepts");
-        // An error exactly on the tolerance is accepted: the comparison is <=, and a test that asks
-        // for 1e-12 should not fail on an error of exactly 1e-12.
+        // The comparison is <=, so an error exactly on the tolerance is accepted.
         const Outcome onTheBoundary = runCaptured([] { return checkClose(2.0, 1.0, 1.0, "on the boundary"); });
         failed |= check(!onTheBoundary.failed, "checkClose accepts an error exactly equal to the tolerance");
         return failed ? 1 : 0;
@@ -117,8 +112,7 @@ namespace {
 
     int runCheckClosePrintsSeventeenDigits() {
         bool failed{ false };
-        // 0.1 + 0.2 is one ulp above 0.3. The whole reason the helpers print at max_digits10 is that
-        // a move this size has to be visible when two test logs are diffed, so assert the digits.
+        // 0.1 + 0.2 is one ulp above 0.3, the move the printed digits have to make visible.
         const double oneUlpAbove = 0.1 + 0.2;
         const Outcome outcome =
             runCaptured([oneUlpAbove] { return checkClose(oneUlpAbove, 0.3, 1e-16, "one ulp"); });
@@ -132,16 +126,14 @@ namespace {
 
     int runCheckCloseRelScalesWithMagnitude() {
         bool failed{ false };
-        // An absolute error of 1 is nothing at 1e6 and everything at 1e-6. The two helpers have to
-        // disagree here, or checkCloseRel is not doing anything checkClose was not already doing.
+        // The two helpers have to disagree here, or checkCloseRel adds nothing to checkClose.
         const Outcome large = runCaptured([] { return checkCloseRel(1000001.0, 1000000.0, 1e-5, "large"); });
         failed |= check(!large.failed, "checkCloseRel accepts an absolute error of 1 in a million");
         const Outcome absolute = runCaptured([] { return checkClose(1000001.0, 1000000.0, 1e-5, "large abs"); });
         failed |= check(absolute.failed, "checkClose rejects the same error, so the two helpers differ");
         const Outcome small = runCaptured([] { return checkCloseRel(2e-6, 1e-6, 1e-5, "small"); });
         failed |= check(small.failed, "checkCloseRel rejects a doubling at a relative tolerance of 1e-5");
-        // A relative tolerance against an expected zero has no scale to be relative to, so it falls
-        // back to an absolute comparison rather than dividing by zero.
+        // A relative tolerance against an expected zero has no scale to be relative to.
         const Outcome againstZero = runCaptured([] { return checkCloseRel(1e-7, 0.0, 1e-5, "zero"); });
         failed |= check(!againstZero.failed, "checkCloseRel falls back to an absolute comparison against zero");
         return failed ? 1 : 0;
@@ -160,8 +152,7 @@ namespace {
 
     int runCheckThrowsRejectsAWrongPhrase() {
         bool failed{ false };
-        // The failure this guards against is a throws-assertion that passes for any throw at all,
-        // including one from a line that has nothing to do with the behaviour under test.
+        // The failure guarded against is a throws-assertion that passes for any throw at all.
         const Outcome outcome = runCaptured([] {
             return checkThrows([] { throw std::invalid_argument("vector subscript out of range"); },
                                "cutoffHz", "wrong phrase");
@@ -183,8 +174,7 @@ namespace {
 
     int runCheckThrowsDoesNotCatchOtherExceptionTypes() {
         bool failed{ false };
-        // std::invalid_argument is the library's set-up contract. A std::runtime_error out of the
-        // same call means something else went wrong, and swallowing it here would make that a pass.
+        // A runtime_error means something else went wrong; swallowing it would make that a pass.
         bool propagated{ false };
         try {
             CaptureCout capture;

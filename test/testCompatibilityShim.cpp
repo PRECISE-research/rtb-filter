@@ -13,14 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The pre-1.0 spellings, written the way the surveyed consumers write them: rtosim, CEINMS,
-// cometa_middleware, three biospine_ws packages, upper_limb_control. Nothing in this file may be
-// "tidied" into the new namespace -- the old spelling is the subject.
-//
-// Deliberately not covered here, because it is not a compile-time question: whether the old spelling
-// actually warns. Building this file with the diagnostic on would make the suite noisy without
-// asserting anything, so the probe that answers it is a separate target and a separate CTest test,
-// compatibilityShim.oldSpellingWarns.
+// The pre-1.0 spellings, as the surveyed consumers write them: nothing here may be "tidied" into
+// the new namespace. Whether it warns is a separate target, compatibilityShim.oldSpellingWarns.
 
 #include <algorithm>
 #include <cmath>
@@ -32,9 +26,7 @@
 #include <type_traits>
 #include <vector>
 
-// Only these two headers to begin with, because three surveyed call sites include only these two
-// and still write TransferFunction. Whether Designer.h goes on providing TransferFunction
-// transitively is part of what this file checks.
+// Only these two, because three surveyed call sites include only these and write TransferFunction.
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/Filter.h"
 
@@ -43,10 +35,7 @@
 #include "support/Check.h"
 #include "support/goldens/LegacyCascade.h"
 
-// The old namespace is deprecated on purpose and this translation unit exists to use it, so the
-// diagnostic is turned off for the whole of it and turned back on at the foot of the file. Scoped
-// with push/pop rather than simply left off, so that the state is restored rather than leaked into
-// anything included after it.
+// This unit exists to use the deprecated namespace; push/pop so the state is not leaked onwards.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -71,14 +60,11 @@ namespace {
     int runOldNamespaceStillResolves() {
         bool failed{ false };
 
-        // Fully qualified, as CEINMS and cometa_middleware write it.
         rtb::Filter::TransferFunction<> designedWithDefaultArgument(
             rtb::Filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
         rtb::Filter::Filter<double> oldFilter(designedWithDefaultArgument);
         failed |= check(oldFilter.filter(1.0) > 0.0, "rtb::Filter::Filter<double> filters a sample");
 
-        // TransferFunction<>(b, a) and TransferFunction<>(b, a, fs): the two constructors the
-        // consumers that paste MATLAB coefficients use, with the default template argument.
         const std::vector<double> numerator{ 0.6998, -1.3995, 0.6998 };
         const std::vector<double> denominator{ 1.0, -1.3073, 0.4918 };
         rtb::Filter::TransferFunction<> twoArgument(numerator, denominator);
@@ -88,9 +74,7 @@ namespace {
         failed |= checkClose(threeArgument.getSamplingFrequency(), 50.0, 0.0,
                              "rtb::Filter::TransferFunction<>(b, a, fs) keeps the sampling frequency");
 
-        // Polynomial from a vector of complex, which cometa_middleware builds its high-pass from,
-        // and then the transfer function it builds out of the pair -- both the polynomial spelling
-        // it uses and the coefficient-vector spelling, which has to work for complex vectors too.
+        // Polynomial from a vector of complex, which cometa_middleware builds its high-pass from.
         const std::vector<std::complex<double>> complexNumerator{ 0.9565, -1.9131, 0.9565 };
         const std::vector<std::complex<double>> complexDenominator{ 1.0, -1.9112, 0.9150 };
         rtb::Filter::Polynomial<double> fromComplex(complexNumerator);
@@ -110,13 +94,11 @@ namespace {
         failed |= check(fromComplexVectorsNoRate.getSamplingFrequency() == 0.0,
                         "the two-argument complex-vector spelling leaves the sampling frequency at zero");
 
-        // Default construction and then setTransferFunction: the biospine_ws pattern.
         rtb::Filter::Filter<double> lateInitialised;
         lateInitialised.setTransferFunction(designedWithDefaultArgument);
         failed |= check(lateInitialised.filter(1.0) > 0.0,
                         "default construction then setTransferFunction still works");
 
-        // StateSpaceFilter with the per-sample cutoff, and the observers rtosim reads afterwards.
         rtb::Filter::StateSpaceFilter<double> oldStateSpace;
         oldStateSpace.filter(0.0, 0.0, 8.0);
         oldStateSpace.filter(1.0, 0.01, 8.0);
@@ -149,7 +131,6 @@ namespace {
         failed |= check(designed.getSamplingFrequency() == sampleRateHz,
                         "unqualified butter<double>(2, fc, fs) carries the sampling frequency");
 
-        // butter2ndOrder<double>(fc, fs), unqualified, as cycling-controller writes it.
         TransferFunction<> secondOrder(butter2ndOrder<double>(cutoffHz, sampleRateHz));
         failed |= check(secondOrder.getSamplingFrequency() == sampleRateHz,
                         "unqualified butter2ndOrder<double>(fc, fs) does too");
@@ -162,8 +143,7 @@ namespace {
         rtb::Filter::Polynomial<double> p1({ 1.0, 2.0 });
         rtb::Filter::Polynomial<double> p2({ 1.0, -2.0 });
 
-        // multiply and add are free function templates, so they have to be re-exported by name:
-        // argument-dependent lookup on Polynomial finds them in rtb::filter, never in rtb::Filter.
+        // Free function templates need re-exporting by name: ADL finds them in rtb::filter only.
         const rtb::Filter::Polynomial<double> product(rtb::Filter::multiply<double>(p1, p2));
         const rtb::Filter::Polynomial<double> sum(rtb::Filter::add<double>(p1, p2));
 
@@ -172,9 +152,7 @@ namespace {
         failed |= checkClose(sum.getCoefficient(0).real(), 2.0, 0.0,
                              "rtb::Filter::add<double> adds them");
 
-        // A braced initialiser list where a Polynomial is expected: the pre-1.0 demo's scalar
-        // multiply, and its complex counterpart. Polynomial's VECTOR constructors are explicit now,
-        // and these spellings depend on the initializer-list ones staying implicit.
+        // Polynomial's VECTOR constructors are explicit now; these need the list ones implicit.
         const rtb::Filter::Polynomial<double> doubled(rtb::Filter::multiply<double>(p1, { 2.0 }));
         const rtb::Filter::Polynomial<double> rotated(
             rtb::Filter::multiply<double>(p1, { std::complex<double>(2.0, 2.0) }));
@@ -183,22 +161,13 @@ namespace {
         failed |= checkClose(rotated.getCoefficient(1).imag(), 4.0, 0.0,
                              "and multiply<double>(p, { Complex(2, 2) }) still rotates them");
 
-        // TransferFunction<double>({ { 1, 2 } }, p): a braced list on one side and a Polynomial on
-        // the other, which is the demo's (1 + 2i)/p2. The coefficient-vector constructors must not
-        // make this ambiguous.
+        // The coefficient-vector constructors must not make this spelling ambiguous.
         const rtb::Filter::TransferFunction<double> fromBracedNumerator({ { 1.0, 2.0 } }, p1);
         failed |= checkClose(fromBracedNumerator.getNumeratorCoefficient(0).imag(), 2.0, 0.0,
                              "TransferFunction<double>({ { 1, 2 } }, p) keeps the imaginary part");
 
-        // The enum was public API even though nothing in the survey names it. It has no
-        // counterpart in rtb::filter: it moved into the deprecated namespace whole when butter
-        // stopped returning a transfer function, because Response in Types.h does its job and has
-        // a fourth case.
-        //
-        // What is asserted is the UNDERLYING VALUES, not that the enumerators differ from each
-        // other. A consumer that wrote one of these to a configuration file or a database column
-        // reads back an integer, so reordering the three would break it silently; comparing the
-        // enumerators against each other could not fail for any spelling of the enum.
+        // The UNDERLYING VALUES, because a consumer that wrote one to a configuration file reads
+        // back an integer: comparing the enumerators against each other could not fail.
         failed |= check(static_cast<int>(rtb::Filter::Type::LowPass) == 0,
                         "rtb::Filter::Type::LowPass is still 0");
         failed |= check(static_cast<int>(rtb::Filter::Type::HighPass) == 1,
@@ -211,12 +180,8 @@ namespace {
     int runOldSpellingsGiveTheSameNumbers() {
         bool failed{ false };
 
-        // The old name and the new name have to be the same entity, not two that happen to agree, so
-        // every pair below is asserted at zero tolerance.
-        // rtb::Filter::butter and rtb::filter::butter are deliberately NOT the same filter any
-        // more -- the new one is a true 4th-order Butterworth -- so the pair asserted here is the
-        // deprecated spelling against the implementation it forwards to, which must stay one
-        // entity. oldButterMatchesLegacyCascadeGoldens is what pins the numbers themselves.
+        // Zero tolerance, because each pair has to be one entity and not two that agree. The two
+        // butters differ now, so the deprecated spelling is paired with what it forwards to.
         rtb::Filter::TransferFunction<> oldDesign(rtb::Filter::butter<double>(4, cutoffHz, sampleRateHz));
         rtb::filter::TransferFunction<> newDesign(
             rtb::filter::detail::legacyExpandedCascade<double>(4, cutoffHz, sampleRateHz));
@@ -248,30 +213,25 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // rtb::Filter::Filter is no longer a class but an alias template for rtb::filter::DirectFormFilter,
-    // and an alias template is not a class name in every context. The forms below are the ones the
-    // survey shows, written out so that a restriction that does apply is a compile error here rather
-    // than in somebody's build.
+    // rtb::Filter::Filter is now an alias template, and an alias template is not a class name in
+    // every context; the forms below are the ones the survey shows.
     int runOldClassAliasStillResolves() {
         bool failed{ false };
 
         rtb::Filter::TransferFunction<> design(rtb::Filter::butter2ndOrder<double>(cutoffHz, sampleRateHz));
 
-        // Construction from a TransferFunction (cometa_middleware) and the alias with its default
-        // argument, which is the class's default argument and not a second copy of it.
+        // The alias's default argument is the class's, not a second copy of it.
         rtb::Filter::Filter<double> fromDesign(design);
         rtb::Filter::Filter<> fromDefaultArgument(design);
         failed |= checkClose(fromDesign.filter(1.0), fromDefaultArgument.filter(1.0), 0.0,
                              "rtb::Filter::Filter<double> and rtb::Filter::Filter<> are the same type");
 
-        // Default construction and then setTransferFunction (biospine_ws).
         rtb::Filter::Filter<double> lateInitialised;
         lateInitialised.setTransferFunction(design);
         failed |= check(lateInitialised.filter(1.0) > 0.0,
                         "the alias default-constructs and takes a transfer function afterwards");
 
-        // A vector of them, and push_back of a temporary, which is how cometa_middleware builds one
-        // filter per EMG channel. A type that cannot be a template argument would fail here.
+        // A type that cannot be a template argument would fail here.
         std::vector<rtb::Filter::Filter<double>> perChannel;
         perChannel.push_back(rtb::Filter::Filter<double>(design));
         perChannel.emplace_back(design);
@@ -279,21 +239,17 @@ namespace {
         failed |= checkClose(perChannel.at(0).filter(1.0), perChannel.at(1).filter(1.0), 0.0,
                              "and a pushed temporary filters the same as an emplaced one");
 
-        // The alias names exactly the renamed class, not a distinct type that behaves like it.
         static_assert(std::is_same_v<rtb::Filter::Filter<double>, rtb::filter::DirectFormFilter<double>>);
         static_assert(std::is_same_v<rtb::Filter::Filter<>, rtb::filter::DirectFormFilter<double>>);
         failed |= check(std::is_same_v<rtb::Filter::Filter<double>, rtb::filter::DirectFormFilter<double>>,
                         "rtb::Filter::Filter<double> is rtb::filter::DirectFormFilter<double>");
 
-        // Deduced through the alias in a function parameter, which is how the pre-1.0 demo's
-        // stepResponse helper is written.
+        // Deduced through the alias in a function parameter, as the pre-1.0 demo writes it.
         failed |= check(firstSample(fromDesign) > 0.0, "and it deduces as a function parameter");
         return failed ? 1 : 0;
     }
 
-    // The members that were renamed rather than moved. Each old name is asserted against the new one
-    // at zero tolerance, because a forwarder that computed something slightly different would be a
-    // silent numerical change in code that never asked to be changed.
+    // Zero tolerance: a forwarder computing something else would be a silent numerical change.
     int runDeprecatedMembersStillForward() {
         bool failed{ false };
 
@@ -315,9 +271,7 @@ namespace {
                                  "TransferFunction::a(" + index + ") forwards to getDenominatorCoefficient");
         }
 
-        // getOrder, getSize, getCoefficient, getSamplingFrequency and the getFiltered* observers
-        // gained const and [[nodiscard]] and kept their names, so a const object must be able to
-        // answer all of them. A non-const accessor would not compile here.
+        // These observers gained const and kept their names, so a non-const one fails to compile.
         const rtb::filter::Polynomial<double> constantPolynomial(polynomial);
         const rtb::filter::TransferFunction<> constantDesign(design);
         failed |= check(constantPolynomial.getOrder() == 2 && constantPolynomial.getSize() == 3,
@@ -338,12 +292,8 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // butter is the one entry point whose MEANING changed: rtb::filter::butter is now a true
-    // Nth-order Butterworth, and the pre-1.0 cascade of identical sections survives only as this
-    // deprecated overload. So the old spelling is pinned against an oracle that is not this
-    // library -- tools/goldens/legacyCascade.py replicates the pre-1.0 arithmetic operation for
-    // operation in Python -- and at ZERO tolerance, because "bit-identical to what it returned
-    // before" is the whole of the promise being kept here.
+    // butter is the one entry point whose MEANING changed, so the old spelling is pinned against
+    // tools/goldens/legacyCascade.py at ZERO tolerance: bit-identical is the whole promise.
     int runOldButterMatchesLegacyCascadeGoldens() {
         bool failed{ false };
         std::size_t compared{ 0 };
@@ -383,9 +333,7 @@ namespace {
         const rtb::Filter::TransferFunction<float> single(rtb::Filter::butter<float>(4, 6.0f, 1000.0f));
         failed |= check(single.getDenominatorSize() == 5, "and butter<float> still designs a cascade");
 
-        // The new spelling is a DIFFERENT filter, and this is the number that says so: four
-        // identical sections are 4 * -3.0103 dB down at the cutoff where a true 8th-order
-        // Butterworth is -3.0103 dB down. If these two ever agreed, one of them would be wrong.
+        // Four identical sections are 4 * -3.0103 dB down where a true 8th-order one is -3.0103.
         const rtb::filter::SosParameters<> trueEighthOrder(rtb::filter::butter<double>(8, cutoffHz, sampleRateHz));
         const rtb::filter::SosParameters<> oldCascade(
             rtb::filter::cascadedButterworthLowPass<double>(4, cutoffHz, sampleRateHz));

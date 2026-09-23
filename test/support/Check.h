@@ -28,20 +28,10 @@
 namespace rtb {
     namespace test {
 
-        // Every helper returns the FAILURE flag, not success, so that a case body reads
-        //
-        //     bool failed{ false };
-        //     failed |= checkClose(got, want, 1e-12, "dc gain");
-        //     return failed ? 1 : 0;
-        //
-        // and every check in the case still runs and prints even after one of them has gone wrong.
-        // That is the CEINMS-NN convention; it is the same in all five helpers here, and getting it
-        // backwards in one of them would turn a whole case green.
+        // Every helper returns the FAILURE flag, not success, so that a case can OR them together
+        // and still run and print every check after one has gone wrong.
 
-        // Seventeen significant digits, which is max_digits10 for double: a value printed this way
-        // round-trips, so a one-ulp move shows up when two test logs are diffed rather than hiding
-        // behind a PASS. Formatting goes through a local stream so that the caller's std::cout keeps
-        // whatever precision and flags it had.
+        // max_digits10 digits round-trip, so a one-ulp move shows up when two test logs are diffed.
         [[nodiscard]] inline std::string atFullPrecision(double value) {
             std::ostringstream stream;
             stream << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
@@ -55,8 +45,7 @@ namespace rtb {
 
         inline bool checkClose(double got, double want, double tolerance, const std::string& what) {
             const double error = std::abs(got - want);
-            // Written as a positive test so that a NaN in got or want fails instead of passing:
-            // every comparison against NaN is false, and "!(error > tolerance)" would be true.
+            // Written as a positive test so that a NaN in got or want fails instead of passing.
             const bool passed = (error <= tolerance);
             std::cout << "\t" << what << (passed ? " (PASS)" : " (FAIL)")
                       << " got=" << atFullPrecision(got)
@@ -69,8 +58,7 @@ namespace rtb {
         inline bool checkCloseRel(double got, double want, double relativeTolerance, const std::string& what) {
             const double error = std::abs(got - want);
             const double scale = std::abs(want);
-            // A relative tolerance against an expected value of zero is meaningless, so it degrades
-            // to an absolute one rather than dividing by zero.
+            // A relative tolerance against an expected value of zero degrades to an absolute one.
             const double allowed = (scale > 0.0) ? relativeTolerance * scale : relativeTolerance;
             const bool passed = (error <= allowed);
             std::cout << "\t" << what << (passed ? " (PASS)" : " (FAIL)")
@@ -82,11 +70,8 @@ namespace rtb {
             return !passed;
         }
 
-        // Catches std::invalid_argument and nothing else, and insists on a phrase from the message.
-        // A bare catch(const std::exception&) passes for any throw at all, including one from a line
-        // that has nothing to do with the behaviour under test, and an exception of another type
-        // means the set-up contract was not the thing that rejected the argument, so it is left to
-        // propagate and fail the case loudly.
+        // Catches std::invalid_argument and nothing else, and insists on a phrase from the message;
+        // any other exception propagates and fails the case.
         template <typename F>
         bool checkThrows(F&& f, std::string_view phrase, const std::string& what) {
             bool passed{ false };

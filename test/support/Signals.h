@@ -24,19 +24,13 @@
 namespace rtb {
     namespace test {
 
-        // The test signals. They are built here rather than in each test file so that two suites
-        // comparing against the same golden are driving the filter with the same samples.
-        //
-        // Every generator takes its sizes as std::size_t and produces exactly `count` samples, and
-        // every one of them is a template on the sample type so that the float instantiations are
-        // driven by the same code as the double ones.
+        // Shared so that suites comparing against the same golden drive it with the same samples.
 
         template <typename T>
         [[nodiscard]] std::vector<T> makeConstant(std::size_t count, T value) {
             return std::vector<T>(count, value);
         }
 
-        // Zero up to stepIndex, then amplitude. stepIndex == 0 is the plain unit step.
         template <typename T>
         [[nodiscard]] std::vector<T> makeStep(std::size_t count, std::size_t stepIndex, T amplitude) {
             std::vector<T> samples(count, T{});
@@ -72,8 +66,7 @@ namespace rtb {
             return samples;
         }
 
-        // The goldens are double arrays whatever the sample type under test, so this is the one
-        // place the narrowing to float happens and the one place it has to be explicit.
+        // The goldens are double arrays whatever the sample type under test.
         template <typename T>
         [[nodiscard]] std::vector<T> fromGolden(const double* values, std::size_t count) {
             std::vector<T> samples(count);

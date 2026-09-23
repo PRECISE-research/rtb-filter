@@ -13,20 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The opt-in denormal guard.
-//
-// The oracle is IEEE 754 itself, not a golden: a product of two normal numbers whose exact result
-// is below the smallest normal is a subnormal number, and the whole claim of this class is that
-// inside its scope that same product is zero instead and that the previous mode comes back
-// afterwards. Every operand is read through a volatile, so the multiply happens at run time on the
-// machine running the test rather than in the compiler's own arithmetic, which has no MXCSR.
-//
-// WHAT IS NOT ASSERTED HERE: the speed. The measurement that says the guard is worth taking on this
-// CPU -- 3.8x on a burst followed by 30000 zeros, 25x on the samples where the state is subnormal
-// -- is recorded in Denormals.h. A wall-clock assertion on a shared machine fails for reasons that
-// have nothing to do with the code, so what this suite pins is the MECHANISM the measurement rests
-// on: that the state really does spend samples in the subnormal range, and that the guard really
-// does remove them.
+// The opt-in denormal guard. The oracle is IEEE 754 itself, and every operand is read through a
+// volatile so the multiply happens at run time. The speed is measured in Denormals.h, not here.
 
 #include <algorithm>
 #include <cmath>
@@ -61,28 +49,22 @@ namespace {
     // Which bits the guard sets is a property of the build, not of the run.
     static_assert(ScopedDenormalsAreZero::getFlushBits() == 0 || ScopedDenormalsAreZero::isSupported());
 
-    // A product of two NORMAL numbers whose exact result is subnormal: flush-to-zero is about the
-    // RESULT, so this is the probe the FTZ bit acts on and the DAZ bit does not. Both operands
-    // have to be normal for that to hold, which is why they are this far apart: the smallest
-    // normal double is 2.2250738585072014e-308, so an operand of 1e-308 is itself subnormal and a
-    // probe built on one is a second DAZ probe that comes out zero with FTZ clear. 1e-200 and
-    // 1e-120 are normal and their exact product 1e-320 is subnormal.
+    // Flush-to-zero is about the RESULT, so both operands have to be normal: the smallest normal
+    // double is 2.2250738585072014e-308, and 1e-200 * 1e-120 is an exact 1e-320.
     [[nodiscard]] double subnormalResult() {
         volatile double small = 1e-200;
         volatile double scale = 1e-120;
         return small * scale;
     }
 
-    // A SUBNORMAL operand scaled up to a normal result: denormals-are-zero is about the operands,
-    // so this is zero only when the DAZ bit is set, and is untouched by FTZ alone.
+    // Denormals-are-zero is about the operands, so this is zero only when the DAZ bit is set.
     [[nodiscard]] double normalResultFromSubnormalOperand(double subnormalOperand) {
         volatile double operand = subnormalOperand;
         volatile double scale = 1e300;
         return operand * scale;
     }
 
-    // scipy.signal.butter(2, 6, fs=1000, output='sos'): the flagship design, and narrow enough that
-    // its state takes tens of thousands of samples to decay, which is the case the guard is for.
+    // scipy.signal.butter(2, 6, fs=1000, output='sos'), narrow enough to decay for a long time.
     [[nodiscard]] BiquadCoefficients<double> design() {
         return BiquadCoefficients<double>{ 0.00034605039306804346, 0.00069210078613608691,
                                            0.00034605039306804346, -1.9467269991440905,
@@ -97,8 +79,7 @@ namespace {
         std::size_t samplesUntilStateIsZero{ quietSamples + 1 };
     };
 
-    // One impulse, then silence. Exactly the case a recursive filter meets when an acquisition goes
-    // quiet: the state never reaches zero by arithmetic, it decays into the subnormal range first.
+    // One impulse, then silence: the state decays into the subnormal range before it reaches zero.
     [[nodiscard]] BurstResult runBurst() {
         BurstResult result;
         result.output.reserve(quietSamples + 1);
@@ -148,10 +129,7 @@ namespace {
             insideWord = ScopedDenormalsAreZero::getControlWord();
         }
 
-        // isSupported() is not taken on trust: it is checked against what the machine actually did.
-        // A build that lands on the no-op path must say so AND must leave the arithmetic alone; a
-        // build that claims support must really flush. Either half alone would pass for a guard
-        // that quietly did nothing on a platform it claimed.
+        // isSupported() is checked against what the machine did, not taken on trust.
         const std::uint64_t flushBits = ScopedDenormalsAreZero::getFlushBits();
         if (ScopedDenormalsAreZero::isSupported()) {
             failed |= checkClose(inside, 0.0, 0.0,
@@ -159,16 +137,9 @@ namespace {
             failed |= checkClose(dazInside, 0.0, 0.0,
                                  "and a subnormal operand scaled to a normal result is zero too, so "
                                  "DAZ is set and not only FTZ");
-            // The bits are also checked where they live, as a second witness to the arithmetic
-            // above rather than as a substitute for it. Measured on a 12th Gen Intel Core i7-1265U
-            // by driving MXCSR by hand: with FTZ set and DAZ clear, 1e-200 * 1e-120 is 0 and the
-            // subnormal operand scaled back to a normal result survives as 4.94066e-19; with DAZ
-            // set and FTZ clear it is the other way round, 9.99989e-321 and 0, so each probe above
-            // fails on its own bit.
-            //
-            // Which bits those are is asked of the class and not read out of a macro of the header
-            // under test: a #if on an implementation detail deletes its assertion silently the day
-            // the detail is renamed, and leaves the case passing.
+            // Measured by driving MXCSR by hand on a 12th Gen Intel Core i7-1265U: with FTZ set
+            // and DAZ clear the two probes above give 0 and 4.94066e-19, with DAZ set and FTZ clear
+            // 9.99989e-321 and 0, so each probe fails on its own bit.
             failed |= check(flushBits != 0,
                             "a build that claims support names the bits it sets, got "
                                 + std::to_string(flushBits));
@@ -190,8 +161,7 @@ namespace {
                   << (ScopedDenormalsAreZero::isSupported() ? "yes" : "no") << ", control word "
                   << ScopedDenormalsAreZero::getControlWord() << std::endl;
 
-        // And the mode came back: the same expression is a subnormal again. Without this the case
-        // would pass for a guard that set the mode and never restored it.
+        // Without this the case would pass for a guard that set the mode and never restored it.
         const double outsideAfter = subnormalResult();
         failed |= check(std::fpclassify(outsideAfter) == FP_SUBNORMAL,
                         "after the scope the product is a subnormal number again, got "
@@ -213,9 +183,8 @@ namespace {
                 const ScopedDenormalsAreZero inner;
                 insideInner = ScopedDenormalsAreZero::getControlWord();
             }
-            // An inner scope restores what it found, which is the OUTER scope's mode and not the
-            // mode the thread started with. A guard that restored a remembered default instead
-            // would leave the outer scope silently switched off here.
+            // A guard that restored a default rather than what it found would switch the outer
+            // scope off here.
             betweenScopes = ScopedDenormalsAreZero::getControlWord();
         }
         const std::uint64_t after = ScopedDenormalsAreZero::getControlWord();
@@ -225,8 +194,7 @@ namespace {
                   << " after=" << after << std::endl;
 
         if (ScopedDenormalsAreZero::isSupported()) {
-            // The negative control for the whole case: unless the word really changes, "it was
-            // restored" is a statement about a register nobody wrote.
+            // Unless the word really changes, "it was restored" is about a register nobody wrote.
             failed |= check(insideOuter != before,
                             "the control word changes inside the scope, before "
                                 + std::to_string(before) + " inside " + std::to_string(insideOuter));
@@ -236,9 +204,7 @@ namespace {
                         "and restores the outer mode when it ends, not the thread's original");
         failed |= check(after == before, "and the outer guard restores the mode the thread started with");
 
-        // An exception unwinding through the scope is the reason this is a destructor and not a
-        // pair of calls: a filter loop that throws must not leave the caller's thread in
-        // flush-to-zero mode for the rest of the program.
+        // Why this is a destructor: a filter loop that throws must not leave the mode set.
         std::uint64_t duringThrow{ 0 };
         bool caught{ false };
         try {
@@ -277,10 +243,7 @@ namespace {
                   << plain.samplesUntilStateIsZero << " and " << guarded.samplesUntilStateIsZero
                   << " samples" << std::endl;
 
-        // The mechanism the measurement in Denormals.h rests on. Measured 3544 subnormal-state
-        // samples out of 30000 on this design, which is 12 per cent of a quiet period; the bound
-        // below is loose because the exact count depends on how the last few bits of a decaying
-        // state round, and the statement worth pinning is "hundreds of samples, not a handful".
+        // Measured 3544 subnormal-state samples out of 30000; the exact count depends on rounding.
         failed |= check(plain.subnormalStateSamples > 500,
                         "without the guard the state spends hundreds of samples in the subnormal "
                         "range, measured " + std::to_string(plain.subnormalStateSamples));
@@ -294,18 +257,9 @@ namespace {
                                 + std::to_string(plain.samplesUntilStateIsZero) + " samples");
         }
 
-        // What the guard COSTS in accuracy, stated as an assertion rather than as a promise.
-        //
-        // The natural bound -- "it moves nothing by more than the smallest normal number" -- is
-        // FALSE, and measuring it is how that was found: the worst difference is 2.1098e-307, which
-        // is 9.5 times the smallest normal. Flushing one state word to zero perturbs a recursion
-        // whose next step is 1.9467*s1 + s2 with the two terms nearly cancelling, so the
-        // perturbation is amplified for a few samples before it decays. What is true is that the
-        // difference stays of the ORDER of the smallest normal: 1e-300 is four thousand times the
-        // measured worst case and still 1e-296 of the impulse response's own peak of 3.46e-4. The
-        // trade is that the output is IEEE-exact everywhere the answer is a normal number, and is
-        // wrong by numbers no instrument, and no other part of a calculation, can represent as a
-        // meaningful quantity.
+        // What the guard costs in accuracy. Measured worst difference 2.1098e-307, which is 9.5
+        // times the smallest normal, because flushing a state word perturbs a recursion whose two
+        // terms nearly cancel; 1e-300 is four thousand times that and 1e-296 of the peak output.
         double worstDifference{ 0.0 };
         double peakOutput{ 0.0 };
         std::size_t differingSamples{ 0 };
@@ -324,7 +278,7 @@ namespace {
                             + atFullPrecision(worstDifference / peakOutput)
                             + " of the peak output");
         if (ScopedDenormalsAreZero::isSupported()) {
-            // Without this the bound above would also hold for a guard that did nothing at all.
+            // Without this the bound above would hold for a guard that did nothing at all.
             failed |= check(differingSamples > 0,
                             "while it does change the output somewhere, differing samples "
                                 + std::to_string(differingSamples));
