@@ -66,16 +66,22 @@ def compareWithinTolerance(existing, regenerated):
     if numberPattern.sub("#", existing) != numberPattern.sub("#", regenerated):
         return "the text around the numbers differs"
     worst = 0.0
-    for old, new in zip(numberPattern.findall(existing), numberPattern.findall(regenerated)):
-        a, b = float(old), float(new)
+    worstPair = None
+    for old, new in zip(numberPattern.finditer(existing), numberPattern.findall(regenerated)):
+        a, b = float(old.group(0)), float(new)
         if a == b:
             continue
         if not (math.isfinite(a) and math.isfinite(b)):
-            return "%s became %s" % (old, new)
-        worst = max(worst, abs(a - b) / max(abs(a), abs(b)))
+            return "%s became %s" % (old.group(0), new)
+        relative = abs(a - b) / max(abs(a), abs(b))
+        if relative > worst:
+            worst = relative
+            line = existing.count("
+", 0, old.start()) + 1
+            worstPair = "%s became %s at line %d" % (old.group(0), new, line)
     if worst > checkTolerance:
-        return "a number moved by %.3g relative" % worst
-    return None if worst == 0.0 else "within tolerance, worst %.3g relative" % worst
+        return "a number moved by %.3g relative: %s" % (worst, worstPair)
+    return None if worst == 0.0 else "within tolerance, worst %.3g relative: %s" % (worst, worstPair)
 
 
 def main():
