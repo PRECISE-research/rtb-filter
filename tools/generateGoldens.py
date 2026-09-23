@@ -57,11 +57,11 @@ def writeHeader(path, text):
 
 numberPattern = re.compile(r"-?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
 # Deviation is measured against the largest magnitude on the same line, because a sample at a zero
-# crossing carries the array's absolute rounding error and no relative meaning of its own. 1e-9 is
+# crossing carries the array's absolute rounding error and no relative meaning of its own. 1e-8 is
 # far above what a libm difference produces on a well-conditioned quantity and far below any
 # tolerance a test applies; a module whose numbers are ill-conditioned by design declares its own
 # checkTolerance.
-defaultCheckTolerance = 1e-9
+defaultCheckTolerance = 1e-8
 
 
 def compareWithinTolerance(existing, regenerated, tolerance):

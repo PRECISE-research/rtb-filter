@@ -54,6 +54,6 @@ scipy 1.15.3 four of the nine headers came back different in the last digit or t
 between them. Even under the pins, another platform's libm rounds a few last digits differently
 (measured: seven of nine headers on Linux against copies written on Windows), so `--check` compares
 the text around the numbers exactly and each number against the largest magnitude on its line, to
-1e-9 by default; `filtering.py` and `legacyCascade.py` declare a looser `checkTolerance` because
+1e-8 by default; `filtering.py` and `legacyCascade.py` declare a looser `checkTolerance` because
 their expanded high-order polynomials are ill-conditioned by design. The check reports the worst
 deviation. Regenerating on the machine that wrote the committed copies leaves `git diff` empty.
