@@ -36,9 +36,8 @@ adding one module and one header and editing nothing that anybody else is editin
   `legacyCascade.py` and `stateSpace.py` are the two replicas, and each says in its docstring which
   lines of which file it transcribes and why.
 * **No date and no library version inside a header.** Either would make a regeneration differ from
-  the committed copy for no numerical reason, and the freshness check is exactly "rerun the
-  generator and see `git diff` stay empty". The versions are printed on stdout instead, and the ones
-  this was last generated with are below.
+  the committed copy for no numerical reason. The versions are printed on stdout instead, and the
+  ones this was last generated with are below.
 * **Every random draw goes through `numpy.random.default_rng(seed)`** with a seed fixed in
   `grid.py`, one per signal, so that adding a signal later cannot shift the samples already
   committed.
@@ -50,17 +49,9 @@ adding one module and one header and editing nothing that anybody else is editin
 
     numpy 2.5.0, scipy 1.18.0, python 3.13.14
 
-`requirements.txt` pins those two exactly, and CI installs them from it. The pin is there because
-the freshness check is a byte comparison: measured, the committed headers come back byte for byte
-under numpy 2.5.0 with scipy 1.18.0, and under numpy 1.26.4 with scipy 1.15.3 four of the nine come
-back different (`Designer.h`, `Filtering.h`, `FrequencyResponse.h` and `ZeroLag.h`), in the last
-digit or two, on 5267 lines between them. Under lower bounds the check therefore passed or failed on
-whichever versions the resolver happened to pick, which is a fact about pip and not about this
-library.
-
-Python itself is not pinned: nothing here depends on a version of it beyond what numpy and scipy
-already require.
-
-Raising the pins is a deliberate act. Change the two versions, run the generator, and read the diff:
-a number that moves is a finding about the arithmetic, which is the whole reason these headers are
-regenerated rather than trusted.
+`requirements.txt` pins those two exactly, and CI installs them from it: under numpy 1.26.4 with
+scipy 1.15.3 four of the nine headers came back different in the last digit or two, on 5267 lines
+between them. Even under the pins, another platform's libm rounds a few last digits differently
+(measured: seven of nine headers on Linux against copies written on Windows), so `--check` compares
+the text around the numbers exactly and the numbers to 1e-14 relative, and reports the worst
+deviation. Regenerating on the machine that wrote the committed copies leaves `git diff` empty.

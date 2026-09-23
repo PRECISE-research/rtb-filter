@@ -2,21 +2,25 @@
 """Regenerate the committed golden headers under test/support/goldens/.
 
     python tools/generateGoldens.py            rewrite the headers
-    python tools/generateGoldens.py --check    fail if any of them would change
+    python tools/generateGoldens.py --check    fail if any of them would change beyond rounding
 
 Every module in tools/goldens/ that defines headerName and generate() is an area and writes exactly
 one header. The driver finds them that way rather than from a list, so adding goldens is adding a
 module and a header and editing nothing shared.
 
-Rerunning must leave git diff empty. That is why the generated headers carry no date and no library
-version, and why every random draw goes through numpy.random.default_rng with a fixed seed.
+Rerunning on the machine that wrote them leaves git diff empty: the headers carry no date and no
+library version, and every random draw goes through numpy.random.default_rng with a fixed seed.
+Another platform's libm rounds a few last digits differently even under the pinned numpy and scipy,
+so --check compares the numbers to a tolerance and the surrounding text exactly.
 """
 
 import argparse
 import importlib
 import io
+import math
 import pathlib
 import pkgutil
+import re
 import sys
 
 # A __pycache__ beside the modules is untracked clutter in a tree whose freshness check is a diff.
@@ -51,6 +55,29 @@ def writeHeader(path, text):
         handle.write(text)
 
 
+numberPattern = re.compile(r"-?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
+# Relative to the larger magnitude; 1e-14 is about 45 ulp of a double, well above what a libm
+# difference produces and far below any tolerance a test applies to these numbers.
+checkTolerance = 1e-14
+
+
+def compareWithinTolerance(existing, regenerated):
+    """None when the two texts agree to within checkTolerance, else a reason."""
+    if numberPattern.sub("#", existing) != numberPattern.sub("#", regenerated):
+        return "the text around the numbers differs"
+    worst = 0.0
+    for old, new in zip(numberPattern.findall(existing), numberPattern.findall(regenerated)):
+        a, b = float(old), float(new)
+        if a == b:
+            continue
+        if not (math.isfinite(a) and math.isfinite(b)):
+            return "%s became %s" % (old, new)
+        worst = max(worst, abs(a - b) / max(abs(a), abs(b)))
+    if worst > checkTolerance:
+        return "a number moved by %.3g relative" % worst
+    return None if worst == 0.0 else "within tolerance, worst %.3g relative" % worst
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -70,13 +97,19 @@ def main():
     for name, module in findAreaModules():
         path = outputDirectory / module.headerName
         text = module.generate()
-        if readExisting(path) == text:
+        existing = readExisting(path)
+        if existing == text:
             print("  %-20s %-24s unchanged" % (name, module.headerName))
             continue
-        staleHeaders.append(module.headerName)
         if arguments.check:
-            print("  %-20s %-24s OUT OF DATE" % (name, module.headerName))
+            verdict = compareWithinTolerance(existing or "", text)
+            if verdict is None or verdict.startswith("within tolerance"):
+                print("  %-20s %-24s %s" % (name, module.headerName, verdict or "unchanged"))
+                continue
+            staleHeaders.append(module.headerName)
+            print("  %-20s %-24s OUT OF DATE: %s" % (name, module.headerName, verdict))
         else:
+            staleHeaders.append(module.headerName)
             writeHeader(path, text)
             print("  %-20s %-24s written, %d bytes" % (name, module.headerName, len(text)))
 
