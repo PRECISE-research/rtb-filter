@@ -119,13 +119,18 @@ namespace {
                         "scaling it back up to a normal result outside the scope gives "
                             + atFullPrecision(dazOutsideBefore));
 
+        // Called through volatile pointers so the arithmetic cannot be scheduled before the guard
+        // sets the mode: Clang 18 at -O3 did exactly that with the probes inlined, and reported the
+        // product unflushed while the control word said otherwise.
+        double (*volatile flushProbe)() = &subnormalResult;
+        double (*volatile dazProbe)(double) = &normalResultFromSubnormalOperand;
         double inside{ 0.0 };
         double dazInside{ 0.0 };
         std::uint64_t insideWord{ 0 };
         {
             const ScopedDenormalsAreZero guard;
-            inside = subnormalResult();
-            dazInside = normalResultFromSubnormalOperand(subnormalOperand);
+            inside = flushProbe();
+            dazInside = dazProbe(subnormalOperand);
             insideWord = ScopedDenormalsAreZero::getControlWord();
         }
 

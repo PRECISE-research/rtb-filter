@@ -56,6 +56,10 @@ namespace rtb {
         // NESTING is safe: each object saves the mode it found and restores that, including when an
         // exception unwinds through the scope. The control register is per thread, so this object
         // affects the thread that constructed it and must be destroyed on that thread.
+        //
+        // Clang assumes the floating-point environment never changes and may schedule arithmetic
+        // from the same function across the constructor; keep the guarded loop in its own function,
+        // or compile that translation unit with -ffp-model=strict.
         class ScopedDenormalsAreZero {
 
         public:
