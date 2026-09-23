@@ -1,25 +1,8 @@
-# The answer find_package(Filter <version>) gets in config mode. Hand-written instead of generated
-# by write_basic_package_version_file(COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT), for one rule
-# no built-in compatibility mode has: A REQUESTED MAJOR OF 0 IS ACCEPTED.
-#
-# Three surveyed consumers write find_package(Filter 0.1 REQUIRED), and what they ask of the package
-# is that rtb::Filter exists and that rtb/Filter/*.h still compiles their code. Both are true of
-# 1.0.0, because the pre-1.0 namespace is kept as a deprecated compatibility layer for the whole of
-# 1.x. SameMajorVersion would turn those three builds into a configure error that has nothing to do
-# with whether their code works, at the exact moment there is nothing for them to do about it but
-# edit a line. The rule goes away with the compatibility namespace in 2.0, and by then those builds
-# have had a major version's worth of deprecation warnings pointing at doc/migration.md.
-#
-# Everything else is SameMajorVersion: the major must match and the request must not be newer than
-# what is installed. With one deliberate difference, for version RANGES: the generated
-# SameMajorVersion file also demands that the range's upper endpoint carry the installed major, so
-# it refuses 1.0...3.0 against a 1.0.0 package, while this file asks only whether 1.0.0 falls inside
-# the range and accepts it. A range is a statement about which versions the consumer can use, and
-# the more literal reading of it is the better answer.
-#
-# There is no CMAKE_SIZEOF_VOID_P check anywhere in this file, which is what ARCH_INDEPENDENT means
-# in the generated ones. The package is headers; a 32-bit build consuming a package installed by a
-# 64-bit one is not a mismatch.
+# Hand-written rather than write_basic_package_version_file(SameMajorVersion ARCH_INDEPENDENT), for
+# one rule no built-in compatibility mode has: A REQUESTED MAJOR OF 0 IS ACCEPTED, because what the
+# three surveyed 0.1 consumers ask of the package is true of 1.0.0 while the compatibility namespace
+# lasts. Everything else is SameMajorVersion, except that a version RANGE is judged by whether the
+# installed version falls inside it rather than by the major of its upper endpoint.
 
 set(PACKAGE_VERSION "@PROJECT_VERSION@")
 set(PACKAGE_VERSION_COMPATIBLE FALSE)
@@ -28,19 +11,16 @@ set(PACKAGE_VERSION_EXACT FALSE)
 if(PACKAGE_VERSION MATCHES "^([0-9]+)")
     set(filterInstalledMajor "${CMAKE_MATCH_1}")
 else()
-    # Unreachable while the version comes from project(), which refuses anything else; stated so
-    # that a hand-edited package file fails here rather than silently matching nothing.
+    # Unreachable while the version comes from project(): a hand-edited file fails here instead.
     message(FATAL_ERROR "FilterConfigVersion: \"${PACKAGE_VERSION}\" does not begin with a number")
 endif()
 
-# String equality, exactly as the generated version files decide it, so that "1.0 EXACT" against
-# 1.0.0 is a mismatch here for the same reason it is one everywhere else in CMake.
+# String equality, exactly as the generated version files decide it.
 if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
     set(PACKAGE_VERSION_EXACT TRUE)
 endif()
 
 if(NOT PACKAGE_FIND_VERSION)
-    # find_package(Filter REQUIRED) with no version, which is what most consumers write.
     set(PACKAGE_VERSION_COMPATIBLE TRUE)
 elseif(PACKAGE_VERSION_EXACT)
     set(PACKAGE_VERSION_COMPATIBLE TRUE)
@@ -51,9 +31,8 @@ elseif("${PACKAGE_FIND_VERSION_MAJOR}" EQUAL "${filterInstalledMajor}"
     set(PACKAGE_VERSION_COMPATIBLE TRUE)
 endif()
 
-# A version range. CMake puts its lower endpoint in PACKAGE_FIND_VERSION, so the rules above have
-# already judged that half; this is the upper endpoint, which they never see, and without it
-# find_package(Filter 1.0...<1.5) would accept a 1.9 package.
+# CMake puts a range's lower endpoint in PACKAGE_FIND_VERSION, which the rules above have judged;
+# this is the upper one, without which 1.0...<1.5 would accept a 1.9 package.
 if(PACKAGE_VERSION_COMPATIBLE AND PACKAGE_FIND_VERSION_RANGE)
     if(PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE")
         if(PACKAGE_VERSION VERSION_GREATER PACKAGE_FIND_VERSION_MAX)
@@ -64,5 +43,5 @@ if(PACKAGE_VERSION_COMPATIBLE AND PACKAGE_FIND_VERSION_RANGE)
     endif()
 endif()
 
-# This file is include()d into the caller's scope, so it takes its working variable back out again.
+# include()d into the caller's scope, so it takes its working variable back out again.
 unset(filterInstalledMajor)

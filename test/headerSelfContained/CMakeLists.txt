@@ -1,10 +1,5 @@
-# A header that compiles only after some other header has been included compiles by luck of the
-# consumer's include order, and the library's own tests never notice because they include several
-# headers at once. One translation unit per public header includes just that header, twice: the
-# first include is the self-containment check, the second is the guard check.
-#
-# These assert nothing, so per the conventions they are not registered with add_test. Building them
-# is the check, and they are part of the default target.
+# One translation unit per public header, including just that header twice: the first include is
+# the self-containment check, the second the guard check. Building them is the whole of it.
 set(filterSelfContainedSources)
 foreach(header IN LISTS Filter_HEADERS)
     get_filename_component(headerName "${header}" NAME_WE)
@@ -30,10 +25,8 @@ else()
     target_compile_options(testHeaderSelfContained PRIVATE -Wall)
 endif()
 
-# The same translation units again, compiled without _USE_MATH_DEFINES: the library's own constants
-# come from <numbers>, and this is what says so. It does not link rtb::Filter, because that target
-# carries the definition as an INTERFACE property while FILTER_DEFINE_USE_MATH_DEFINES is on, so it
-# borrows the include directories and undefines the macro on the command line as well.
+# The same units without _USE_MATH_DEFINES, which is what says the constants come from <numbers>.
+# It borrows the include directories rather than linking rtb::Filter, which carries the definition.
 add_library(testHeaderSelfContainedNoMathDefines OBJECT ${filterSelfContainedSources})
 target_include_directories(testHeaderSelfContainedNoMathDefines PRIVATE
                            $<TARGET_PROPERTY:rtb_filter,INTERFACE_INCLUDE_DIRECTORIES>)

@@ -1,15 +1,5 @@
-# The README's quickstart, checked against the example it is copied from.
-#
-# It is not a filter_add_test_suite: it asserts on a document rather than on the library's numbers,
-# so there is no executable and no case list. The comparison itself is in
-# test/checkReadmeExample.cmake, which runs as a script under cmake -P.
-#
-# LABELS "docs" so that "ctest -L docs" is the documentation checks and "ctest -LE docs" is
-# everything that does not depend on a document being written yet.
-#
-# THIS TEST IS RED UNTIL THE README LANDS, and that is the point: ctest exits 0 on a test that was
-# never registered, so a check that waited for its input to appear would be indistinguishable from
-# one nobody wrote. It fails naming the file and the two markers it is looking for.
+# Red until the README lands, and that is the point: ctest exits 0 on a test that was never
+# registered, so a check that waited for its input would be indistinguishable from one nobody wrote.
 add_test(NAME docs.readmeExample
          COMMAND ${CMAKE_COMMAND}
                  -D "readme=${PROJECT_SOURCE_DIR}/README.md"

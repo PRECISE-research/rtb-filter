@@ -1,13 +1,8 @@
 # Every relative link in the documentation points at a file that exists.
 #
-# Run as a script, not included: cmake -D docRoot=<repository root> -P checkDocLinks.cmake
+#   cmake -D docRoot=<repository root> -P checkDocLinks.cmake
 #
-# A CMake script rather than Python, because the suite is meant to run without a Python interpreter --
-# the goldens are committed as headers for the same reason -- and a broken cross-reference is exactly
-# the kind of rot that a document nobody rebuilds accumulates silently.
-#
-# External links are NOT checked. A test that reaches the network fails for reasons that have nothing
-# to do with this repository, and it would fail in every offline build.
+# External links are NOT checked: a test that reaches the network fails in every offline build.
 
 if(NOT DEFINED docRoot)
     message(FATAL_ERROR "checkDocLinks: docRoot must be defined, e.g. -D docRoot=<repository root>")
@@ -30,18 +25,12 @@ foreach(document IN LISTS documents)
     file(RELATIVE_PATH documentName "${docRoot}" "${document}")
     file(READ "${document}" documentText)
 
-    # A markdown inline link is "](target)", and the target runs to the closing parenthesis. The "]"
-    # becomes a marker first, because a CMake list element that STARTS with "]" does not split on the
-    # semicolons around it -- measured on CMake 3.26.3, set(y "](a);](b)") is one element, so a
-    # MATCHALL that kept the bracket handed the whole file back as a single link.
-    #
-    # The two patterns are bracket arguments so that they reach the matcher as written: in a quoted
-    # argument CMake reads "\r" and "\n" as escapes of its own and rejects "\]" outright.
+    # The "]" becomes a marker first, because a list element that STARTS with "]" does not split
+    # on the semicolons around it. The patterns are bracket arguments: a quoted one rejects "\]".
     string(REPLACE "](" "@LINK@(" markedText "${documentText}")
     string(REGEX MATCHALL [=[@LINK@\([^)]+\)]=] links "${markedText}")
     foreach(link IN LISTS links)
         string(REGEX REPLACE [=[^@LINK@\((.*)\)$]=] [[\1]] target "${link}")
-        # A URL is somebody else's to keep working, and a bare fragment names a heading in this file.
         if(target MATCHES "^(https?|mailto|ftp):" OR target MATCHES "^#")
             continue()
         endif()
@@ -50,21 +39,14 @@ foreach(document IN LISTS documents)
             continue()
         endif()
         math(EXPR linksChecked "${linksChecked} + 1")
-        # EXISTS is true of a directory as well as of a file, so a link to one -- [lib](../lib) --
-        # resolves, which is the answer a reader following it would get.
-        #
-        # Links inside fenced code blocks are checked too, because this reads the text rather than
-        # rendered markdown. That is coverage worth having, since a snippet is as able to name a
-        # moved file as a sentence is; the cost is that a page illustrating a link that is MEANT to
-        # be broken would fail here and would have to spell it without the "](".
+        # Fenced code blocks are read too, so a page illustrating a broken link must avoid "](".
         if(NOT EXISTS "${documentDirectory}/${targetPath}")
             list(APPEND brokenLinks "${documentName} -> ${target}")
         endif()
     endforeach()
 endforeach()
 
-# Nothing to check means the documents moved, the glob missed them, or the regex stopped matching.
-# Any of those is a failure of this test rather than a clean bill of health.
+# Nothing to check is a failure of this test rather than a clean bill of health.
 if(linksChecked EQUAL 0)
     message(FATAL_ERROR "checkDocLinks: no internal links were found under ${docRoot}")
 endif()

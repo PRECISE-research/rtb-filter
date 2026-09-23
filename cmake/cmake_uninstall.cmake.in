@@ -1,5 +1,3 @@
-# Removes what the last install wrote, as recorded in its manifest.
-
 # Beside this script, so that a build tree that has been moved still uninstalls.
 set(manifest "${CMAKE_CURRENT_LIST_DIR}/install_manifest.txt")
 if(NOT EXISTS "${manifest}")

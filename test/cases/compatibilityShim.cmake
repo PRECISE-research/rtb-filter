@@ -8,10 +8,6 @@ filter_add_test_suite(testCompatibilityShim
             deprecatedMembersStillForward
             oldButterMatchesLegacyCascadeGoldens)
 
-# The positive controls that the shim actually warns. testCompatibilityShim.cpp proves the old
-# spellings still compile and still give the same numbers, and it has to switch the diagnostic off
-# to stay warning-clean, so on its own it would pass just as happily with every attribute deleted.
-#
 # EXCLUDE_FROM_ALL, so that the ordinary build stays warning-free: the warnings this project wants
 # are produced on demand, by a test, and read by that test.
 function(filter_add_warning_probe target source)
@@ -28,19 +24,13 @@ function(filter_add_warning_probe target source)
     endif()
 endfunction()
 
-# Registers a CTest test that rebuilds one probe and insists the compiler named every deprecation
-# the probe uses. C4996 is what MSVC calls it; GCC and Clang name the attribute in the message text.
-#
 # PHRASES is a '|'-separated list, and runShimWarningProbe.cmake fails unless EVERY entry appears in
-# some diagnostic. It carries the whole assertion, and the verdict is the exit status.
-# PASS_REGULAR_EXPRESSION cannot do this job and must not be set beside it, for two reasons measured
-# here: a list there passes when ANY one entry matches, and a test that has one at all is judged on
-# the match and not on the exit status, so the script's own failure was reported as a pass.
-# "C4996|deprecated" therefore stayed green on a probe with an attribute deleted, twice over.
+# some diagnostic; the verdict is the exit status. PASS_REGULAR_EXPRESSION cannot do this job and
+# must not be set beside it: measured, a list there passes when ANY entry matches, and a test that
+# has one at all is judged on the match rather than on the exit status.
 #
-# The phrases are taken from the deprecation MESSAGES rather than from the names, because the three
-# compilers spell the name differently -- MSVC prints 'rtb::filter::Polynomial<double>::solveFor' and
-# GCC the whole signature -- while the message is ours and identical everywhere.
+# The phrases come from the deprecation MESSAGES, which are ours and identical everywhere, and not
+# from the names, which the three compilers spell differently.
 function(filter_add_warning_probe_test name target)
     cmake_parse_arguments(PARSE_ARGV 2 arg "" "PHRASES;SOURCE" "")
     if(arg_UNPARSED_ARGUMENTS)
@@ -67,9 +57,7 @@ filter_add_warning_probe_test(compatibilityShim.oldSpellingWarns shimWarningProb
                               SOURCE shimWarningProbe.cpp
                               PHRASES "rtb::Filter is now rtb::filter")
 
-# The probe targets are called renamedMemberWarningProbe and oldEntryPointWarningProbe, and not
-# something with "deprecated" in them, because the build tool prints the object path and the pass
-# expression would match that instead of the diagnostic.
+# The probe targets have no "deprecated" in their names: the build tool prints the object path.
 filter_add_warning_probe_test(compatibilityShim.deprecatedMembersWarn
                               renamedMemberWarningProbe
                               SOURCE renamedMemberWarningProbe.cpp

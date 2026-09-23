@@ -3,11 +3,7 @@
 #   cmake -D versionFile=<path> -D requested=0.1 -D expected=accepted [-D exact=TRUE]
 #         [-D rangeMax=2.0 -D rangeMaxMode=EXCLUDE] -P checkPackageVersion.cmake
 #
-# find_package sets the PACKAGE_FIND_VERSION variables, includes the version file and reads
-# PACKAGE_VERSION_COMPATIBLE, PACKAGE_VERSION_EXACT and PACKAGE_VERSION_UNSUITABLE back out; this
-# does the same thing, in a script, so that every request in the survey can be asked in a fraction
-# of a second and without an install. What it cannot check is that CMake's own search then behaves
-# -- that is what packaging.findPackage does, with a real find_package against a staged prefix.
+# What it cannot check is that CMake's own search then behaves, which is packaging.findPackage.
 
 if(NOT DEFINED versionFile OR NOT EXISTS "${versionFile}")
     message(FATAL_ERROR "checkPackageVersion: versionFile=\"${versionFile}\" does not name a file")
@@ -25,9 +21,8 @@ if(NOT DEFINED exact)
     set(exact FALSE)
 endif()
 
-# The variables find_package defines before it includes the version file. The four components are 0
-# when the request does not carry them, which is what CMake documents and what a version file that
-# reads PACKAGE_FIND_VERSION_MAJOR is entitled to assume.
+# The variables find_package defines before including the version file. The four components are 0
+# when the request does not carry them, which is what CMake documents.
 set(PACKAGE_FIND_NAME "Filter")
 set(PACKAGE_FIND_VERSION "${requested}")
 set(PACKAGE_FIND_VERSION_MAJOR 0)
@@ -48,10 +43,7 @@ if(NOT requested STREQUAL "")
     endforeach()
 endif()
 
-# A version range request. CMake leaves the lower endpoint in the PACKAGE_FIND_VERSION variables set
-# above, so that a version file which knows nothing about ranges still answers something sensible,
-# and adds the range itself in these. Only the upper endpoint varies here: find_package has no
-# syntax for an exclusive lower one.
+# A range's lower endpoint is in the PACKAGE_FIND_VERSION variables above; these carry the range.
 if(DEFINED rangeMax)
     if(NOT DEFINED rangeMaxMode)
         set(rangeMaxMode "INCLUDE")
@@ -72,8 +64,7 @@ if(DEFINED rangeMax)
     string(REGEX MATCH "^[0-9]+" PACKAGE_FIND_VERSION_MAX_MAJOR "${rangeMax}")
 endif()
 
-# Unset rather than merely FALSE, so that a version file which never mentions one of them is read
-# the way find_package reads it.
+# Unset rather than FALSE, so a file that never mentions one is read as find_package reads it.
 unset(PACKAGE_VERSION)
 unset(PACKAGE_VERSION_COMPATIBLE)
 unset(PACKAGE_VERSION_EXACT)
