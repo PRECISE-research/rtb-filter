@@ -13,17 +13,9 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The positive control for the renamed members, the other half of the pair with
-// testCompatibilityShim's deprecatedMembersStillForward: that case proves the old members still
-// give the same numbers, and it silences the diagnostic to do so, so on its own it would pass just
-// as well with every [[deprecated]] deleted. compatibilityShim.deprecatedMembersWarn rebuilds this
-// file and fails unless the compiler names them.
-//
-// One call per line: MSVC reports at most one C4996 per source line, so three calls on one line
-// would let two of the three attributes go missing unnoticed.
-//
-// Unlike the namespace attribute, all three compilers diagnose a deprecated member -- measured on
-// MSVC 19.44, clang-cl 19.1.5 and GCC 11.4 -- so this test is registered everywhere.
+// One use of each renamed member with the deprecation diagnostic left ON:
+// compatibilityShim.deprecatedMembersWarn fails unless the compiler names them.
+// One call per line: MSVC reports at most one C4996 per source line.
 
 #include "rtb/Filter/Designer.h"
 #include "rtb/Filter/Polynomial.h"
@@ -31,8 +23,7 @@
 
 int main() {
     const rtb::filter::Polynomial<double> polynomial({ 1.0, 2.0 });
-    // Built from coefficients rather than from a designer: every pre-1.0 designer spelling is
-    // deprecated now, and a second warning here would be the other probe's subject, not this one's.
+    // Built from coefficients: a designer would add a warning that is the other probe's subject.
     const rtb::filter::TransferFunction<> design(rtb::filter::Polynomial<double>({ 1.0, 2.0 }),
                                                  rtb::filter::Polynomial<double>({ 1.0, 0.5 }));
 

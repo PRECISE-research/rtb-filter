@@ -13,8 +13,7 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The oracle is numpy, or an identity that holds for every polynomial, never the library: a golden
-// taken from the code under test would only say that it has not changed, not that it is right.
+// The oracle is numpy, or an identity that holds for every polynomial, never the library itself.
 
 #include <algorithm>
 #include <cmath>
@@ -60,19 +59,15 @@ namespace {
         return stream.str();
     }
 
-    // The answer is a point in the complex plane, so what matters is the distance between the two
-    // points relative to the size of the answer. Asserting the real and the imaginary part
-    // separately would demand fourteen digits of a component that is small only because its two
-    // halves cancelled, which is a property of the number and not of the evaluation.
+    // Distance in the complex plane: a component small only through cancellation carries
+    // nothing like fourteen digits.
     [[nodiscard]] double relativeDistance(Complex got, Complex want) {
         const double scale = std::abs(want);
         return (scale > 0.0) ? std::abs(got - want) / scale : std::abs(got - want);
     }
 
-    // What evaluateAt did before Horner's rule landed: one std::pow per term. It lives here as a
-    // second, independent implementation, so that the comparison measures a disagreement between
-    // two ways of computing the same sum rather than only that evaluateAt still returns yesterday's
-    // number. It is deliberately never called at the origin, where it returns NaN on libstdc++.
+    // A second, independent evaluateAt. Never called at the origin, where pow(0, 0) is NaN on
+    // libstdc++.
     [[nodiscard]] Complex naivePowerSum(const std::vector<Complex>& coefficients, Complex point) {
         Complex sum{ 0 };
         for (std::size_t i = 0; i < coefficients.size(); ++i)
@@ -82,18 +77,14 @@ namespace {
 
     int runEvaluateMatchesNumpy() {
         bool failed{ false };
-        // Twenty fixed-seed complex polynomials of degree 1 to 8, each at a fixed complex point,
-        // against numpy.polyval. Worst measured relative distance is 2.6e-16 on MSVC 14.44 and the
-        // same 2.6e-16 on GCC 11.4, so 1e-14 leaves about forty ulp of headroom: enough that a
-        // libm difference between compilers cannot fire it, small enough that a real error will.
+        // Worst measured relative distance from numpy.polyval 2.6e-16 on MSVC 14.44 and GCC 11.4.
         for (std::size_t c = 0; c < goldens::evaluationCaseCount; ++c) {
             const goldens::EvaluationCase& golden = goldens::evaluationCases[c];
             const std::vector<Complex> coefficients(fromInterleaved(golden.coefficients, golden.coefficientCount));
             Polynomial<double> polynomial(coefficients);
             const std::string label = "case " + std::to_string(c) + ", degree "
                                     + std::to_string(golden.coefficientCount - 1);
-            // None of these has a zero leading coefficient, so nothing should have been trimmed.
-            // If it were, the polynomial being evaluated is not the one numpy was given.
+            // No golden leads with a zero, so anything trimmed is not the polynomial numpy saw.
             failed |= check(polynomial.getSize() == golden.coefficientCount,
                             label + ": every coefficient survived construction");
             const Complex got = polynomial.evaluateAt(Complex(golden.pointReal, golden.pointImaginary));
@@ -106,11 +97,8 @@ namespace {
 
     int runEvaluateIsHorner() {
         bool failed{ false };
-        // Horner against the power sum on the same twenty polynomials. They have to agree to within
-        // the round-off the two orderings differ by -- worst measured 1.5e-15 relative on MSVC and
-        // 1.4e-15 on GCC -- which is what says the rewrite reassociated the sum and did not change
-        // what is being summed. A loop that ran the wrong way, or dropped a coefficient, moves this
-        // by far more than 1e-13.
+        // Worst measured 1.5e-15 relative on MSVC and 1.4e-15 on GCC, while a dropped
+        // coefficient moves this by far more than 1e-13.
         for (std::size_t c = 0; c < goldens::evaluationCaseCount; ++c) {
             const goldens::EvaluationCase& golden = goldens::evaluationCases[c];
             const std::vector<Complex> coefficients(fromInterleaved(golden.coefficients, golden.coefficientCount));
@@ -121,13 +109,9 @@ namespace {
                                  "case " + std::to_string(c) + ": Horner and the power sum agree, relative distance");
         }
 
-        // Where the two do not agree, and why the rewrite was worth making. 3 - 2z + 5z^2 at z = i
-        // is exactly -2 - 2i, and every step Horner takes on it -- multiply by i, add a small
-        // integer -- is exact in binary floating point, so the tolerance is zero. The power sum
-        // reaches the same place through exp and log and lands three ulp away in the imaginary
-        // part: measured -1.9999999999999993 on both MSVC 14.44 and GCC 11.4. That number is
-        // printed rather than asserted, because it belongs to two libm implementations and not to
-        // this library.
+        // Tolerance zero: every step Horner takes on 3 - 2z + 5z^2 at z = i is exact in binary.
+        // The power sum goes through exp and log and lands three ulp away, measured
+        // -1.9999999999999993 on both, so that number is printed rather than asserted.
         const std::vector<Complex> small{ Complex(3.0, 0.0), Complex(-2.0, 0.0), Complex(5.0, 0.0) };
         Polynomial<double> smallPolynomial(small);
         const Complex atI = smallPolynomial.evaluateAt(Complex(0.0, 1.0));
@@ -140,10 +124,8 @@ namespace {
 
     int runEvaluateConstantPolynomial() {
         bool failed{ false };
-        // One coefficient means that coefficient everywhere. Horner starts from zero and has to run
-        // its multiply-add exactly once: a loop that ran zero times returns 0, and one that ran
-        // twice multiplies in a spurious power of the point. Both show up here and nowhere else,
-        // because every other case has a point-dependent answer that hides a spurious factor.
+        // A Horner loop that ran twice multiplies in a spurious power of the point, which every
+        // other case has a point-dependent answer to hide.
         Polynomial<double> constant({ 5.0 });
         failed |= check(constant.getSize() == 1, "a one-coefficient polynomial has size 1");
         failed |= check(constant.getOrder() == 0, "and order 0");
@@ -155,7 +137,6 @@ namespace {
             failed |= checkClose(got.imag(), 0.0, 0.0, "and stays real at " + describe(point));
         }
 
-        // A complex constant, so the case cannot pass by returning only a real part.
         Polynomial<double> complexConstant(std::vector<Complex>{ Complex(-0.75, 1.5) });
         const Complex gotComplex = complexConstant.evaluateAt(Complex(4.0, -9.0));
         failed |= checkClose(gotComplex.real(), -0.75, 0.0, "the constant (-0.75, 1.5) keeps its real part");
@@ -165,12 +146,8 @@ namespace {
 
     int runEvaluateAtZero() {
         bool failed{ false };
-        // The value at the origin is the constant term, by definition, and Horner delivers it
-        // exactly: its last step is r*0 + c0. The power sum could not. Its i = 0 term is pow(0, 0),
-        // which libstdc++ computes as exp(0*log(0)) = exp(NaN), so on GCC 11.4 EVERY polynomial
-        // evaluated at zero came back NaN -- measured (-nan, -nan) for 3 - 2z + 5z^2 -- while MSVC
-        // 14.44 returned the right answer. A defect that only one of the two compilers had is
-        // exactly the kind that survives for years, so it gets a case of its own.
+        // Guards a defect only libstdc++ had: pow(0, 0) as exp(0*log(0)) made every polynomial
+        // evaluated at zero come back NaN on GCC 11.4.
         for (std::size_t c = 0; c < goldens::evaluationCaseCount; ++c) {
             const goldens::EvaluationCase& golden = goldens::evaluationCases[c];
             const std::vector<Complex> coefficients(fromInterleaved(golden.coefficients, golden.coefficientCount));
@@ -190,10 +167,8 @@ namespace {
 
     int runRejectsEmptyCoefficients() {
         bool failed{ false };
-        // Every way in has to refuse an empty list, because the class has one invariant -- at least
-        // one coefficient -- and one constructor that let it through was enough: size_ - 1 on an
-        // empty vector is SIZE_MAX, so getOrder() reported 18446744073709551615 and a filter built
-        // from such a polynomial sized its state from it.
+        // One constructor that lets an empty list through is enough: size_ - 1 is SIZE_MAX, and
+        // a filter built from it sizes its state from that.
         const std::vector<double> noReal;
         const std::vector<Complex> noComplex;
         const std::initializer_list<double> emptyRealList{};
@@ -212,9 +187,7 @@ namespace {
                               "must not be empty",
                               "Polynomial(initializer_list<Complex>{}) throws");
 
-        // The other half of the invariant: one coefficient is enough, and order 0 is a number and
-        // not SIZE_MAX. A case that only asserted the throws would pass on a class that refused
-        // everything.
+        // Without this the case would pass on a class that refused everything.
         Polynomial<double> smallest({ 7.0 });
         failed |= check(smallest.getSize() == 1 && smallest.getOrder() == 0,
                         "one coefficient is accepted and has order 0");
@@ -223,11 +196,8 @@ namespace {
 
     int runGetCoefficientOutOfRangeThrows() {
         bool failed{ false };
-        // getCoefficient indexes through at(), which is why it is not noexcept: an index the
-        // polynomial does not have is a throw rather than a read past the end of a vector. Written
-        // with its own try/catch rather than through the harness's checkThrows, because that helper
-        // catches std::invalid_argument only and the type is the point here -- a bounds error is
-        // not a value error, and the library's set-up contract is about the latter.
+        // Its own try/catch, because checkThrows catches std::invalid_argument only and the
+        // exception type is the point here.
         const Polynomial<double> quadratic({ 1.0, 2.0, 3.0 });
         failed |= check(quadratic.getCoefficient(2) == Complex(3.0, 0.0),
                         "the last coefficient of a 3-coefficient polynomial reads back");
@@ -244,9 +214,7 @@ namespace {
         failed |= check(threwOutOfRange, "and one past the end throws std::out_of_range");
         failed |= check(!threwSomethingElse, "and nothing of another type");
 
-        // Which matters more than it looks, because the trimming rule makes an index that was valid
-        // for the array the caller pasted invalid for the polynomial built from it: { 1, -1, 0 } has
-        // two coefficients, not three.
+        // Trimming makes an index valid for the pasted array invalid for the polynomial.
         const Polynomial<double> trimmed({ 1.0, -1.0, 0.0 });
         failed |= check(trimmed.getSize() == 2,
                         "{ 1, -1, 0 } keeps two coefficients, got " + std::to_string(trimmed.getSize()));
@@ -263,10 +231,8 @@ namespace {
 
     int runMultiplyMatchesConvolve() {
         bool failed{ false };
-        // Twenty fixed-seed complex pairs against numpy.convolve. The product of an m-coefficient
-        // and an n-coefficient polynomial has m + n - 1 coefficients, and no golden product here
-        // ends in a zero, so a size that comes back short means a coefficient was dropped and one
-        // that comes back long means a temporary was not trimmed.
+        // No golden product ends in a zero, so a short size means a dropped coefficient and a
+        // long one an untrimmed temporary.
         double worst{ 0.0 };
         for (std::size_t c = 0; c < goldens::productCaseCount; ++c) {
             const goldens::ProductCase& golden = goldens::productCases[c];
@@ -282,8 +248,6 @@ namespace {
                 const Complex want(golden.product[2 * k], golden.product[2 * k + 1]);
                 worst = std::max(worst, relativeDistance(product.getCoefficient(k), want));
             }
-            // operator* is the same product spelled differently, so it has to give bit for bit the
-            // same answer and not merely a close one.
             const Polynomial<double> viaOperator(first * second);
             for (std::size_t k = 0; k < golden.productCount; ++k) {
                 failed |= check(viaOperator.getCoefficient(k) == product.getCoefficient(k),
@@ -291,9 +255,7 @@ namespace {
                                       + std::to_string(k));
             }
         }
-        // Worst measured relative distance 3.3e-15 on MSVC 14.44 and the same on GCC 11.4: a coefficient
-        // is a sum of up to nine complex products, so a few ulp is the floor, and 1e-13 is far
-        // below the size of a dropped or misplaced term.
+        // Worst measured relative distance 3.3e-15 on MSVC 14.44 and GCC 11.4.
         failed |= checkClose(worst, 0.0, 1e-13,
                              "every product coefficient agrees with numpy.convolve, worst relative distance");
         return failed ? 1 : 0;
@@ -301,10 +263,8 @@ namespace {
 
     int runMultiplyByZeroPolynomial() {
         bool failed{ false };
-        // p * {0}. The previous multiply trimmed its temporary with find_if, which runs off the end
-        // when every coefficient is zero: it returned rend(), whose base() is begin(), so the result
-        // was left with NO coefficients at all -- order SIZE_MAX, and operator<< dereferencing
-        // end() - 1 on an empty vector. The answer is the zero polynomial: one coefficient, order 0.
+        // Guards a defect: trimming with find_if ran off the end when every coefficient was zero
+        // and left the product with none at all.
         const Polynomial<double> zero({ 0.0 });
         const Polynomial<double> cubic({ 1.0, -2.0, 3.0, 4.0 });
 
@@ -317,15 +277,13 @@ namespace {
         failed |= check(multiply(zero, cubic).getSize() == 1, "{0} * p is the same polynomial");
         failed |= check(multiply(zero, zero).getSize() == 1, "and so is {0} * {0}");
 
-        // The value is what says the size is right for the right reason: the zero polynomial is zero
-        // everywhere, and one that had kept a spurious leading coefficient would not be.
         const Complex points[]{ Complex(0.0, 0.0), Complex(2.5, -1.25), Complex(0.0, 3.0) };
         for (const Complex& point : points) {
             failed |= checkClose(std::abs(product.evaluateAt(point)), 0.0, 0.0,
                                  "p * {0} evaluates to zero at " + describe(point));
         }
 
-        // It streams, which is the part that was undefined behaviour rather than a wrong number.
+        // Streaming it was the undefined behaviour: end() - 1 on an empty vector.
         std::ostringstream stream;
         stream << product;
         failed |= check(stream.str() == "[(0,0)]", "and it streams as [(0,0)], got " + stream.str());
@@ -334,14 +292,9 @@ namespace {
 
     int runAddIsCommutative() {
         bool failed{ false };
-        // add fills one vector from two of different lengths, and every other assertion on it in
-        // the tree adds two polynomials of the SAME length -- the one case in which its two loops
-        // are interchangeable, so none of them can see a mistake in either bound. Measured: a
-        // second loop bounded by min(size) rather than by p2's size returns { 2 } for
-        // add({ 1 }, { 1, 2, 3 }) and the whole suite stays green.
-        //
-        // The oracle is the defining identity of addition, (p + q)(z) = p(z) + q(z), taken off the
-        // real axis, together with coefficients written out by hand.
+        // Everything else in the tree adds two polynomials of the SAME length, the one case in
+        // which add's two loops are interchangeable: a second loop bounded by min(size) returns
+        // { 2 } for add({ 1 }, { 1, 2, 3 }) and the whole suite stays green.
         const Polynomial<double> shorter({ 1.0 });
         const Polynomial<double> longer({ 1.0, 2.0, 3.0 });
 
@@ -361,8 +314,7 @@ namespace {
                             "and add commutes at coefficient " + std::to_string(i));
         }
 
-        // Unequal the other way round, and with zeros inside the longer one, so that neither loop
-        // is the one that happens to cover the whole answer.
+        // The other way round, with zeros inside the longer one, so neither loop covers it all.
         const Polynomial<double> twoTerms({ 2.0, -1.0 });
         const Polynomial<double> fourTerms({ 5.0, 0.0, 0.0, 7.0 });
         const Polynomial<double> sum(add<double>(twoTerms, fourTerms));
@@ -382,9 +334,8 @@ namespace {
 
     int runAddToNegation() {
         bool failed{ false };
-        // p + (-p) is the zero polynomial, which is ONE coefficient: this pins add against the
-        // trimming rule as well as against itself, and it is the only assertion in the suite that
-        // reaches add through a result whose length is not either operand's.
+        // The only result in the suite whose length is neither operand's: p + (-p) is ONE
+        // coefficient.
         const Polynomial<double> p({ 1.0, -2.0, 3.0, 4.0 });
         const Polynomial<double> negated(multiply<double>(p, { -1.0 }));
         const Polynomial<double> zero(add<double>(p, negated));
@@ -398,8 +349,6 @@ namespace {
                                  "and it is zero at z = " + describe(z));
         }
 
-        // Adding that zero polynomial back to p leaves p, which is again an addition of two
-        // different lengths -- 1 and 4 -- with the short one on the left.
         const Polynomial<double> unchanged(add<double>(zero, p));
         failed |= check(unchanged.getSize() == p.getSize(),
                         "adding the zero polynomial to p keeps p's four coefficients, got "
@@ -413,8 +362,6 @@ namespace {
 
     int runStreamsEveryCoefficient() {
         bool failed{ false };
-        // One coefficient, two, and complex ones: the separator is the part an index loop gets right
-        // and iterator arithmetic against end() - 1 only gets right while the vector is not empty.
         std::ostringstream one;
         one << Polynomial<double>({ 5.0 });
         failed |= check(one.str() == "[(5,0)]",
@@ -436,10 +383,8 @@ namespace {
 
     int runTrimsTrailingZeros() {
         bool failed{ false };
-        // The degree of a polynomial is the index of its highest NON-ZERO coefficient. The previous
-        // rule looked at the sum of every coefficient instead, and skipped trimming entirely when
-        // that sum was zero, so two polynomials that differ only in a sign disagreed about their
-        // own order: {1, -2, 0} was trimmed to order 1 and {1, -1, 0} stayed at order 2.
+        // The rule this replaced branched on the sum of the coefficients, so {1, -2, 0} trimmed
+        // and {1, -1, 0} did not.
         struct Trim {
             std::vector<double> coefficients;
             std::size_t order;
@@ -463,17 +408,13 @@ namespace {
                                 + " and size " + std::to_string(polynomial.getSize()));
         }
 
-        // Trimming must not change what the polynomial IS, only how many coefficients it is stored
-        // in, so the value at a point has to survive it. p(z) = 1 - z has p(2) = -1 whether or not a
-        // zero z^2 term is written down.
+        // Trimming changes the storage and never the polynomial, so the value survives it.
         const Polynomial<double> trimmed({ 1.0, -1.0, 0.0 });
         failed |= checkClose(trimmed.evaluateAt(Complex(2.0, 0.0)).real(), -1.0, 0.0,
                              "1 - z still evaluates to -1 at z = 2 after the trailing zero is dropped");
         failed |= checkClose(trimmed.evaluateAt(Complex(0.0, 1.0)).imag(), -1.0, 0.0,
                              "and to 1 - i at z = i, imaginary part");
 
-        // The same rule, reached through complex coefficients: an exactly zero complex coefficient
-        // goes, a coefficient with a tiny non-zero imaginary part stays, because it is not zero.
         const Polynomial<double> complexTrim(std::vector<Complex>{ Complex(1.0, 1.0), Complex(0.0, 0.0) });
         failed |= check(complexTrim.getSize() == 1, "a trailing (0, 0) is trimmed");
         const Polynomial<double> keeps(std::vector<Complex>{ Complex(1.0, 0.0), Complex(0.0, 1e-300) });
@@ -483,18 +424,9 @@ namespace {
 
     int runKeepsPastedMatlabCoefficients() {
         bool failed{ false };
-        // The coefficient arrays downstream users paste in from MATLAB, up to the 7 taps of a 6th
-        // order design. Nothing here may be trimmed: every array ends in a non-zero coefficient, so
-        // the polynomial has to keep every tap it was given, and the assertions below are properties
-        // of the design rather than of this library -- a band-stop passes DC and stops its own
-        // centre frequency, a band-pass does the opposite -- so a dropped tap shows up as a filter
-        // that no longer does its job and not merely as a different number.
-        //
-        // The 6th-order band-pass numerator is what the old sum-of-coefficients guard turned on:
-        // {g, 0, -3g, 0, 3g, 0, -g} is antisymmetric and its coefficients cancel, so the guard was
-        // deciding whether to trim on a number that is round-off and nothing else -- measured
-        // 1.1102230246251565e-16, one ulp of the largest term, and it could as easily have been 0.
-        // Under the rule that replaces it the question does not arise: the array ends in -g.
+        // Pasted in from MATLAB, and none of them may be trimmed. The band-pass numerator is what
+        // the old sum-of-coefficients guard turned on: antisymmetric, its coefficients cancelling
+        // to 1.1102230246251565e-16, one ulp of the largest term.
         const std::vector<double> bandPassNumerator{
             0.64178696497079313, 0.0, -1.9253608949123793, 0.0, 1.9253608949123793, 0.0,
             -0.64178696497079313 };
@@ -507,8 +439,7 @@ namespace {
         const std::vector<double> bandStopDenominator{
             1.0, -5.9922745898118759, 14.96421352073793, -19.934093650769078, 14.939748392971325,
             -5.9726969607212164, 0.99510328842056206 };
-        // The three 3-tap arrays the survey quotes verbatim: a 4 Hz high-pass at 50 Hz, an EMG
-        // high-pass at 2 kHz, and a 20 Hz high-pass at 2 kHz.
+        // A 4 Hz high-pass at 50 Hz, an EMG high-pass at 2 kHz, and a 20 Hz high-pass at 2 kHz.
         const std::vector<double> highPassNumerators[]{
             { 0.6998, -1.3995, 0.6998 },
             { 0.87518309243813475, -1.7503661848762695, 0.87518309243813475 },
@@ -527,14 +458,11 @@ namespace {
         failed |= check(bandStopB.getSize() == 7 && bandStopA.getSize() == 7,
                         "and so does a 6th-order band-stop");
 
-        // The sum of the numerator's coefficients IS its value at z = 1, and it is zero to within
-        // one ulp: the number the discarded guard was branching on.
+        // The sum of the numerator's coefficients IS its value at z = 1.
         failed |= checkClose(bandPassB.evaluateAt(Complex(1.0, 0.0)).real(), 0.0, 1e-15,
                              "the band-pass numerator's coefficients sum to zero to within one ulp");
 
-        // H(z) on the unit circle. A band-pass is at unit gain in its passband and stops DC; a
-        // band-stop is at unit gain at DC and stops its centre. Both hold only if every tap is
-        // there, because dropping one changes the order of the filter.
+        // Properties of the pasted design, which hold only if every tap is there.
         const double bandPassCentre{ 2.0 * std::numbers::pi * std::sqrt(20.0 * 450.0) / 1000.0 };
         const Complex atBandPassCentre{ std::polar(1.0, -bandPassCentre) };
         const double bandPassPassbandGain{
@@ -552,15 +480,8 @@ namespace {
         const double bandStopDcGain{
             std::abs(bandStopB.evaluateAt(Complex(1.0, 0.0)) / bandStopA.evaluateAt(Complex(1.0, 0.0))) };
         failed |= checkClose(bandStopDcGain, 1.0, 1e-4, "the band-stop passes DC");
-        // Not zero, and not a reproducible number either. A 48-52 Hz notch at 10240 Hz has poles at
-        // radius 0.9988, and the seven-tap numerator evaluated at the notch centre is an alternating
-        // sum of terms of order 20 that cancels down to 1.7e-15 -- below one ulp of its own largest
-        // term, so what is left is round-off and nothing else. Measured on these same coefficients:
-        // 0.00138 from this Horner evaluation, 0.00287 from numpy.polyval, 0.00399 in 60-digit
-        // arithmetic. The assertion is therefore a band and not a value, and 0.01 is above all
-        // three; the printed number is the one this build got. What the case is really pinning is
-        // that all seven taps are there, because dropping one changes the order of the filter and
-        // moves the notch by far more than this.
+        // A band, not a value: the numerator at the notch centre cancels to round-off. Measured
+        // 0.00138 here, 0.00287 from numpy.polyval and 0.00399 in 60-digit arithmetic.
         failed |= check(bandStopNotchGain < 0.01 && bandStopDcGain > 0.99,
                         "and stops 50 Hz, got " + atFullPrecision(bandStopNotchGain));
 
@@ -570,14 +491,8 @@ namespace {
             const std::string label = "3-tap high-pass " + std::to_string(i);
             failed |= check(numerator.getSize() == 3 && denominator.getSize() == 3,
                             label + ": keeps all 3 taps");
-            // A high-pass has a double zero at z = 1, so its numerator is nearly zero there and its
-            // gain at Nyquist is one. Both are properties of the pasted design.
-            //
-            // "Nearly" is set by how many digits the consumer pasted, not by this library: the
-            // 4-decimal arrays leave a DC gain of 5.4e-4 and 2.6e-2 (-31.6 dB), while the one
-            // pasted at 17 digits lands at exactly 0. Asserting 1e-3 would fail on a design that is
-            // doing exactly what its author asked for, so the bound is 3e-2 and the measured value
-            // is printed.
+            // How nearly a high-pass stops DC is set by how many digits were pasted: measured
+            // 5.4e-4 and 2.6e-2 for the 4-decimal arrays and exactly 0 for the 17-digit one.
             const double dcGain{
                 std::abs(numerator.evaluateAt(Complex(1.0, 0.0)) / denominator.evaluateAt(Complex(1.0, 0.0))) };
             const double nyquistGain{
@@ -592,9 +507,7 @@ namespace {
 
     int runZerosFactory() {
         bool failed{ false };
-        // Polynomial::zeros(degree) replaces the implicit Polynomial(std::size_t). It keeps its
-        // zeros, which no other polynomial in the library does, because it is a fixed-length
-        // accumulator: handing degree + 1 zeros to a constructor would trim them back to one.
+        // zeros(degree) keeps its zeros, where a constructor would trim them back to one.
         const Polynomial<double> constant(Polynomial<double>::zeros(0));
         failed |= check(constant.getSize() == 1 && constant.getOrder() == 0,
                         "zeros(0) is one zero coefficient");
@@ -610,22 +523,17 @@ namespace {
         failed |= checkClose(std::abs(cubic.evaluateAt(Complex(3.0, -2.0))), 0.0, 0.0,
                              "and it is zero everywhere");
 
-        // The trap the named factory closes. p{ 5 } is the constant 5; p(5) used to be six zero
-        // coefficients, and the two spellings differ by two characters.
+        // The trap the named factory closes: p(5) used to be six zero coefficients.
         const Polynomial<double> five({ 5.0 });
         failed |= checkClose(five.evaluateAt(Complex(0.0, 0.0)).real(), 5.0, 0.0,
                              "Polynomial<double>{ 5.0 } is still the constant 5");
         return failed ? 1 : 0;
     }
 
-    // Compile-time half of the rule-of-zero case. A static_assert inside the case body would be
-    // just as good a check, but stating them here as well means the file does not build at all if
-    // one of them stops holding, which is the point of a compile-time assertion.
     static_assert(std::is_nothrow_move_constructible_v<Polynomial<double>>);
     static_assert(std::is_nothrow_move_assignable_v<Polynomial<double>>);
     static_assert(std::is_nothrow_move_constructible_v<Polynomial<float>>);
     static_assert(std::is_nothrow_move_assignable_v<Polynomial<float>>);
-    // Constructible from a coefficient vector, but never implicitly converted from one.
     static_assert(std::is_constructible_v<Polynomial<double>, std::vector<double>>);
     static_assert(!std::is_convertible_v<std::vector<double>, Polynomial<double>>);
     static_assert(std::is_constructible_v<Polynomial<double>, std::vector<Complex>>);
@@ -633,14 +541,12 @@ namespace {
     // The initializer-list constructors stay implicit: the surveyed call sites need them.
     static_assert(std::is_convertible_v<std::initializer_list<double>, Polynomial<double>>);
     static_assert(std::is_convertible_v<std::initializer_list<Complex>, Polynomial<double>>);
-    // And the degree constructor is gone, so a size no longer converts to a polynomial.
     static_assert(!std::is_constructible_v<Polynomial<double>, std::size_t>);
 
     int runFollowsTheRuleOfZero() {
         bool failed{ false };
-        // The hand-written copy constructor and copy assignment suppressed the implicit moves, so
-        // every polynomial returned by value copied its coefficients. What has to survive deleting
-        // them: the moves exist and cannot throw, and copying is still a copy and not a share.
+        // The hand-written copy members suppressed the implicit moves, so every polynomial
+        // returned by value copied its coefficients.
         failed |= check(std::is_nothrow_move_constructible_v<Polynomial<double>>,
                         "Polynomial<double> is nothrow move constructible");
         failed |= check(std::is_nothrow_move_assignable_v<Polynomial<double>>,
@@ -656,9 +562,7 @@ namespace {
         failed |= check(!std::is_constructible_v<Polynomial<double>, std::size_t>,
                         "and a std::size_t does not build one at all");
 
-        // Deep, not shared: divideByScalar on the original must leave the copy where it was. A
-        // defaulted copy of a std::vector member gives this, and so did the hand-written one; the
-        // case is here so that a future "optimisation" to a shared representation fails loudly.
+        // Deep, not shared: a future "optimisation" to a shared representation has to fail here.
         Polynomial<double> original({ 2.0, 4.0, 8.0 });
         const Polynomial<double> copied(original);
         Polynomial<double> assigned({ 1.0 });
@@ -671,8 +575,6 @@ namespace {
         failed |= checkClose(assigned.getCoefficient(2).real(), 8.0, 0.0,
                              "and so did the assigned-to polynomial");
 
-        // A move leaves a polynomial that is still a polynomial, because the coefficients came from
-        // the source rather than being shared with it.
         Polynomial<double> source({ 1.0, 2.0, 3.0 });
         const Polynomial<double> moved(std::move(source));
         failed |= check(moved.getSize() == 3, "a moved-to polynomial has the source's coefficients");

@@ -13,18 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The variable-timestep second-order filter.
-//
-// The oracles are of three kinds, and none of them is this library's own output:
-//
-//   * the Python replicas in tools/goldens/stateSpace.py, which are the two recursions written out
-//     independently from the state equations, asserted sample by sample;
-//   * the analytic properties a second-order Butterworth has to have -- -3.0103 dB at its cutoff,
-//     a damping ratio of 1/sqrt(2), a passband group delay of 0.2251/cutoffHz -- measured on the
-//     real filter by driving it with sines and with an impulse, never read off a formula in the
-//     library;
-//   * identities that hold whatever the design, such as a derivative of the filter's own output
-//     agreeing with the derivative it reports.
+// The oracles are the Python replicas in tools/goldens/stateSpace.py, the analytic properties of a
+// second-order Butterworth measured on the filter, and identities that hold whatever the design.
 
 #include <algorithm>
 #include <cmath>
@@ -76,13 +66,8 @@ namespace {
         double phaseRad{ 0.0 };
     };
 
-    // What the filter does to a sine, measured on the filter itself: drive it, throw the transient
-    // away and fit the tail against sin and cos. The full two-by-two normal equations, not two
-    // separate projections -- the tail is not a whole number of periods, sin and cos are not
-    // orthogonal over it, and dropping the cross term costs three digits.
-    //
-    // 20000 settling samples is at least twenty time constants for every design measured here: the
-    // slowest is 2 Hz at 2 kHz, whose transient is below 1e-15 after 5200 samples.
+    // The full two-by-two normal equations: the tail is not a whole number of periods, and
+    // dropping the cross term costs three digits. 20000 samples is twenty time constants.
     [[nodiscard]] Fit fitResponse(const Ssf::Parameters& parameters, double sampleRateHz, double probeHz,
                                   int cycles) {
         Ssf filter(parameters);
@@ -114,9 +99,7 @@ namespace {
         return 20.0 * std::log10(fitResponse(parameters, sampleRateHz, probeHz, 400).magnitude);
     }
 
-    // The frequency at which the filter is 3.0103 dB down, found by bisection on the measured gain,
-    // which is monotone through the cutoff for every design here. Forty halvings of a range that
-    // starts at the whole spectrum leave an interval of 1e-11 of the sample rate.
+    // Bisection on the measured gain, monotone through the cutoff for every design here.
     [[nodiscard]] double minusThreeDbHz(const Ssf::Parameters& parameters, double sampleRateHz) {
         double low = sampleRateHz * 1e-4;
         double high = sampleRateHz * 0.45;
@@ -130,15 +113,8 @@ namespace {
         return 0.5 * (low + high);
     }
 
-    // The damping ratio of the two discrete poles, recovered from the filter's own impulse response.
-    // Once the impulse has left the input term, a second-order filter satisfies
-    // y[n] = -a1*y[n-1] - a2*y[n-2] exactly, so a least-squares solve over the tail returns (a1, a2)
-    // and the roots of z^2 + a1*z + a2 are the poles. s = log(z)/h maps them back to the plane the
-    // damping ratio is defined in. Nothing here reads a coefficient out of the library.
-    //
-    // Only for cutoffHz/sampleRateHz <= 0.02. The bilinear transform is not the exponential map, so
-    // log(z)/h is the analog pole only in the limit of a small step: at 300 Hz and 1 kHz the same
-    // measurement returns 0.509 for a filter that is designed correctly.
+    // Recovered from the filter's own impulse response rather than a coefficient it holds. Only
+    // for cutoffHz/sampleRateHz <= 0.02: at 300 Hz and 1 kHz it returns 0.509 for a correct filter.
     [[nodiscard]] double dampingRatioFromImpulseResponse(const Ssf::Parameters& parameters,
                                                          double sampleRateHz) {
         Ssf filter(parameters);
@@ -149,9 +125,7 @@ namespace {
             response[n] = filter.filter(sample, static_cast<double>(n) / sampleRateHz);
         }
         double s11{ 0.0 }, s12{ 0.0 }, s22{ 0.0 }, r1{ 0.0 }, r2{ 0.0 };
-        // From n = 4. The scalar recursion is homogeneous only once the input term is zero at n
-        // AND at n-1, and the trapezoid still carries the impulse at n = 2 through the previous raw
-        // sample. Starting one sample early returns 0.443 instead of 0.707.
+        // From n = 4: one sample early, the input term is not yet zero and this returns 0.443.
         for (std::size_t n = 4; n < sampleCount; ++n) {
             const double first = response[n - 1];
             const double second = response[n - 2];
@@ -179,8 +153,6 @@ namespace {
         std::abort();
     }
 
-    // Worst absolute difference between the filter's three outputs and one golden sequence, driving
-    // the filter the way the replica was driven: absolute timestamps, first sample seeds.
     struct WorstDifference {
         double value{ 0.0 };
         double firstDerivative{ 0.0 };
@@ -209,10 +181,7 @@ namespace {
 
     int runLegacyModeReproducesPreOneZero() {
         bool failed{ false };
-        // Tolerance zero. The legacy recursion is +, -, * and / on doubles plus one sqrt, all of
-        // which IEEE-754 specifies exactly, so a replica that performs the same operations in the
-        // same order reproduces it bit for bit. Anything that moves at all is a change to a
-        // recursion whose only purpose is not to change.
+        // Tolerance zero: IEEE-754 specifies every operation in the recursion exactly.
         std::size_t sequencesChecked{ 0 };
         for (const goldens::StateSpaceSequence& sequence : goldens::stateSpaceSequences) {
             if (std::strcmp(sequence.mode, "legacy") != 0)
@@ -240,8 +209,6 @@ namespace {
                                                       .prewarp = true });
             }, "pre-warping", "and by setParameters, which says why");
 
-        // The combination that is refused is the only one: Legacy without pre-warping is the whole
-        // point of the mode, and Corrected with it is the default.
         Ssf legacy(legacyParameters(6.0));
         failed |= check(legacy.getParameters().mode == Ssf::Mode::Legacy,
                         "Mode::Legacy without pre-warping is accepted and stored");
@@ -261,7 +228,6 @@ namespace {
                 Ssf filter(Ssf::Parameters{ .cutoffHz = std::numeric_limits<double>::infinity() });
             }, "cutoffHz=inf", "an infinite cutoff is rejected and named");
 
-        // A rejected set-up leaves the object as it was, rather than half-written.
         Ssf filter(Ssf::Parameters{ .cutoffHz = 8.0 });
         try {
             filter.setParameters(Ssf::Parameters{ .cutoffHz = -1.0 });
@@ -274,14 +240,8 @@ namespace {
 
     int runCorrectedModeMatchesTheReplica() {
         bool failed{ false };
-        // The replica in tools/goldens/stateSpace.py is the same recursion written out from the
-        // state equations in Python, so this compares the library against an independent
-        // implementation rather than against itself. Tolerance zero for the same reason as the
-        // legacy pin: +, -, * and / on doubles, all exactly specified by IEEE-754.
-        //
-        // Both pre-warped and plain sequences, because pre-warping is the shipped default and a
-        // sample-by-sample pin on every mode but the default one would leave the recursion every
-        // consumer runs held only by the aggregate response measurements below.
+        // Both pre-warped and plain, because pre-warping is the shipped default and would
+        // otherwise be held only by the aggregate response measurements below.
         std::size_t sequencesChecked{ 0 };
         for (const goldens::StateSpaceSequence& sequence : goldens::stateSpaceSequences) {
             const bool prewarped = std::strcmp(sequence.mode, "correctedPrewarped") == 0;
@@ -304,14 +264,8 @@ namespace {
 
     int runCutoffIsMinusThreeDbAtF0() {
         bool failed{ false };
-        // Measured on the filter, not derived: a sine at the cutoff, fitted. -3.0103 dB is
-        // 20*log10(1/sqrt(2)), the gain a Butterworth has at its own cutoff by definition, and the
-        // pre-1.0 recursion is 9.59 dB down there.
-        //
-        // Pre-warped, every pair on the grid is at -3.0103 dB. Without pre-warping the bilinear
-        // transform moves the cutoff by O((cutoffHz/fs)^2), so there the -3.0103 dB assertion is
-        // made only where that is smaller than the tolerance; the whole grid, warped and not, is
-        // held to the response the same recursion has in Python.
+        // Unwarped, the bilinear transform moves the cutoff by O((cutoffHz/fs)^2), so -3.0103 dB
+        // is asserted only where that is below the tolerance.
         double worstAgainstGolden{ 0.0 };
         std::size_t pairsChecked{ 0 };
         std::size_t pairsAtMinusThreeDb{ 0 };
@@ -341,9 +295,8 @@ namespace {
 
     int runPolesAreButterworth() {
         bool failed{ false };
-        // A second-order Butterworth is the one whose poles sit at a damping ratio of 1/sqrt(2).
-        // The pre-1.0 recursion has two REAL poles -- it is critically damped, ratio 1.0 -- which is
-        // the same defect stated as a pole position instead of as a gain.
+        // A second-order Butterworth has its poles at a damping ratio of 1/sqrt(2); the pre-1.0
+        // recursion is critically damped, ratio 1.0.
         struct Grid {
             double cutoffHz;
             double sampleRateHz;
@@ -362,11 +315,8 @@ namespace {
 
     int runDcGroupDelayMatchesPublishedValue() {
         bool failed{ false };
-        // 0.2251/cutoffHz is the published passband delay of this filter (van den Bogert et al.
-        // 2013). It is measured here from the phase of a sine twenty times below the cutoff, where
-        // the delay is still within a quarter of a per cent of its value at DC. The pre-1.0
-        // recursion delays by exactly twice as much, so this fails by a factor of two rather than by
-        // a rounding.
+        // 0.2251/cutoffHz is the published passband delay (van den Bogert et al. 2013), measured
+        // from a sine twenty times below the cutoff, where the delay is still within 0.25 % of DC.
         std::size_t pairsChecked{ 0 };
         for (const goldens::StateSpaceResponse& row : goldens::stateSpaceResponses) {
             if (std::strcmp(row.mode, "corrected") != 0 || row.cutoffHz / row.sampleRateHz > 0.05)
@@ -387,10 +337,7 @@ namespace {
 
     int runDerivativesMatchAnalyticResponse() {
         bool failed{ false };
-        // A linear filter turns a sine into a sine, so the steady-state output has a derivative and
-        // a second derivative that follow from the output itself and nothing else. The oracle is a
-        // least-squares fit of the filter's own value, differentiated analytically; what is under
-        // test is the two derivatives the filter reports alongside it.
+        // The oracle is a least-squares fit of the filter's own value, differentiated analytically.
         const double sampleRateHz = 1000.0;
         const double probeHz = 1.0;
         const double omega = 2.0 * std::numbers::pi * probeHz;
@@ -443,18 +390,14 @@ namespace {
         }
         failed |= checkClose(worstValue, 0.0, 1e-9, "the steady-state output is the sine the fit says it is");
         failed |= checkClose(worstFirst, 0.0, 1e-5, "the reported first derivative is its derivative");
-        // 6.6e-6 measured. The backward difference this replaces is 3.1e-3, so the tolerance is two
-        // and a half orders of magnitude below what it would have to pass.
+        // Measured 6.6e-6, against 3.1e-3 for the backward difference this replaces.
         failed |= checkClose(worstSecond, 0.0, 1e-5, "and the reported second derivative is its second");
         return failed ? 1 : 0;
     }
 
     int runDuplicateTimestampIsANoOp() {
         bool failed{ false };
-        // Two samples at the same timestamp is what a stream does when a device repeats a packet or
-        // a clock has less resolution than the sample rate. The step is zero, so there is nothing to
-        // integrate: the state stays where it is, and the acceleration -- which the pre-1.0 code
-        // computed as 0/0 and left NaN for the rest of the recording -- stays finite.
+        // The pre-1.0 code computed the acceleration as 0/0 and left a NaN for the recording.
         Ssf filter(correctedParameters(6.0, false));
         for (std::size_t i = 0; i < 100; ++i)
             filter.filter(std::sin(0.3 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
@@ -476,9 +419,6 @@ namespace {
         failed |= checkClose(filter.getLastRawValue(), value, 0.0,
                              "and the repeat is the raw sample the next step averages against");
 
-        // A different value at the same timestamp still cannot move the state, because no time has
-        // passed, but the acceleration it reports is the one the state equation gives for that
-        // input -- and it is finite, which is the whole of the fix.
         filter.filter(value + 1.0, time);
         failed |= checkClose(filter.getFilteredValue(), beforeValue, 0.0,
                              "a different sample at the same timestamp cannot move the value either");
@@ -486,9 +426,7 @@ namespace {
                              "nor the first derivative");
         failed |= check(std::isfinite(filter.getFilteredSecondDerivative()),
                         "and the second derivative it reports is finite");
-        // It is not a no-op for the stream, though, and the header says so: the repeat becomes the
-        // previous raw input, so the sample after it moves. Measured 1.03e-3 against an otherwise
-        // identical filter, on a signal of amplitude 1.
+        // The repeat becomes the previous raw input, so the sample after it moves by 1.03e-3.
         failed |= checkClose(filter.getLastRawValue(), value + 1.0, 0.0,
                              "but it does become the previous raw input");
         Ssf without(correctedParameters(6.0, false));
@@ -504,10 +442,7 @@ namespace {
 
     int runPrewarpMakesCutoffExact() {
         bool failed{ false };
-        // The measurement the pre-warp exists for: where the filter is actually 3 dB down, found by
-        // driving it with sines. 300 Hz at 1 kHz is the extreme case a real consumer reaches --
-        // cometa_middleware designs a 300 Hz low-pass at 2 kHz -- and unwarped it lands at 240.6 Hz,
-        // a fifth of the way down the spectrum from where it was asked for.
+        // 300 Hz at 1 kHz is the extreme case a consumer reaches; unwarped it lands at 240.6 Hz.
         struct Grid {
             double cutoffHz;
             double sampleRateHz;
@@ -520,8 +455,6 @@ namespace {
                                                  point.sampleRateHz);
             failed |= checkClose(warped, point.cutoffHz, 0.01, "pre-warped, the -3 dB point is at " + where);
 
-            // And the same measurement without it, against the golden for that recursion, so that
-            // this case says what pre-warping is worth rather than only that it is on.
             const goldens::StateSpaceResponse& plain =
                 findResponse("corrected", point.cutoffHz, point.sampleRateHz);
             const double unwarped = minusThreeDbHz(correctedParameters(point.cutoffHz, false),
@@ -534,10 +467,8 @@ namespace {
 
     int runGapLongerThanHalfACutoffPeriodReseeds() {
         bool failed{ false };
-        // The sample loop must not throw, and a gap is a normal event in a real-time stream. Once
-        // cutoffHz*dt reaches 0.5 the pre-warped recursion has no meaning -- the tangent has passed
-        // through pi/2 -- so the filter starts again from that sample, exactly as it does from a
-        // first sample.
+        // Past cutoffHz*dt of 0.5 the pre-warp tangent has passed pi/2 and the recursion has no
+        // meaning, so the filter starts again from that sample rather than throwing.
         Ssf filter(correctedParameters(6.0, true));
         failed |= check(!filter.wasLastSampleSeeded(), "a fresh filter has not seeded anything yet");
         filter.filter(0.0, 0.0);
@@ -558,27 +489,22 @@ namespace {
         failed |= checkClose(afterLongGap, 2.0, 0.0, "a gap of 0.6 cutoff periods returns the input itself");
         failed |= checkClose(filter.getFilteredFirstDerivative(), 0.0, 0.0, "with no first derivative");
         failed |= checkClose(filter.getFilteredSecondDerivative(), 0.0, 0.0, "and no second derivative");
-        // The output of a reseed is the input, and nothing else about the object changes, so this
-        // is the only way a caller can tell that the stream stopped being filtered.
         failed |= check(filter.wasLastSampleSeeded(), "and the reseed is reported");
         failed |= check(filter.isInitialised() && filter.isLastInputFinite(),
                         "where the other two flags say nothing about it");
 
-        // And it is a reseed, not a reset: the stream carries on from there.
         const double next = filter.filter(2.5, 0.25);
         failed |= check(next > 2.0 && next < 2.5, "and the next sample is filtered from the new seed");
         failed |= check(!filter.wasLastSampleSeeded(), "which clears the flag again");
 
-        // With pre-warping off there is no such limit, and the same gap is just a long step.
+        // With pre-warping off there is no such limit.
         Ssf plain(correctedParameters(6.0, false));
         plain.filter(0.0, 0.0);
         const double acrossGap = plain.filter(2.0, 1.0);
         failed |= check(acrossGap != 2.0 && std::isfinite(acrossGap),
                         "without pre-warping a six-second gap is filtered, not reseeded");
 
-        // The other end of the same tangent: a step so small that 2/h overflows. The pre-warp takes
-        // the limit there as it does at h = 0, rather than forming 0 * infinity and putting a NaN
-        // into the state where it would stay for the rest of the stream.
+        // The other end of the same tangent: a step so small that 2/h overflows.
         Ssf tiny(correctedParameters(6.0, true));
         tiny.filter(1.0, 0.0);
         const double afterSubnormalStep = tiny.filter(2.0, 1e-310);
@@ -591,21 +517,17 @@ namespace {
 
     int runResetStateHonoursItsArguments() {
         bool failed{ false };
-        // Before 1.0 this overload ignored all four arguments and reset to rest, so a caller that
-        // restored a state got a filter that started again from its next sample.
+        // Before 1.0 this overload ignored all four arguments and reset to rest.
         Ssf filter(correctedParameters(6.0, true));
         filter.resetState(1.5, 0.25, -0.75, 2.5);
         failed |= checkClose(filter.getFilteredValue(), 0.25, 0.0, "resetState takes the value");
         failed |= checkClose(filter.getFilteredFirstDerivative(), -0.75, 0.0, "and the first derivative");
         failed |= checkClose(filter.getFilteredSecondDerivative(), 2.5, 0.0, "and the second derivative");
 
-        // The next sample is FILTERED against that state rather than seeding over it, which is the
-        // whole reason to restore a state at all. A filter that seeded would return 0.25 exactly.
+        // A filter that seeded over the restored state would return 0.25 exactly.
         const double next = filter.filter(0.25, 1.501);
         failed |= check(next != 0.25, "and the next sample is filtered from it, not seeded over it");
 
-        // Restoring the state a second sequence has already reached puts the two sequences on the
-        // same numbers from there on: the state is the whole of the filter's memory.
         Ssf reference(correctedParameters(6.0, true));
         for (std::size_t i = 0; i < 200; ++i)
             reference.filter(std::sin(0.05 * static_cast<double>(i)), static_cast<double>(i) / 1000.0);
@@ -614,13 +536,8 @@ namespace {
         restored.resetState(199.0 / 1000.0, reference.getFilteredValue(),
                             reference.getFilteredFirstDerivative(),
                             reference.getFilteredSecondDerivative());
-        // The previous RAW sample is not part of the restored state -- resetState has nowhere to
-        // put it -- so the first step after a restore uses the restored value in its place and the
-        // two sequences start 8.4976e-3 apart on a signal of amplitude 1. That difference is a
-        // transient of the filter itself and decays with its poles, whose magnitude is 0.9737 per
-        // sample at 6 Hz and 1 kHz; measured 650 samples later it is 7.7455e-10. Both numbers are
-        // asserted, because the first is the cost of the restore and the second is the proof that
-        // it is a transient.
+        // The previous RAW sample is not part of the restored state, so the two sequences start
+        // 8.4976e-3 apart and are 7.7455e-10 apart 650 samples later.
         double worst{ 0.0 };
         double worstAtTheEnd{ 0.0 };
         for (std::size_t i = 200; i < 900; ++i) {
@@ -634,9 +551,7 @@ namespace {
         failed |= checkClose(worst, 0.0, 0.01, "a restored state rejoins the sequence it came from");
         failed |= checkClose(worstAtTheEnd, 0.0, 1e-8, "and is back on it 650 samples later");
 
-        // A state that is not finite is refused, because it could never be left again: it is not
-        // an input, so holding it the way a non-finite sample is held would only move the NaN into
-        // the state that holding exists to protect.
+        // Refused rather than held: a held NaN would be in the state, and never leave it.
         const double notANumber = std::numeric_limits<double>::quiet_NaN();
         const double infinite = std::numeric_limits<double>::infinity();
         const double bad[][4]{ { notANumber, 1.0, 0.0, 0.0 }, { 0.0, notANumber, 0.0, 0.0 },
@@ -646,8 +561,6 @@ namespace {
             refused.resetState(arguments[0], arguments[1], arguments[2], arguments[3]);
             failed |= checkClose(refused.getFilteredValue(), 0.0, 0.0,
                                  "a state that is not finite goes back to rest, with nothing left in it");
-            // And the filter still works: the next sample seeds it, rather than every later output
-            // being a NaN the filter can never leave.
             failed |= checkClose(refused.filter(1.0, 0.001), 1.0, 0.0, "so the next sample seeds it");
             failed |= check(std::isfinite(refused.filter(1.5, 0.002)), "and the one after it filters");
         }
@@ -656,11 +569,8 @@ namespace {
 
     int runFilterTimeStepIsAPeerOfFilter() {
         bool failed{ false };
-        // Both entry points seed from their first sample and both move the clock, so a stream can
-        // interleave them. The step is 1/1024 s rather than 1 ms so that every timestamp is exact
-        // in a double and the two sequences can be compared at a tolerance of zero: with 1 ms the
-        // difference of two accumulated timestamps is not the same double as the step, and the
-        // sequences agree only to 1e-16.
+        // 1/1024 s so that every timestamp is exact in a double and the two can be compared at a
+        // tolerance of zero; with 1 ms they agree only to 1e-16.
         const double step = 1.0 / 1024.0;
         const Ssf::Parameters parameters = correctedParameters(6.0, true);
 
@@ -671,8 +581,7 @@ namespace {
         double worst{ 0.0 };
         for (std::size_t i = 0; i < 400; ++i) {
             const double sample = std::sin(0.07 * static_cast<double>(i));
-            // The interleaved filter starts with filterTimeStep, so its clock runs one step ahead
-            // of the index; the steps between its samples are the same, so its output must be.
+            // The interleaved filter's clock runs one step ahead, on the same steps.
             const double fromTime = byTime.filter(sample, static_cast<double>(i) * step);
             const double fromStep = (i % 2 == 0) ? interleaved.filterTimeStep(sample, step)
                                                  : interleaved.filter(sample, static_cast<double>(i + 1) * step);
@@ -683,7 +592,6 @@ namespace {
         failed |= checkClose(interleaved.getLastTime(), 400.0 * step, 0.0,
                              "and its clock has been moved once per sample");
 
-        // filterTimeStep seeds on its own: the first sample it is given comes straight back.
         Ssf fresh(parameters);
         const double seeded = fresh.filterTimeStep(0.75, step);
         failed |= checkClose(seeded, 0.75, 0.0, "the first sample through filterTimeStep is its own output");
@@ -694,8 +602,6 @@ namespace {
 
     int runOutOfOrderResetPolicy() {
         bool failed{ false };
-        // The default, and what the pre-1.0 code did: a timestamp that goes backwards means the
-        // stream restarted, so the filter restarts with it.
         Ssf filter(correctedParameters(6.0, true));
         failed |= check(filter.getParameters().outOfOrderTimestamps == Ssf::TimestampPolicy::Reset,
                         "Reset is the default policy");
@@ -707,8 +613,7 @@ namespace {
         failed |= checkClose(filter.getLastTime(), 0.05, 0.0, "and the clock follows the new timestamp");
         failed |= check(filter.wasLastSampleSeeded(), "and the restart is reported");
 
-        // A non-finite timestamp reseeds too, but cannot become the clock: the stream carries on
-        // from the last timestamp that meant anything.
+        // A non-finite timestamp reseeds too, but cannot become the clock.
         Ssf withNan(correctedParameters(6.0, true));
         for (std::size_t i = 0; i < 100; ++i)
             withNan.filter(1.0, static_cast<double>(i) / 1000.0);
@@ -721,8 +626,6 @@ namespace {
 
     int runOutOfOrderIgnorePolicy() {
         bool failed{ false };
-        // Ignore is for a stream that repeats or reorders packets and wants the filter to stay on
-        // the samples it has already accepted.
         Ssf::Parameters parameters = correctedParameters(6.0, true);
         parameters.outOfOrderTimestamps = Ssf::TimestampPolicy::Ignore;
         Ssf filter(parameters);
@@ -745,8 +648,7 @@ namespace {
 
     int runOutOfOrderThrowPolicy() {
         bool failed{ false };
-        // Throw is the only way this sample loop throws, and it is opt-in. The message names both
-        // times, because "out of order" is not actionable without them.
+        // The only way this sample loop throws, and it is opt-in.
         Ssf::Parameters parameters = correctedParameters(6.0, true);
         parameters.outOfOrderTimestamps = Ssf::TimestampPolicy::Throw;
         Ssf filter(parameters);
@@ -770,8 +672,8 @@ namespace {
     int runNonFiniteInputIsHeld() {
         bool failed{ false };
         Ssf filter(correctedParameters(6.0, true));
-        // A first sample that is not finite does not seed: the filter is still waiting for one that
-        // is, rather than holding a NaN for the rest of the recording.
+        // A first sample that is not finite does not seed, so the filter is still waiting for one
+        // that is rather than holding a NaN for the rest of the recording.
         failed |= check(!std::isnan(filter.filter(std::numeric_limits<double>::quiet_NaN(), 0.0)),
                         "a NaN first sample does not become the output");
         failed |= check(!filter.isInitialised(), "and does not seed the filter");
@@ -795,7 +697,7 @@ namespace {
             failed |= checkClose(filter.getLastTime(), time, 0.0, "and the clock alone");
             failed |= check(!filter.isLastInputFinite(), "and is reported");
         }
-        // The stream continues as if the bad samples had never been offered.
+        // The oracle is the same run with the bad samples never offered at all.
         Ssf clean(correctedParameters(6.0, true));
         Ssf interrupted(correctedParameters(6.0, true));
         double worst{ 0.0 };
@@ -812,8 +714,6 @@ namespace {
 
     int runProcessMatchesTheSampleLoop() {
         bool failed{ false };
-        // A block is exactly the loop a caller would have written, and both overloads are in-place
-        // safe, because each sample is read before its output is written.
         std::vector<double> input(500);
         std::vector<double> times(500);
         for (std::size_t i = 0; i < input.size(); ++i) {
@@ -828,7 +728,7 @@ namespace {
 
         Ssf blocks(correctedParameters(6.0, true));
         std::vector<double> got(input.size());
-        // Two blocks, to show that process does not reset between them.
+        // Two blocks, so that a process() that reset between them would show up at the seam.
         blocks.process(std::span<const double>(input).first(200), std::span<const double>(times).first(200),
                        std::span<double>(got).first(200));
         blocks.process(std::span<const double>(input).subspan(200), std::span<const double>(times).subspan(200),
@@ -853,11 +753,8 @@ namespace {
 
     int runNonUniformTimestampsAgreeWithUniform() {
         bool failed{ false };
-        // The reason this class exists: a stream whose samples arrive at irregular times is filtered
-        // without being resampled. Alternating 0.7 ms and 1.3 ms steps land on the same 2 ms grid as
-        // a uniform 1 ms stream, so the two can be compared where they meet. They do not have to
-        // agree exactly -- they are two different discretisations of the same continuous filter --
-        // but the difference is second order in the step, which is what halving the step tests.
+        // Alternating 0.7 ms and 1.3 ms steps land on the same 2 ms grid as a uniform 1 ms stream.
+        // Two discretisations of one continuous filter differ to second order in the step.
         const auto worstDifferenceAtScale = [](double scale) {
             const double cutoffHz = 6.0;
             Ssf uniform(correctedParameters(cutoffHz, true));
@@ -876,7 +773,6 @@ namespace {
                 uniform.filter(signal(firstTime + step), firstTime + step);
                 jittered.filter(signal(firstTime), firstTime);
                 jittered.filter(signal(middleTime), middleTime);
-                // Both filters are now at firstTime + 2*step = secondTime, on the common grid.
                 const double onGrid = std::abs(uniform.filter(signal(secondTime), secondTime)
                                                - jittered.filter(signal(secondTime), secondTime));
                 if (k > 10)
@@ -886,8 +782,7 @@ namespace {
         };
         const double atStep = worstDifferenceAtScale(1.0);
         const double atHalfStep = worstDifferenceAtScale(0.5);
-        // Measured 1.007e-5 on a 1.3 Hz sine of amplitude 1 through a 6 Hz filter at a mean rate
-        // of 1 kHz, against steps that are 30 per cent off nominal in both directions.
+        // Measured 1.007e-5 on a 1.3 Hz sine of amplitude 1 through a 6 Hz filter at 1 kHz.
         failed |= checkClose(atStep, 0.0, 2e-5, "a jittered stream tracks a uniform one at the same mean rate");
         failed |= check(atStep / atHalfStep > 3.0,
                         "and halving the step divides the difference by " + atFullPrecision(atStep / atHalfStep)
@@ -897,8 +792,7 @@ namespace {
 
     int runCutoffChangeMidStreamIsContinuous() {
         bool failed{ false };
-        // Changing the cutoff while the stream runs is supported, and does not reset the state: the
-        // state is a position and a velocity in the units of the signal. So the output cannot jump.
+        // The state is a position and a velocity in the signal's units, so it carries across.
         const double sampleRateHz = 1000.0;
         Ssf filter(correctedParameters(20.0, true));
         double previous{ 0.0 };
@@ -933,11 +827,8 @@ namespace {
 
     int runEpochSizedTimestampsWork() {
         bool failed{ false };
-        // Two surveyed consumers pass rclcpp::Time::seconds(), which is about 1.8e9. A double holds
-        // 2.4e-7 s there, so a 1 ms step is quantised by 0.02 % before the filter ever sees it, and
-        // successive steps of a nominally uniform stream differ from one another. Nothing here can
-        // recover that: the precision is gone in the caller's argument. What this case does is
-        // measure how much is lost and how little it matters.
+        // rclcpp::Time::seconds() is about 1.8e9, where a double holds 2.4e-7 s: a 1 ms step is
+        // quantised by 0.02 % in the caller's argument, before the filter sees it.
         const double epoch = 1800000000.0;
         const double step = 0.001;
         const std::size_t sampleCount = 2000;
@@ -970,19 +861,15 @@ namespace {
         }
         failed |= check(worstAbsolute > 0.0,
                         "the quantised step moves the output, by " + atFullPrecision(worstAbsolute));
-        // 1.45e-6 on a signal of amplitude 1: the quantisation is worth six digits of the output,
-        // not the fifteen a double carries.
+        // Measured 1.45e-6 on a signal of amplitude 1, so 5e-6 leaves margin.
         failed |= checkClose(worstAbsolute, 0.0, 5e-6, "but by less than two parts in a million");
-        // Not zero either, and for a reason that has nothing to do with the epoch: the difference
-        // of two consecutive small timestamps is not the same double as the step they were built
-        // from, so filterTimeStep and a relative clock differ in the last digits.
+        // Not zero: the difference of two timestamps is not the double they were built from.
         failed |= checkClose(worstByStep, 0.0, 1e-13,
                              "while filterTimeStep, the documented answer, is exact to the last digits");
         return failed ? 1 : 0;
     }
 
-// The deprecated entry points are the subject of the case below, so the diagnostic is off for it
-// and turned back on straight afterwards.
+// The deprecated entry points are the subject of the case below, so the diagnostic is off for it.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -995,8 +882,7 @@ namespace {
         bool failed{ false };
 
         // filter(value, time, cutoff) is what every surveyed consumer calls, passing the cutoff on
-        // every sample. It must leave the stored cutoff equal to the one it was given, and the
-        // sequence it produces must be the sequence the two-argument entry point produces.
+        // every sample.
         Ssf perCall(legacyParameters(6.0));
         Ssf stored(legacyParameters(8.0));
         double worst{ 0.0 };
@@ -1013,8 +899,7 @@ namespace {
         failed |= checkThrows([&perCall] { perCall.filter(1.0, 1.0, -3.0); },
                              "cutoffHz=-3", "and rejects a cutoff it cannot use, naming it");
 
-        // pass() is the 1 ms convenience. It resets, so two calls on the same object agree, and it
-        // filters in the object's own mode.
+        // pass() is the 1 ms convenience: it resets, and filters in the object's own mode.
         const std::vector<double> step(300, 1.0);
         Ssf offline(legacyParameters(6.0));
         const std::vector<double> firstPass(offline.pass(step, 6.0));

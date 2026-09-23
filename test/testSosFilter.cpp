@@ -13,14 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The cascade.
-//
-// The oracles are scipy.signal.sosfilt and scipy.signal.sosfilt_zi for every one of the fifteen
-// golden designs, and two identities that hold for any correct implementation and fail loudly for
-// the one this class exists to replace: the step response of a Butterworth low-pass converges to
-// exactly 1 whatever its order, and a filter seeded with its own steady state produces no transient
-// at all on a constant input. The same order-8 and order-10 designs run as one expanded polynomial
-// give 1.24 and 1e141 instead, which is measured in testLegacyBehaviour.
+// The oracles are scipy.signal.sosfilt and sosfilt_zi over the fifteen golden designs, plus two
+// identities: a Butterworth step converges to exactly 1, and a seeded filter shows no transient.
 
 #include <algorithm>
 #include <cmath>
@@ -47,13 +41,7 @@ using namespace rtb::test;
 
 namespace {
 
-    // A golden design is sectionCount rows of six doubles laid out as scipy lays them out:
-    // b0, b1, b2, a0, a1, a2. testTypes.cpp and testBiquad.cpp each have their own reader of the
-    // same layout, on purpose: they differ in what they return and in the sample type, and a shared
-    // header would be one more file for parallel work to collide on. Change the layout and all
-    // three move. The same goes for runTimeDomainCase, which exists here and in testBiquad.cpp with
-    // different signatures -- this one reads a file constant, that one takes its tolerance as an
-    // argument.
+    // Six doubles per section, as scipy lays them out: b0, b1, b2, a0, a1, a2.
     template <std::floating_point T>
     [[nodiscard]] SosParameters<T> parametersFromGolden(const double* sections, std::size_t sectionCount,
                                                         double sampleRateHz) {
@@ -68,9 +56,7 @@ namespace {
         return sos;
     }
 
-    // The golden filtering cases carry no sample rate of their own -- sosfilt does not need one --
-    // so a nominal positive rate is supplied to satisfy the set-up contract. Nothing in a
-    // time-domain comparison depends on its value.
+    // The golden cases carry no rate, and nothing here depends on one: the contract wants it.
     constexpr double nominalSampleRateHz = 1000.0;
 
     template <std::floating_point T>
@@ -78,13 +64,9 @@ namespace {
         return parametersFromGolden<T>(golden.sections, golden.sectionCount, nominalSampleRateHz);
     }
 
-    // Measured worst absolute error against scipy.signal.sosfilt across all fifteen golden cascades:
-    // exactly 0, for all three signals, on MSVC 14.44 and on GCC 11.4. scipy runs the same
-    // transposed recursion section by section and in the same order, so every sample comes out bit
-    // for bit identical. The tolerance is not 0 all the same: a compiler that fuses one of those
-    // multiply-adds will move the last bit without anything being wrong. 1e-12 is where that stops
-    // being round-off and starts being a defect -- the order-10 impulse response peaks at 1.2e-2,
-    // so a single dropped or reordered section would show as 1e-3, nine orders of magnitude above.
+    // Measured worst absolute error against scipy.signal.sosfilt over all fifteen cascades and
+    // all three signals: exactly 0 on MSVC 14.44 and GCC 11.4. Not 0, because a fused
+    // multiply-add moves the last bit, while a dropped section would show as 1e-3.
     constexpr double timeDomainTolerance = 1e-12;
 
     int runTimeDomainCase(const char* what, const double* input, std::size_t length,
@@ -128,10 +110,8 @@ namespace {
 
     int runStepConvergesToUnity() {
         bool failed{ false };
-        // The golden low-pass designs at 6 Hz and 1000 Hz, orders 1 to 10, are the first ten cases.
-        // 5000 samples is five seconds at that rate, and scipy's own sosfilt is within 2.3e-13 of 1
-        // by then for every one of them, so the residual asserted below is the filter settling and
-        // not the window being short.
+        // scipy's own sosfilt is within 2.3e-13 of 1 after 5000 samples, so the 1e-9 below is the
+        // filter settling and not the window being short.
         constexpr std::size_t settleSamples = 5000;
         std::size_t checked{ 0 };
         double worst{ 0.0 };
@@ -151,7 +131,7 @@ namespace {
         }
         std::cout << "\t" << checked << " designs, worst |y - 1| after " << settleSamples << " samples "
                   << atFullPrecision(worst) << std::endl;
-        // The orders this is about: 8 and 10 are where an expanded direct form gives 1.24 and 1e141.
+        // Orders 8 and 10 are where an expanded direct form gives 1.24 and 1e141 instead.
         failed |= check(checked == 10, "orders 1 to 10 were all covered, measured " + std::to_string(checked));
         return failed ? 1 : 0;
     }
@@ -166,9 +146,8 @@ namespace {
             const goldens::SosFilterCase& golden = goldens::sosFilterCases[index];
             SosFilter<double> filter(parametersFromGolden<double>(golden));
 
-            // scipy.signal.sosfilt_zi is the chained steady state for a UNIT input, one row of two
-            // per section. Seeding every section with 1 instead of with the previous section's
-            // settled output would match only the first row.
+            // sosfilt_zi is the CHAINED steady state: seeding every section with 1 instead of the
+            // previous one's settled output matches only the first row.
             filter.resetState(1.0);
             double caseWorst{ 0.0 };
             for (std::size_t k = 0; k < golden.sectionCount; ++k) {
@@ -181,8 +160,6 @@ namespace {
             failed |= checkClose(caseWorst, 0.0, 1e-14,
                                  std::string("resetState(1) reproduces sosfilt_zi for ") + golden.name);
 
-            // And the point of it: no transient at all. The output for a constant input is the same
-            // number from the first sample onwards, whatever the design.
             const double level = 700.0;
             filter.resetState(level);
             const double first = filter.filter(level);
@@ -190,16 +167,12 @@ namespace {
             for (std::size_t i = 1; i < 400; ++i)
                 drift = std::max(drift, std::abs(filter.filter(level) - first));
             worstHold = std::max(worstHold, drift);
-            // Measured worst drift 4.4e-10 N on a level of 700 N, which is 6e-13 of the signal,
-            // across all fifteen cascades on both compilers. 1e-8 is twenty times that. It is not
-            // zero because the seeding solves the fixed point in closed form while the recursion
-            // then walks it, and the two round differently.
+            // Measured worst drift 4.4e-10 N on a level of 700 N, on both compilers.
             failed |= checkClose(drift, 0.0, 1e-8,
                                  std::string("a seeded cascade shows no transient on a constant 700 for ")
                                      + golden.name);
 
-            // For a low-pass the settled value is the input itself, which is the statement a wrong
-            // chaining would break while "no transient" still held.
+            // A wrong chaining can still hold "no transient", but not "settles on the input".
             if (std::strncmp(golden.name, "lowPass", 7) == 0) {
                 ++lowPassChecked;
                 failed |= checkClose(first, level, 1e-8, "and a low-pass settles on the input itself");
@@ -212,9 +185,7 @@ namespace {
         failed |= check(lowPassChecked == 12,
                         "twelve low-pass cascades were covered, measured " + std::to_string(lowPassChecked));
 
-        // The negative half: from rest the first output is nowhere near settled. Without this the
-        // assertions above would pass for a filter that ignored the seed and whose input happened
-        // to be zero.
+        // Without this the assertions above would pass for a filter that ignored the seed.
         SosFilter<double> fromRest(parametersFromGolden<double>(goldens::sosFilterCases[3]));
         const double firstFromRest = fromRest.filter(700.0);
         failed |= check(std::abs(firstFromRest - 700.0) > 100.0,
@@ -224,7 +195,7 @@ namespace {
     }
 
     // The order-4 low-pass at 6 Hz and 1000 Hz: two sections, so a mistake that treats a cascade as
-    // one section shows, and a design narrow enough that the state is far from the output.
+    // one section shows, and narrow enough that the state is far from the output.
     [[nodiscard]] SosParameters<double> twoSectionDesign() {
         return parametersFromGolden<double>(goldens::sosFilterCases[3]);
     }
@@ -244,7 +215,6 @@ namespace {
         const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
         const std::vector<double> reference(sampleBySample(design, input));
 
-        // Three blocks of unequal length, which is what a real acquisition looks like.
         SosFilter<double> filter(design);
         std::vector<double> blockA(input.begin(), input.begin() + 37);
         std::vector<double> blockB(input.begin() + 37, input.begin() + 200);
@@ -269,8 +239,6 @@ namespace {
                         "and are bit-for-bit the one-call answer, so process does not reset, differing samples "
                             + std::to_string(differences));
 
-        // The seam is where a reset would show, and it would show as a big number, not a last-bit
-        // one: sample 37 of a fresh filter is a transient, not a continuation.
         SosFilter<double> restarted(design);
         std::vector<double> restartedOut(blockB.size());
         restarted.process(std::span<const double>(blockB), std::span<double>(restartedOut));
@@ -298,10 +266,8 @@ namespace {
                         "process(in, out) with in and out the same memory matches the sample loop, differing "
                         "samples " + std::to_string(differences));
 
-        // The single-span overload is driven in two unequal blocks and not in one call, so that
-        // the case states BOTH halves of the block contract for it: in-place correctness, and that
-        // it does not reset. Over one call on a freshly constructed filter a reset is a no-op, and
-        // an added resetState() there would leave the whole suite green.
+        // Two unequal blocks rather than one call: over one call on a freshly constructed filter a
+        // reset is a no-op, and an added resetState() would leave the whole suite green.
         SosFilter<double> oneSpan(design);
         std::vector<double> firstBlock(input.begin(), input.begin() + 37);
         std::vector<double> secondBlock(input.begin() + 37, input.end());
@@ -320,7 +286,6 @@ namespace {
                         "and two blocks of it are bit-for-bit the sample loop, so it is in-place safe and "
                         "does not reset, differing samples " + std::to_string(differences));
 
-        // The seam is where a reset would show, and it shows as a transient and not as a last bit.
         SosFilter<double> restarted(design);
         std::vector<double> restartedSecond(input.begin() + 37, input.end());
         restarted.process(std::span<double>(restartedSecond));
@@ -337,8 +302,7 @@ namespace {
 
         SosFilter<double> filter(design);
         const std::vector<double> firstPass(filter.pass(input));
-        // Drive the filter somewhere else entirely, then pass the same data again. Without the
-        // reset the second answer would start from that state and differ for a hundred samples.
+        // Drive the filter somewhere else entirely, then pass the same data again.
         for (std::size_t i = 0; i < 500; ++i)
             filter.filter(700.0);
         const std::vector<double> secondPass(filter.pass(input));
@@ -352,10 +316,8 @@ namespace {
                         "and gives the same answer however the filter was left, differing samples "
                             + std::to_string(differences));
 
-        // The two initial states, on the input where they differ most: a constant 700. 2000 samples
-        // is two seconds at 1000 Hz, which is long enough for the zero-state pass to have settled:
-        // scipy's own order-4 step response is within 4.6e-14 of 1 by then. At 400 samples it is
-        // still 1.18 N low, which is what makes the last assertion here worth making.
+        // 2000 samples is long enough for the zero-state pass to have settled: scipy's own order-4
+        // step response is within 4.6e-14 of 1 by then, while at 400 samples it is still 1.18 N low.
         const std::vector<double> constant(makeConstant<double>(2000, 700.0));
         const std::vector<double> fromZero(filter.pass(constant, InitialState::Zero));
         const std::vector<double> fromSteady(filter.pass(constant, InitialState::SteadyState));
@@ -382,8 +344,7 @@ namespace {
         const double infinity = std::numeric_limits<double>::infinity();
         const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
 
-        // The oracle is the same filter reset to rest. A seed that cannot be used has to leave the
-        // filter where resetState() would have left it -- not merely somewhere finite.
+        // An unusable seed has to leave the filter exactly where resetState() would have.
         const std::vector<double> fromRest(sampleBySample(design, input));
 
         const double seeds[]{ notANumber, infinity, -infinity };
@@ -410,8 +371,7 @@ namespace {
                             "samples " + std::to_string(differences));
         }
 
-        // The offline path, which is where a first-sample dropout actually arrives: SteadyState is
-        // the option a caller picks precisely because the first sample is trusted.
+        // SteadyState is the option a caller picks because the first sample is trusted.
         std::vector<double> dropout(makeConstant<double>(50, 700.0));
         dropout.front() = notANumber;
         SosFilter<double> offline(design);
@@ -440,8 +400,7 @@ namespace {
                         "and the whole pass is bit-for-bit the zero-state one, differing samples "
                             + std::to_string(passDifferences));
 
-        // Without this every assertion above would also hold for a resetState(T) that had stopped
-        // seeding altogether: a FINITE first sample still seeds, and the pass is settled at once.
+        // Otherwise every assertion above would hold for a resetState(T) that stopped seeding.
         const std::vector<double> clean(makeConstant<double>(50, 700.0));
         SosFilter<double> seeded(design);
         const std::vector<double> settled(seeded.pass(clean, InitialState::SteadyState));
@@ -488,8 +447,7 @@ namespace {
         const double notANumber = std::numeric_limits<double>::quiet_NaN();
         const double infinity = std::numeric_limits<double>::infinity();
 
-        // Each of the five coefficients in turn, in the SECOND section, so that the message has an
-        // index to get wrong.
+        // The SECOND section, so that the message has an index to get wrong.
         const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
         for (std::size_t i = 0; i < 5; ++i) {
             SosParameters<double> design(twoSectionDesign());
@@ -511,22 +469,17 @@ namespace {
 
     int runRejectsUnstableSection() {
         bool failed{ false };
-        // On the boundary: a2 = 1 puts both poles exactly on the unit circle, which never decays.
+        // a2 = 1 puts both poles exactly on the unit circle, which never decays.
         SosParameters<double> onTheCircle(twoSectionDesign());
         onTheCircle.sections[1].a1 = 0.0;
         onTheCircle.sections[1].a2 = 1.0;
         failed |= checkThrows([&] { SosFilter<double> filter(onTheCircle); }, "section 1 is unstable",
                               "a section with its poles on the unit circle is rejected");
-        // The whole tail of the message, not just "a2=1": that substring also matches a2=1.5, and
-        // it matches a message that had stopped naming a1 at all or that named the wrong
-        // coefficient there. Pinning "got ", a1, the separator and a2 keeps the assertion about the
-        // message this code actually writes.
+        // The whole tail: "a2=1" also matches a2=1.5, and a message that stopped naming a1.
         failed |= checkThrows([&] { SosFilter<double> filter(onTheCircle); }, "got a1=0, a2=1",
                               "and the message names a1 and a2");
 
-        // Outside it, on the other boundary: |a1| > 1 + a2.
-        // -1.5 and 0.25 are exact in binary, so the message quotes them back unchanged and the
-        // phrase below is not a hostage to the seventeenth digit of a decimal literal.
+        // -1.5 and 0.25 are exact in binary, so the message quotes them back unchanged.
         SosParameters<double> outside(twoSectionDesign());
         outside.sections[0].a1 = -1.5;
         outside.sections[0].a2 = 0.25;
@@ -535,7 +488,6 @@ namespace {
         failed |= checkThrows([&] { SosFilter<double> filter(outside); }, "got a1=-1.5, a2=0.25",
                               "and the message names a1 and a2");
 
-        // And the design it came from is accepted, so the rejection is about the perturbation.
         SosFilter<double> accepted(twoSectionDesign());
         failed |= check(accepted.getSectionCount() == 2, "while the unperturbed design is accepted");
         return failed ? 1 : 0;
@@ -547,9 +499,8 @@ namespace {
         const std::vector<double> input(fromGolden<double>(goldens::noiseInput, goldens::noiseLength));
         constexpr std::size_t badIndex = 100;
 
-        // The oracle: the same signal with that one sample REMOVED. The contract says the state is
-        // untouched, so every sample after the bad one must be exactly what it would have been had
-        // the bad sample never been offered -- not merely close to it.
+        // The oracle is the same signal with that one sample REMOVED, so every later sample is
+        // exactly what it would have been and not merely close.
         std::vector<double> skipped(input);
         skipped.erase(skipped.begin() + badIndex);
         const std::vector<double> reference(sampleBySample(design, skipped));
@@ -593,17 +544,13 @@ namespace {
                                 + std::to_string(differences));
         }
 
-        // The negative control that says the hold is doing something: a filter that let the NaN in
-        // would produce NaN for ever after, and this is what that looks like at the atom, which
-        // deliberately does not check.
+        // The negative control: Biquad deliberately does not check, so one NaN poisons it for ever.
         Biquad<double> unguarded(design.sections[0]);
         unguarded.filter(std::numeric_limits<double>::quiet_NaN());
         failed |= check(!std::isfinite(unguarded.filter(1.0)),
                         "while the raw Biquad, which does not check, is poisoned for ever by one NaN");
 
-        // The same hold through the block API, and what the flag means afterwards. It is the last
-        // sample's verdict and not the block's, which is worth an assertion because the opposite
-        // reading is the natural one and nothing else in the suite would catch it.
+        // After a block the flag is the last sample's verdict and not the block's.
         std::vector<double> block(input.begin(), input.begin() + 200);
         block[80] = std::numeric_limits<double>::quiet_NaN();
         block[81] = std::numeric_limits<double>::infinity();
@@ -632,8 +579,6 @@ namespace {
         failed |= checkClose(endsBadlyOut.back(), endsBadlyOut[endsBadlyOut.size() - 2], 0.0,
                              "and that block's last output is the previous one held, exactly");
 
-        // A non-finite first sample, before there is any output to hold, gives the initial held
-        // value: zero from rest, and the seeded level after resetState(steadyValue).
         SosFilter<double> fresh(design);
         failed |= checkClose(fresh.filter(std::numeric_limits<double>::quiet_NaN()), 0.0, 0.0,
                              "a NaN before any valid sample yields 0 from a zero state");
@@ -650,10 +595,8 @@ namespace {
         double worstRelative{ 0.0 };
         std::string worstName;
 
-        // The double side of this comparison is scipy's own sosfilt output and not a
-        // SosFilter<double> run here: SosFilter<double> reproduces that golden bit for bit, so
-        // running it as the reference would compare two of this library's own paths and assert
-        // nothing about either. Against the golden the case is a statement about the float cascade.
+        // The reference is scipy's own output: SosFilter<double> reproduces the golden bit for
+        // bit, so it would compare two of this library's paths and assert nothing.
         for (std::size_t index = 0; index < goldens::sosFilterCaseCount; ++index) {
             const goldens::SosFilterCase& golden = goldens::sosFilterCases[index];
             SosFilter<float> narrow(parametersFromGolden<float>(golden));
@@ -669,30 +612,21 @@ namespace {
                 worstRelative = relative;
                 worstName = golden.name;
             }
-            // Measured worst 3.5e-5 of the peak output, on the order-4 low-pass at 6 Hz and
-            // 1000 Hz; 1e-3 is twenty-nine times that. float carries about 6e-8 of relative
-            // resolution and a narrow design's transposed state runs far above its own output, so
-            // what this bounds is amplified round-off and not a different answer.
+            // Measured worst 3.5e-5 of the peak output, on the order-4 low-pass at 6 Hz, 1 kHz.
             failed |= checkClose(relative, 0.0, 1e-3,
                                  std::string("float tracks scipy's double output for ") + golden.name
                                      + ", worst difference as a fraction of the peak output");
         }
         std::cout << "\tworst float-to-scipy difference " << atFullPrecision(worstRelative)
                   << " of the peak output (" << worstName << ")" << std::endl;
-        // The other direction, and what says the float cascade was really the thing under test: the
-        // worst difference has to be AT LEAST the size float round-off makes it. Measured 3.5e-5 of
-        // the peak here; the same case with SosFilter<double> in place of SosFilter<float>, still
-        // fed the float-narrowed samples, gives 9.8e-8, because then the only error left is the
-        // input quantisation. 1e-6 sits between the two, thirty-five times below what float does
-        // and ten times above what double does, and float's mantissa cannot grow.
+        // Says the run really was in float: 3.5e-5 of the peak here, against 9.8e-8 for
+        // SosFilter<double> fed the same float-narrowed samples.
         failed |= check(worstRelative > 1e-6,
                         "and the run really is in float, worst difference from the golden "
                             + atFullPrecision(worstRelative) + " of the peak output");
 
-        // The DC gain is the statement that says whether a float design is usable at all. Measured
-        // 1.1e-4 from 1 for this order-10 cascade, and 5.5e-4 for the order-8 design at 2000 Hz,
-        // which is the worst of the golden low-pass cascades. 1e-3 is where a float cascade stops
-        // being a filter.
+        // Measured 1.1e-4 from 1 here and 5.5e-4 for the worst golden cascade; 1e-3 is where a
+        // float cascade stops being a filter.
         SosFilter<float> narrow(parametersFromGolden<float>(goldens::sosFilterCases[9]));
         float last{ 0.0f };
         for (std::size_t i = 0; i < 5000; ++i)
@@ -707,9 +641,8 @@ namespace {
         std::size_t matched{ 0 };
         for (std::size_t d = 0; d < goldens::secondOrderDesignCount; ++d) {
             const goldens::SecondOrderDesign& expanded = goldens::secondOrderDesigns[d];
-            // Find the same design as second-order sections. scipy's sos for an order-2 low-pass is
-            // one section whose six numbers are bit-identical to its expanded (b, a), so expanding
-            // the cascade back has to reproduce them exactly -- there is nothing to round.
+            // Tolerance zero below: scipy's sos for an order-2 low-pass is bit-identical to its
+            // expanded (b, a), so there is nothing to round.
             for (std::size_t i = 0; i < goldens::sosDesignCount; ++i) {
                 const goldens::SosDesign& design = goldens::sosDesigns[i];
                 if (std::strcmp(design.response, "lowPass") != 0 || design.order != 2
@@ -723,10 +656,8 @@ namespace {
                 failed |= check(sizesAreRight,
                                 std::string("the expanded form of ") + design.name
                                     + " has three coefficients each side");
-                // The loop is guarded by the size it depends on: getNumeratorCoefficient throws
-                // std::out_of_range, and a regression that shortened the numerator would end the
-                // case on an uncaught exception after a single FAIL line instead of printing the
-                // rest of its assertions.
+                // Guarded by the size it depends on, or a shortened numerator ends the case on an
+                // uncaught exception after one FAIL line.
                 for (std::size_t k = 0; sizesAreRight && k < 3; ++k) {
                     failed |= checkClose(tf.getNumeratorCoefficient(k).real(), expanded.numerator[k], 0.0,
                                          "numerator coefficient " + std::to_string(k)
@@ -746,24 +677,16 @@ namespace {
                         "all eight second-order designs were found in the section goldens, measured "
                             + std::to_string(matched));
 
-        // A two-section cascade expands to a fourth-order polynomial: the sizes are the statement
-        // that the sections were multiplied and not merely the last one returned.
+        // The sizes are what says the sections were multiplied and not merely the last returned.
         const SosFilter<double> cascade(twoSectionDesign());
         const TransferFunction<double> expandedCascade(cascade.toTransferFunction());
         failed |= check(expandedCascade.getNumeratorSize() == 5 && expandedCascade.getDenominatorSize() == 5,
                         "a two-section cascade expands to five coefficients each side");
-        // And at order 4 the expansion is still the same filter, which is the point of saying that
-        // it stops being one at order 8: the gain at the cutoff has to agree with the cascade's own
-        // product of section responses. getGainAt returns decibels, so this compares -3.0103 dB
-        // against -3.0103 dB.
+        // getGainAt returns decibels, so this compares -3.0103 dB against -3.0103 dB.
         const double radiansPerSample = 2.0 * std::numbers::pi * 6.0 / 1000.0;
         const double fromCascade =
             20.0 * std::log10(std::abs(cascade.getResponseAt(radiansPerSample)));
-        // Measured 2.3e-9 dB apart at order 4 -- already, at the order where the expansion is still
-        // usable. That gap is the expansion losing digits, and it is why toTransferFunction is
-        // documented as an analysis tool: the same operation at order 8 moves the DC gain by 24 per
-        // cent. 1e-7 dB is a hundred times the measured gap and still a thousandth of the smallest
-        // difference anybody designs for.
+        // Measured 2.3e-9 dB apart at order 4 already, as the expansion loses digits.
         failed |= checkClose(expandedCascade.getGainAt(radiansPerSample), fromCascade, 1e-7,
                              "and has the same gain at the cutoff as the cascade it came from");
         failed |= checkClose(fromCascade, -3.0102999566398120, 1e-6,
@@ -789,7 +712,7 @@ namespace {
         failed |= check(afterBadSample.str().find("lastInputFinite=false") != std::string::npos,
                         "which turns false after a NaN");
 
-        // float has its own specialisation of operator<<, and nothing else here instantiates it.
+        // float has its own instantiation of operator<<, and nothing else here compiles it.
         SosFilter<float> narrow(parametersFromGolden<float>(goldens::sosFilterCases[3]));
         std::ostringstream floatStream;
         floatStream << narrow;

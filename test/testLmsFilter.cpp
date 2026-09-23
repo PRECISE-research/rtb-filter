@@ -13,18 +13,8 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The transversal LMS / NLMS noise canceller.
-//
-// The oracle for the two identification cases is SYSTEM IDENTIFICATION, not a residual: the golden
-// pair is d = h * u for a committed 4-tap h and a fixed-seed reference, so a converged canceller
-// has to produce h itself, tap by tap. A small residual is easy to reach by accident -- a filter
-// that simply learned to predict d from u a sample at a time would also have one -- and recovering
-// the taps is not.
-//
-// Everything else is an identity that holds for any correct implementation and needs no golden:
-// the running power against the exact sum over the same window, a leaked solution against the
-// unleaked one, a warm start against a run that reached the same weights, and the LMS step bound,
-// which the goldens carry as 1/(taps * mean square) for this reference.
+// The oracle for the identification cases is the golden pair d = h * u for a committed 4-tap h, so
+// a converged canceller has to produce h tap by tap. Everything else is an identity.
 
 #include <algorithm>
 #include <cmath>
@@ -49,10 +39,6 @@ using namespace rtb::test;
 
 namespace {
 
-    // The contract's compile-time half. These are the assertions the sample loop cannot make at
-    // run time, and they belong here rather than in testRealTimeSafety so that adding this suite
-    // touches no file anybody else is editing. They can fail: dropping a noexcept or letting a
-    // member throw fails the build of this file.
     static_assert(noexcept(std::declval<LmsFilter<double>&>().filter(0.0, 0.0)));
     static_assert(noexcept(std::declval<LmsFilter<float>&>().filter(0.0f, 0.0f)));
     static_assert(noexcept(std::declval<LmsFilter<double>&>().resetState()));
@@ -63,13 +49,11 @@ namespace {
     static_assert(noexcept(std::declval<LmsFilter<double>&>().isLastInputFinite()));
     static_assert(noexcept(std::declval<LmsFilter<double>&>().process(
         std::span<const double>{}, std::span<const double>{}, std::span<double>{})));
-    // Set-up is allowed to throw and must not be marked otherwise, or a bad step size would
-    // terminate instead of being reportable.
+    // Set-up must NOT be noexcept, or a bad step size would terminate instead of being reportable.
     static_assert(!noexcept(std::declval<LmsFilter<double>&>().setParameters(
         LmsFilter<double>::Parameters{})));
     static_assert(!noexcept(std::declval<LmsFilter<double>&>().setWeights(std::span<const double>{})));
 
-    // The golden system, reference and desired signal, in the sample type under test.
     template <std::floating_point T>
     [[nodiscard]] std::vector<T> goldenSystem() {
         return fromGolden<T>(goldens::firSystem, goldens::firTapCount);
@@ -85,8 +69,7 @@ namespace {
         return fromGolden<T>(goldens::firDesired, goldens::referenceLength);
     }
 
-    // Runs the golden pair through a canceller and returns the worst tap error against the golden
-    // system. Every identification case is this, with different parameters.
+    // The worst tap error against the golden system after running the golden pair through.
     template <std::floating_point T>
     [[nodiscard]] double worstTapErrorAfterRun(const typename LmsFilter<T>::Parameters& parameters,
                                                std::size_t passes) {
@@ -105,11 +88,8 @@ namespace {
         return worst;
     }
 
-    // NLMS recovers the golden FIR exactly. Measured worst tap error on one pass of the 1024-sample
-    // reference: 0 on MSVC 14.44 and on GCC 11.4, against numpy's 0 for the same recursion. The
-    // tolerance is 1e-12 and not 0 because a compiler that contracts one of the multiply-adds moves
-    // the last bits, and because the same run in float is a separate case below. A canceller that
-    // had learned nothing would sit at 2.885, the largest tap, twelve orders above the tolerance.
+    // Measured worst tap error on one pass: 0 on MSVC 14.44 and GCC 11.4, against numpy's 0.
+    // 1e-12 rather than 0 because a contracted multiply-add moves the last bits.
     int runNlmsIdentifiesAnFirSystem() {
         bool failed{ false };
         LmsFilter<double>::Parameters parameters;
@@ -119,16 +99,15 @@ namespace {
         failed |= checkClose(worstTapErrorAfterRun<double>(parameters, 1), 0.0, 1e-12,
                              "NLMS at mu=0.5 recovers every tap of the golden FIR");
 
-        // A second step size, so that the case is about the rule and not about one lucky number.
+        // A second step size, so that the case is about the rule and not one lucky number.
         parameters.stepSize = 1.0;
         failed |= checkClose(worstTapErrorAfterRun<double>(parameters, 1), 0.0, 1e-12,
                              "and so does NLMS at mu=1.0");
         return failed ? 1 : 0;
     }
 
-    // Unnormalised LMS, well below its bound of 0.2554 for this reference. Measured worst tap error
-    // after one pass: 1.1e-16 at mu=0.05 and 7.2e-16 at mu=0.2, matching numpy to the last bit.
-    // The tolerance is the design's 1e-9, which is still eight orders below the smallest tap.
+    // Measured worst tap error after one pass: 1.1e-16 at mu=0.05 and 7.2e-16 at mu=0.2; 1e-9 is
+    // still eight orders below the smallest tap.
     int runLmsIdentifiesAnFirSystem() {
         bool failed{ false };
         LmsFilter<double>::Parameters parameters;
@@ -138,8 +117,7 @@ namespace {
         failed |= checkClose(worstTapErrorAfterRun<double>(parameters, 1), 0.0, 1e-9,
                              "LMS at mu=0.05 recovers every tap of the golden FIR");
 
-        // 0.2 is 78 per cent of the bound: still convergent, and the case says so rather than
-        // leaving the bound untested from below.
+        // 0.2 is 78 per cent of the bound, so the bound is not left untested from below.
         parameters.stepSize = 0.2;
         failed |= check(parameters.stepSize < goldens::lmsStepBound,
                         "mu=0.2 is below the golden bound 1/(taps * mean square)");
@@ -148,15 +126,8 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // The bound is 1/(taps * E[u^2]) = 0.2554 for this reference, and the golden carries it. Below
-    // it the weights stay put for as long as the run lasts; above it they grow geometrically and
-    // reach infinity and then NaN. Ten passes of the 1024-sample reference are needed for that at
-    // mu=0.3: after one pass the weights are only at 2e32, which is large but finite, and a case
-    // that stopped there would be asserting "big" rather than "diverged".
-    //
-    // The run is bounded -- 10240 calls, no loop that waits for a condition -- so a class that
-    // failed to diverge would fail this case rather than hang it, and the arithmetic that produces
-    // the infinity is ordinary IEEE overflow, so nothing here throws or traps.
+    // Ten passes to reach infinity at mu=0.3: after one the weights are only at 2e32, which would
+    // be asserting "big". The run is bounded, so failing to diverge fails rather than hangs.
     int runLmsDivergesAboveTheStepBound() {
         bool failed{ false };
         failed |= checkClose(goldens::lmsStepBound, 0.25536005982462917, 1e-15,
@@ -212,15 +183,11 @@ namespace {
         parameters.stepSize = 2.0;
         failed |= checkThrows([parameters] { LmsFilter<double> f(parameters); }, "stepSize=2",
                               "and the open upper bound");
-        // 3.5 and not 2.5, so that no phrase asserted here is a prefix of another: "stepSize=2"
-        // would be found in a message that named 2.5, and the case would pass on an implementation
-        // that reported the wrong one of the two.
+        // 3.5 and not 2.5: "stepSize=2" would be found in a message that named 2.5.
         parameters.stepSize = 3.5;
         failed |= checkThrows([parameters] { LmsFilter<double> f(parameters); }, "stepSize=3.5",
                               "and anything above it");
-        // The bound belongs to the rule, so 2.5 is only a sign check away from legal under the
-        // unnormalised rule. Asserting that it is ACCEPTED there is what stops the range check from
-        // being written once for both.
+        // The upper bound belongs to the normalised rule alone.
         parameters.stepSize = 2.5;
         parameters.normalisation = LmsFilter<double>::Normalisation::None;
         LmsFilter<double> unnormalised(parameters);
@@ -239,10 +206,7 @@ namespace {
         failed |= checkThrows([parameters] { LmsFilter<double> f(parameters); }, "taps=0",
                               "a canceller with no taps is rejected");
 
-        // The other end of the same parameter. Without a check of its own this is std::length_error
-        // out of std::vector, which is not the contract and names nothing; the ceiling is the
-        // buffers' own max_size, so the message is checked against that rather than against a
-        // constant that would be wrong on a 32-bit build.
+        // Without its own check this is std::length_error out of std::vector, which names nothing.
         parameters.taps = std::numeric_limits<std::size_t>::max();
         failed |= checkThrows([parameters] { LmsFilter<double> f(parameters); },
                               "got taps=" + std::to_string(std::numeric_limits<std::size_t>::max()),
@@ -265,9 +229,7 @@ namespace {
         failed |= checkThrows([parameters] { LmsFilter<double> f(parameters); }, "leakage=4",
                               "and a leakage that would flip the sign of the weight decay");
 
-        // setParameters is the only way in, so a rejected set of parameters must leave the object
-        // describing the one it had. Otherwise a caught exception hands back a filter whose buffers
-        // and parameters disagree.
+        // Otherwise a caught exception hands back a filter whose buffers and parameters disagree.
         LmsFilter<double> canceller;
         const std::size_t before = canceller.getParameters().taps;
         LmsFilter<double>::Parameters bad;
@@ -276,8 +238,6 @@ namespace {
         try {
             canceller.setParameters(bad);
         } catch (const std::invalid_argument&) {
-            // Caught rather than left to checkThrows because the assertion is about the object
-            // afterwards, and checkThrows cannot hand that back.
             refused = true;
         }
         failed |= check(refused, "setParameters refuses the bad design");
@@ -286,10 +246,8 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // Leakage subtracts a multiple of the weight vector from every update, so the fixed point moves
-    // from the exact solution towards zero, and further for a larger leakage. That is a property of
-    // the rule and needs no golden: the unleaked run recovers the golden FIR, whose norm is known,
-    // and every leaked run has to sit strictly below it and below the one before.
+    // Leakage subtracts a multiple of the weights from every update, so the fixed point moves
+    // towards zero, and further for a larger leakage.
     int runLeakageShrinksTheWeights() {
         bool failed{ false };
         LmsFilter<double>::Parameters parameters;
@@ -315,8 +273,7 @@ namespace {
             previousNorm = norm;
         }
 
-        // The unleaked run is the reference point, and it is the golden system's own norm: without
-        // it the monotone chain above would also pass for a filter that learned nothing at all.
+        // Without this the monotone chain above would also pass for a filter that learned nothing.
         parameters.leakage = 0.0;
         LmsFilter<double> unleaked(parameters);
         for (std::size_t i = 0; i < reference.size(); ++i)
@@ -332,16 +289,10 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // regularisation is the eps in mu/(eps + ||u||^2), and it does two separate jobs. The reference
-    // here is scaled down by 1e-3 so that ||u||^2 is about 1.03e-5 and eps is in the same range as
-    // the power rather than seven orders below it, which is where the default 1e-6 sits on the
-    // unscaled golden pair and why the rest of the suite cannot see it at all.
-    //
-    // Measured after 200 samples at mu=1.0 on that scaled pair: ||w|| is the golden system's own
-    // norm 3.2751342549439095 for eps of 0, 1e-9 and 1e-6, and 2.917 / 0.0744 / 7.52e-4 / 7.52e-6
-    // for 1e-4, 1e-2, 1 and 100. Far above the power the step is mu*||u||^2/eps, so the weights a
-    // fixed number of samples in are proportional to 1/eps -- the factor of 100 between the last
-    // two, asserted below, is that law and not a recorded number.
+    // regularisation is the eps in mu/(eps + ||u||^2), and the reference is scaled by 1e-3 so that
+    // ||u||^2 is about 1.03e-5 and eps is in the same range. Measured ||w|| after 200 samples at
+    // mu=1.0: the golden norm 3.2751342549439095 for eps of 0, 1e-9 and 1e-6, then 2.917, 0.0744,
+    // 7.52e-4 and 7.52e-6 for 1e-4, 1e-2, 1 and 100.
     int runRegularisationFloorsTheNlmsStep() {
         bool failed{ false };
         LmsFilter<double>::Parameters parameters;
@@ -366,15 +317,12 @@ namespace {
             systemNorm += goldens::firSystem[k] * goldens::firSystem[k];
         systemNorm = std::sqrt(systemNorm);
 
-        // Below the reference power, eps is invisible: the solution is still the golden system.
-        // Scaling both signals by the same factor leaves the system identical, which is why the
-        // expected value is the golden norm and not a number this suite measured.
+        // Scaling both signals by the same factor leaves the system identical.
         for (const double small : { 0.0, 1e-9, 1e-6 }) {
             failed |= checkCloseRel(normAfter(small), systemNorm, 1e-12,
                                     "eps well below ||u||^2 leaves the golden solution alone");
         }
 
-        // From there up it throttles, strictly and monotonically.
         double previous = normAfter(1e-6);
         for (const double eps : { 1e-4, 1e-2, 1.0, 100.0 }) {
             const double norm = normAfter(eps);
@@ -383,16 +331,11 @@ namespace {
             failed |= check(norm < previous, "a larger eps gives a strictly smaller ||w||");
             previous = norm;
         }
-        // Far above the power the step is mu*||u||^2/eps, so a hundredfold eps is a hundredfold
-        // smaller weight vector at a fixed sample count. That is the law the parameter obeys, and
-        // a denominator that ignored eps could not produce it.
+        // Far above the power the step is mu*||u||^2/eps: a law, not a recorded number.
         failed |= checkCloseRel(normAfter(1.0) / normAfter(100.0), 100.0, 1e-3,
                                 "and a hundredfold eps is a hundredfold smaller step");
 
-        // The other job: eps is what stops a silent reference from dividing by zero. With eps = 0
-        // and a reference of zeros there is no step to take, and the guard in the update has to
-        // refuse it rather than compute stepSize/0 -- which would put an infinity in every weight
-        // and a NaN in the next estimate.
+        // eps's other job: with eps = 0 a silent reference would be a division by zero.
         LmsFilter<double>::Parameters silent = parameters;
         silent.regularisation = 0.0;
         LmsFilter<double> canceller(silent);
@@ -410,20 +353,9 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // The application the class exists for: a measurement that carries a signal plus interference
-    // that a reference channel can predict. The signal is a 3 Hz sine at 1 kHz, the interference is
-    // the golden FIR driven by the golden reference, and the assertion is against the SIGNAL, which
-    // is known exactly -- not against a residual the canceller reports about itself.
-    //
-    // The reference is 1024 samples and is cycled 8 times. Cycling is honest here because the
-    // canceller has no memory beyond its 4 taps and the reference's statistics do not change; the
-    // interference is recomputed by convolving the cycled reference, so the three samples at each
-    // wrap are the ones the system really produces and not the golden desired signal restarted.
-    //
-    // Measured residual RMS over the last 1024 samples at mu=0.005: 0.0576, against an interference
-    // RMS of 3.22 -- 35 dB of cancellation. The threshold is 0.10, which is 1.7 times the measured
-    // value and 32 times below the interference, so gradient noise moving between compilers does
-    // not fail it and a canceller that stopped adapting could not pass it.
+    // Against the SIGNAL, a 3 Hz sine known exactly, not a residual the canceller reports about
+    // itself. Measured residual RMS over the last 1024 samples at mu=0.005: 0.0576 against an
+    // interference RMS of 3.22, so the threshold 0.10 is 1.7 times the measurement.
     int runNlmsCancelsCorrelatedNoise() {
         bool failed{ false };
         constexpr std::size_t passes = 8;
@@ -433,9 +365,7 @@ namespace {
         for (std::size_t i = 0; i < total; ++i)
             reference[i] = goldens::firReference[i % goldens::referenceLength];
 
-        // The interference is the golden system driven by that reference, written out here rather
-        // than read from goldens::firDesired because the cycled reference is not the golden one
-        // after the first wrap.
+        // Convolved here, because the cycled reference is not the golden one after the first wrap.
         std::vector<double> interference(total, 0.0);
         for (std::size_t i = 0; i < total; ++i) {
             for (std::size_t k = 0; k < goldens::firTapCount && k <= i; ++k)
@@ -468,8 +398,7 @@ namespace {
         failed |= check(residualRms < 0.10, "NLMS leaves less than 0.10 RMS of the 3.22 RMS interference");
         failed |= check(residualRms < interferenceRms / 20.0, "which is more than 26 dB of cancellation");
 
-        // The signal itself must survive: a canceller that subtracted everything would also have a
-        // small residual against zero, and this is what separates the two.
+        // A canceller that subtracted everything would also have a small residual against zero.
         double signalEnergy{ 0.0 };
         double cleanedEnergy{ 0.0 };
         for (std::size_t i = total - window; i < total; ++i) {
@@ -482,9 +411,6 @@ namespace {
     }
 
     // The running power is a difference of squares and drifts; the refresh is what bounds that.
-    // Both filters below see the same 1e6 samples, so the only difference between them is the
-    // refresh, and the exact sum over the window is computed here from the samples that are still
-    // in it -- the identity the running sum is supposed to hold.
     int runPowerRefreshKeepsTheRunningSumExact() {
         bool failed{ false };
         constexpr std::size_t taps = 4;
@@ -494,14 +420,9 @@ namespace {
         refreshed.taps = taps;
         refreshed.stepSize = 0.5;
         refreshed.normalisation = LmsFilter<double>::Normalisation::Power;
-        // A zero step size is not allowed, so the weights are kept still by feeding a zero desired
-        // signal instead: the error is then minus the estimate, which starts at zero and stays
-        // there. Nothing here depends on the weights; the window and the power do all the work.
-        // 1000000 is a whole number of 4000-sample intervals, so the last sample of the run is a
-        // refresh and the running sum is then the window sum itself. That turns the assertion below
-        // from a tolerance on whatever partial interval the run happened to end in -- which the
-        // unrefreshed sum would also have passed, its drift being smaller than any relative
-        // tolerance worth writing -- into an equality that any drift at all fails.
+        // A zero step size is not allowed, so a zero desired signal keeps the weights still.
+        // 1000000 is a whole number of 4000-sample intervals, so the run ends on a refresh and the
+        // assertion below is an equality that any drift at all fails.
         refreshed.powerRefreshInterval = 4000;
         LmsFilter<double>::Parameters unrefreshed = refreshed;
         unrefreshed.powerRefreshInterval = 0;
@@ -513,8 +434,7 @@ namespace {
             const double reference = goldens::firReference[i % goldens::referenceLength];
             withRefresh.filter(0.0, reference);
             withoutRefresh.filter(0.0, reference);
-            // The same window, kept independently, so that the expected value is not read out of
-            // the object under test.
+            // Kept independently, so that the expected value is not read out of the object.
             for (std::size_t k = taps - 1; k > 0; --k)
                 window[k] = window[k - 1];
             window[0] = reference;
@@ -527,16 +447,11 @@ namespace {
         const double unrefreshedPower = withoutRefresh.getReferencePower();
         std::cout << "\tafter " << sampleCount << " samples the unrefreshed running sum is off by "
                   << atFullPrecision(std::abs(unrefreshedPower - exact)) << std::endl;
-        // The tolerance is 1e-14 and not zero only because the class sums the window in circular
-        // order and this case sums it newest-first, and floating-point addition does not associate:
-        // two orderings of four values differ by an ulp or two, which at this scale is 4e-16. The
-        // unrefreshed sum is 6.9e-12 away, three orders above that, so the two are told apart.
+        // 1e-14 because the class sums the window in circular order and this case sums it
+        // newest-first: measured 4e-16 apart, against the unrefreshed sum's 6.9e-12.
         failed |= checkClose(refreshedPower, exact, 1e-14,
                              "the refreshed running power equals the exact window sum");
-        // The drift recorded in the header, on this reference with these taps: 6.9e-12 absolute,
-        // 4.4e-12 relative. The assertion is only that it is NOT exact, which is what says the
-        // refresh is doing something -- a class that recomputed every sample would pass the check
-        // above and fail this one, and the two together are what pin the design.
+        // Only that it is NOT exact: a class that recomputed every sample would fail here.
         failed |= check(unrefreshedPower != exact,
                         "while the unrefreshed one has drifted away from it");
         failed |= check(std::abs(unrefreshedPower - exact) < 1e-9,
@@ -544,19 +459,10 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // A reference sample that is FINITE but whose square is not. The running power is a sum of
-    // squares, so |u| above 1.8e19 in float or 1.3e154 in double overflows it to +inf, and the
-    // eviction taps samples later computes inf - inf = NaN. Nothing in the non-finite input policy
-    // covers this: every input really was finite, so isLastInputFinite() stays true, and a NaN
-    // denominator makes the guard in the update refuse every step from then on -- a canceller that
-    // has silently stopped learning, with no observer that says so. 1e30f is not an exotic value:
-    // it is what a "missing data" sentinel on a reference channel looks like after a unit
-    // conversion.
-    //
-    // The overflow is fed BEFORE the filter has learned anything, so the assertion is that it
-    // converges afterwards at all. A canceller whose running power stayed NaN keeps the weights it
-    // had -- which is what makes a case run on an already-converged filter pass without the repair
-    // -- and here those weights are nearly zero, 2.885 away from the largest golden tap.
+    // A reference sample that is FINITE but whose square is not: |u| above 1.8e19 in float
+    // overflows the running sum of squares, and the eviction taps samples later gives inf - inf.
+    // Fed BEFORE the filter has learned anything, because a canceller that kept the weights it
+    // already had would pass this case without the repair.
     int runRepairsAnOverflowedReferencePower() {
         bool failed{ false };
         const std::vector<float> reference = goldenReference<float>();
@@ -573,7 +479,7 @@ namespace {
         canceller.filter(1.0f, 1e30f);
         failed |= check(canceller.isLastInputFinite(),
                         "an overflowing reference is still a finite input, and the flag says so");
-        // taps samples to push it back out of the window, and the sum is exact from there.
+        // taps samples to push it back out of the window.
         for (std::size_t i = 0; i < goldens::firTapCount; ++i)
             canceller.filter(desired[8 + i], reference[8 + i]);
         const float powerAfterTheWindow = canceller.getReferencePower();
@@ -593,8 +499,7 @@ namespace {
         failed |= checkClose(worst, 0.0, 1e-5,
                              "and the canceller identifies the golden FIR from there as if nothing had happened");
 
-        // The same in double, where the overflow threshold is 1.3e154 rather than 1.8e19, and with
-        // the periodic refresh off, so that nothing but the repair can clear the NaN.
+        // The periodic refresh off, so that nothing but the repair can clear the NaN.
         LmsFilter<double>::Parameters wide;
         wide.taps = goldens::firTapCount;
         wide.stepSize = 0.5;
@@ -618,8 +523,6 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // A warm start is the point of setWeights: a canceller handed the converged weights produces
-    // the converged output from its very first sample, instead of paying the transient again.
     int runWarmStartFromSetWeights() {
         bool failed{ false };
         LmsFilter<double>::Parameters parameters;
@@ -630,11 +533,8 @@ namespace {
         const std::vector<double> reference = goldenReference<double>();
         const std::vector<double> desired = goldenDesired<double>();
 
-        // Warm-started from the golden system itself -- the weights a converged run reaches -- so
-        // the expected output is the exact zero the identity d = h*u gives, not a number this
-        // library produced. The first taps-1 samples are excluded: the window is still filling, so
-        // the estimate is missing terms the desired signal has, which is arithmetic and not an
-        // error.
+        // Warm-started from the golden system, so the expected output is the exact zero of
+        // d = h*u. The first taps-1 samples are excluded because the window is still filling.
         LmsFilter<double> warm(parameters);
         const std::vector<double> system = goldenSystem<double>();
         warm.setWeights(std::span<const double>(system));
@@ -661,8 +561,6 @@ namespace {
         failed |= checkThrows([&warm, &poisoned] { warm.setWeights(std::span<const double>(poisoned, 4)); },
                               "weight 2 is not finite", "and a non-finite weight, naming which one");
 
-        // A refused setWeights must leave the weights it had, for the same reason a refused
-        // setParameters leaves the design it had.
         bool unchanged{ true };
         for (std::size_t k = 0; k < system.size(); ++k)
             unchanged = unchanged && (warm.getWeights()[k] == system[k]);
@@ -688,8 +586,7 @@ namespace {
         const double lastGoodOutput = canceller.filter(desired[64], reference[64]);
         failed |= check(canceller.isLastInputFinite(), "a finite pair leaves isLastInputFinite true");
 
-        // That sample has to have MOVED the state, or every "left untouched" assertion below would
-        // also hold for a canceller that never changes anything.
+        // Otherwise every "left untouched" assertion below would hold for a canceller at rest.
         bool movedOnTheGoodSample{ false };
         for (std::size_t k = 0; k < weightsBefore.size(); ++k)
             movedOnTheGoodSample = movedOnTheGoodSample || (canceller.getWeights()[k] != weightsBefore[k]);
@@ -720,8 +617,7 @@ namespace {
             failed |= check(weightsHeld, "and does not adapt");
         }
 
-        // The stream continues exactly where it was: the samples after the dropouts are the samples
-        // they would have been if the dropouts had never been offered.
+        // The oracle is the same run with the dropouts never offered at all.
         LmsFilter<double> clean(parameters);
         for (std::size_t i = 0; i <= 64; ++i)
             clean.filter(desired[i], reference[i]);
@@ -746,10 +642,8 @@ namespace {
 
         std::vector<double> bySample(reference.size());
         LmsFilter<double> sampleWise(parameters);
-        // The two halves of the output pair, on every sample: filter() returns what is left and
-        // getEstimate() is what was taken away, so they add back up to the sample that was offered.
-        // The class computes the error as desired - estimate, so both sides carry the same rounding
-        // and the worst difference over these 1024 samples is exactly 0 -- hence the tolerance.
+        // The error is desired - estimate, so both sides round alike and the worst difference over
+        // these 1024 samples is exactly 0: hence the zero tolerance.
         double worstSplit{ 0.0 };
         double largestEstimate{ 0.0 };
         for (std::size_t i = 0; i < reference.size(); ++i) {
@@ -760,11 +654,10 @@ namespace {
         }
         failed |= checkClose(worstSplit, 0.0, 0.0,
                              "the interference estimate and the error add back up to the desired sample");
-        // And the estimate is an estimate of something: without this the identity above would also
-        // hold for a canceller that subtracted nothing and returned the measurement unchanged.
+        // Without this the identity above would also hold for a canceller that subtracted nothing.
         failed |= check(largestEstimate > 1.0, "with an estimate that is not trivially zero");
 
-        // In two unequal blocks, so that a process() that reset anything would show up at the seam.
+        // Two unequal blocks, so that a process() that reset anything shows up at the seam.
         std::vector<double> byBlock(reference.size());
         LmsFilter<double> blockWise(parameters);
         const std::size_t split = 300;
@@ -779,7 +672,6 @@ namespace {
             worst = std::max(worst, std::abs(byBlock[i] - bySample[i]));
         failed |= checkClose(worst, 0.0, 0.0, "process in two blocks is the sample loop, bit for bit");
 
-        // In place, writing over the desired signal.
         std::vector<double> inPlace = desired;
         LmsFilter<double> aliasing(parameters);
         aliasing.process(std::span<const double>(inPlace), std::span<const double>(reference),
@@ -813,7 +705,6 @@ namespace {
         failed |= check(canceller.getParameters().taps == goldens::firTapCount,
                         "and keeps the parameters, which are design and not state");
 
-        // Same numbers as a freshly constructed one, which is the whole claim.
         LmsFilter<double> fresh(parameters);
         double worst{ 0.0 };
         for (std::size_t i = 0; i < 256; ++i)
@@ -823,9 +714,8 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // float is an instantiation people use, and it is where the incremental power and the weight
-    // update lose the most. Measured worst tap error after one pass in float: 2.4e-7 for both rules,
-    // which is one ulp of the largest tap, 2.885. The tolerance is the design's 1e-5.
+    // Measured worst tap error after one pass in float: 2.4e-7 for both rules, one ulp of the
+    // largest tap.
     int runFloatAgreesWithDouble() {
         bool failed{ false };
         LmsFilter<float>::Parameters narrow;
@@ -841,7 +731,6 @@ namespace {
         failed |= checkClose(worstTapErrorAfterRun<float>(unnormalised, 1), 0.0, 1e-5,
                              "and so does LMS in float");
 
-        // The set-up contract is the same in float, and the message names the float value.
         LmsFilter<float>::Parameters bad = narrow;
         bad.stepSize = 2.5;
         failed |= checkThrows([bad] { LmsFilter<float> f(bad); }, "stepSize=2.5",
@@ -873,7 +762,7 @@ namespace {
         failed |= check(afterBadSample.str().find("lastInputFinite=false") != std::string::npos,
                         "which turns false after a NaN");
 
-        // float has its own specialisation of operator<<, and nothing else here instantiates it.
+        // float has its own instantiation of operator<<, and nothing else here compiles it.
         LmsFilter<float>::Parameters narrow;
         narrow.taps = 2;
         narrow.stepSize = 0.5;

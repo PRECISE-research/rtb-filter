@@ -13,13 +13,6 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// The vocabulary types and the stability test they carry.
-//
-// isStable is a predicate, so a test that only ever feeds it stable designs measures nothing: it
-// would pass just as well written "return true". The two halves here are therefore the 200 scipy
-// designs, which must all come back stable, and eighteen hand-made sections placed on both sides of
-// each boundary, whose true answer comes from numpy.roots and not from this library.
-
 #include <cstddef>
 #include <cstring>
 #include <iostream>
@@ -41,13 +34,7 @@ namespace {
         return text.find(phrase) != std::string::npos;
     }
 
-    // A golden section is six doubles laid out as scipy lays them out: b0, b1, b2, a0, a1, a2.
-    // a0 is read back and asserted rather than skipped, because this library's whole coefficient
-    // layout is the claim that it is 1.
-    //
-    // testBiquad.cpp and testSosFilter.cpp each have their own reader of the same layout, on
-    // purpose: they differ in what they return and in the sample type, and a shared header would be
-    // one more file for parallel work to collide on. Change the layout and all three move.
+    // Six doubles per section, as scipy lays them out: b0, b1, b2, a0, a1, a2.
     [[nodiscard]] BiquadCoefficients<double> sectionFromGolden(const double* sections, std::size_t index) {
         const double* row = sections + 6 * index;
         return BiquadCoefficients<double>{ row[0], row[1], row[2], row[4], row[5] };
@@ -107,12 +94,7 @@ namespace {
         bool stable;
     };
 
-    // Three boundaries, each sat exactly on and approached from both sides: |a2| = 1 above and
-    // below, and |a1| = 1 + a2 above and below, plus the first-order line a2 == 0 where the second
-    // boundary becomes |a1| = 1. largestPoleMagnitude is numpy's answer, so "stable" is an
-    // independent oracle and not this library's own opinion restated. On a boundary max|z| is
-    // exactly 1, which is marginally unstable: an oscillation that never decays is not an output
-    // anybody wants out of a filter.
+    // Exactly on a boundary max|z| is 1: an oscillation that never decays is not stable.
     constexpr StabilityCase stabilityCases[]{
         { "a2 on the upper edge", 0.0, 1.0, 1.000000000000000, false },
         { "a2 just inside the upper edge", 0.0, 0.999999, 0.999999499999875, true },
@@ -143,14 +125,10 @@ namespace {
                       << " numpy max|z|=" << atFullPrecision(c.largestPoleMagnitude) << std::endl;
             failed |= check(got == c.stable,
                             std::string(c.name) + " is judged " + (c.stable ? "stable" : "unstable"));
-            // The oracle and the expectation have to agree about what "stable" means, or a typo in
-            // the table above would never be caught by the comparison the table drives.
             failed |= check((c.largestPoleMagnitude < 1.0) == c.stable,
                             "and numpy's largest pole magnitude says the same thing");
         }
 
-        // A cascade is only as stable as its worst section, and one bad section between two good
-        // ones is the case that a shortcut looking only at the first or the last would get wrong.
         SosParameters<double> mixed;
         mixed.sampleRateHz = 1000.0;
         mixed.sections.push_back(BiquadCoefficients<double>{ 1.0, 0.0, 0.0, -0.5, 0.2 });
@@ -160,8 +138,7 @@ namespace {
         mixed.sections[1].a2 = 0.5;
         failed |= check(isStable(mixed), "and is stable once that section is brought inside the circle");
 
-        // Not a number cannot be called stable: every comparison against it is false, which is the
-        // reason isStable is four comparisons rather than two calls to std::abs.
+        // Four comparisons rather than two std::abs, so that a NaN cannot come back stable.
         const double notANumber = std::numeric_limits<double>::quiet_NaN();
         failed |= check(!isStable(BiquadCoefficients<double>{ 1.0, 0.0, 1.0, notANumber, 0.5 }),
                         "a NaN in a1 is not stable");
@@ -172,9 +149,7 @@ namespace {
 
     int runFirstOrderSections() {
         bool failed{ false };
-        // A first-order section is a biquad with b2 == a2 == 0, so 1 + a2 is exactly 1 and the
-        // Jury condition collapses to |a1| < 1, which is the whole of first-order stability. The
-        // golden order-1 design is the real one, 0.5 Hz at 1000 Hz.
+        // With b2 == a2 == 0 the Jury condition collapses to |a1| < 1.
         const goldens::SosDesign& firstOrder = goldens::sosDesigns[0];
         failed |= check(std::strcmp(firstOrder.name, "lowPass order 1, 0.5 Hz at 1000 Hz") == 0,
                         "golden design 0 is the order-1 low-pass this case is about");
@@ -184,15 +159,12 @@ namespace {
         failed |= checkClose(section.a2, 0.0, 0.0, "and whose a2 is exactly zero");
         failed |= check(isStable(section), "and which is stable");
 
-        // The default-constructed section passes everything through unchanged and has no pole.
         const BiquadCoefficients<double> identity;
         failed |= check(isStable(identity), "a default-constructed section is stable");
         failed |= checkClose(identity.b0, 1.0, 0.0, "because it is the identity: b0 = 1");
         failed |= checkClose(identity.b1, 0.0, 0.0, "with b1 = 0");
         failed |= checkClose(identity.a1, 0.0, 0.0, "and a1 = 0");
 
-        // float carries the same condition and the comparison happens in float, so a pole that only
-        // just fits is what would show a boundary widened or narrowed by the narrower type.
         failed |= check(isStable(BiquadCoefficients<float>{ 1.0f, 0.0f, 0.0f, 0.999999f, 0.0f }),
                         "float: a first-order pole at 0.999999 is stable");
         failed |= check(!isStable(BiquadCoefficients<float>{ 1.0f, 0.0f, 0.0f, 1.0f, 0.0f }),
@@ -206,8 +178,7 @@ namespace {
 
     int runStreamsBothTypes() {
         bool failed{ false };
-        // A free operator<< on a class template is only compiled where it is called, so calling it
-        // here is the only thing that compiles either of these at all.
+        // A free operator<< is only compiled where it is called, and this is the only call.
         const BiquadCoefficients<double> section{ 0.25, 0.5, 0.25, -0.5, 0.125 };
         std::ostringstream sectionStream;
         sectionStream << section;
@@ -232,7 +203,6 @@ namespace {
         failed |= check(contains(sosText, "[0] b0=0.25"), "and indexes the first section");
         failed |= check(contains(sosText, "[1] b0=1"), "and the second");
 
-        // float has its own specialisation of both, and nothing else in the suite instantiates it.
         SosParameters<float> floatSos;
         floatSos.sampleRateHz = 2000.0;
         floatSos.sections.push_back(BiquadCoefficients<float>{ 0.5f, 0.5f, 0.0f, -0.25f, 0.0f });

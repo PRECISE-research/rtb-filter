@@ -13,34 +13,14 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// COMPILE COVERAGE. A class template only compiles the members somebody calls, so a member nobody
-// calls can be wrong -- a misspelled data member, a conversion that does not exist, a body that was
-// never valid for one of the two sample types -- and the build stays green for years. The explicit
-// instantiations below compile every member of every class template for float and for double, so
-// this file failing to build is the point of it as much as the cases are.
+// COMPILE COVERAGE. A class template only compiles the members somebody calls, so this file fails
+// to BUILD as much as it fails as a case. It is the one file that names everything: every class
+// template, every free design function and every streamable type, so a class added to
+// lib/rtb/Filter is added here in the same commit or has no compile coverage at all.
 //
-// This is the ONE file that names everything: every class template, every free design function and
-// every streamable type in the library. Several of them have their own suite as well, and that is
-// not a duplication -- a suite tests what its subject computes, and nothing in it says that the
-// subject exists for both sample types or that its operator<< compiles. When a class is added to
-// lib/rtb/Filter it is added here in the same commit, or it has no compile coverage at all.
-//
-// Two defects were still in the library when it was written, and both are here as measurements
-// rather than as claims:
-//
-//   * StateSpaceFilter's operator<< printed filter.lasValue_, a member that does not exist. It had
-//     been there since 2016 because operator<< is a friend, and explicit instantiation of a class
-//     does NOT instantiate a friend free function. That is why streamsEveryType exists as a case:
-//     the instantiation block alone would not have caught it.
-//   * butter2ndOrder put doubles into a braced initialiser list for Polynomial<float>, so the whole
-//     float side of the designer was ill-formed and nothing said so.
-//
-// Every case here also asserts a number, so that "it links" is not the whole of the coverage. The
-// numbers are analytic identities a design has to satisfy whatever its coefficients are -- unit
-// gain at DC, exactly 20*log10(1/sqrt(2)) at a Butterworth cutoff, a notch and its complementary
-// peak summing to one, an adaptive canceller driving its own residual to zero -- and never this
-// library's own output. What a designer's coefficients are is testDesigner's subject, against
-// scipy; what is needed here is an assertion that cannot pass when the design is wrong.
+// Every case also asserts a number, so that "it links" is not the whole of the coverage. The
+// numbers are analytic identities a design has to satisfy whatever its coefficients are, never
+// this library's own output; what a designer's coefficients are is testDesigner's subject.
 
 #include <cmath>
 #include <complex>
@@ -99,10 +79,8 @@ namespace rtb {
 using namespace rtb::filter;
 using namespace rtb::test;
 
-// butter2ndOrder and the pre-1.0 butter live only in the deprecated namespace now, and compile
-// coverage for them -- butter<float> not compiling at all was one of the defects this refresh
-// started from -- means calling them, so the diagnostic is off for the rest of this file and back
-// on at its foot. The warnings themselves are asserted by compatibilityShim.oldSpellingWarns.
+// Compile coverage for the pre-1.0 designers means calling them, and they live only in the
+// deprecated namespace, so the diagnostic is off for the rest of this file and back on at its foot.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -123,39 +101,24 @@ namespace {
     // it: the correctly rounded value ends 125 and not 120.
     constexpr double minusThreeDecibels = -3.0102999566398125;
 
-    // The tolerances one sample type needs, gathered so that the same body runs for both. float
-    // carries about seven significant digits, so the same assertions hold to about six. Each number
-    // is a round one above the worst error measured across every case in this file, and the
-    // headroom that leaves is not uniform: of the six that have a worst error at all, the tightest
-    // is 13x on the float response and the loosest 257x on the double settled output. It is
-    // headroom rather than a shrug because the errors an assertion here is meant to catch are whole
-    // decibels and whole per cent -- what even the tightest of them rules out is a compiler change
-    // rather than a wrong design. Every figure below is identical on MSVC 14.44 Release, MSVC 14.44
-    // Debug, clang-cl 19.1.5 and GCC 11.4, which is what makes it a recorded measurement rather
-    // than one build's luck.
+    // The tolerances one sample type needs, gathered so that the same body runs for both. Each is a
+    // round number above the worst error measured across every case here, identical on MSVC 14.44
+    // Release and Debug, clang-cl 19.1.5 and GCC 11.4.
     struct Tolerances {
-        // Arithmetic that is exact in both types, so this is round-off on the sample type alone.
-        // Measured worst 0 in both: every assertion that uses this one is on a value that comes
-        // back bit for bit, and the tolerance is there for the day one of them does not.
+        // Arithmetic that is exact in both types. Measured worst 0 in both.
         double coefficient;
-        // RELATIVE error on a settled output that has to equal the constant that produced it.
-        // Measured worst 3.9e-15 for double, at the fixed-step block form of StateSpaceFilter, and
-        // 2.6e-7 for float, which the several assertions on a settled 700 share.
+        // Settled output against the constant that produced it, relative. Measured worst
+        // 3.9e-15 for double and 2.6e-7 for float.
         double settled;
         // ABSOLUTE error on a gain a correct design makes exactly 1, exactly 0, or exactly
-        // -3.0103 dB. Measured worst 3.6e-14 for double, at the null of the notch, and 7.8e-6 for
-        // float, at the DC gain of the deprecated order-4 expanded cascade -- which is the second
-        // widest for double, at 2.7e-14.
+        // -3.0103 dB. Measured worst 3.6e-14 for double and 7.8e-6 for float.
         double response;
-        // Residual of an adaptive filter that has converged on a signal it can cancel exactly.
-        // Measured worst 9.2e-14 for double and 3.6e-7 for float, both the line canceller on a
-        // tone at its own fundamental.
+        // Residual of an adaptive filter converged on a signal it can cancel exactly. Measured
+        // worst 9.2e-14 for double and 3.6e-7 for float.
         double adaptive;
     };
 
-    // StateSpaceFilter::pass is deprecated and is still a member template that only compiles when
-    // somebody calls it, which is what this file is for. The diagnostic is off around the call and
-    // nowhere else.
+    // Deprecated, and still a member template that only compiles when somebody calls it.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -174,9 +137,7 @@ namespace {
 #pragma GCC diagnostic pop
 #endif
 
-    // |H| in decibels at a frequency, evaluated through the class that will run the design rather
-    // than from the coefficients directly, so that a design and the filter built from it have to
-    // agree for the assertion to pass.
+    // Through the class that will run the design, so the two have to agree for a case to pass.
     template <typename T>
     [[nodiscard]] double gainDbAt(const BiquadCoefficients<T>& section, double frequencyHz,
                                   double sampleRateHz) {
@@ -190,12 +151,7 @@ namespace {
         return 20.0 * std::log10(std::abs(filter.getResponseAt(2.0 * pi * frequencyHz / design.sampleRateHz)));
     }
 
-    // |H| in decibels of an order-N Butterworth low-pass produced by the bilinear transform: the
-    // analog magnitude 1/sqrt(1 + (w/wc)^(2N)) read at the pre-warped frequency, which is exactly
-    // what the transform makes of it -- the shape stays the analog one and the frequency axis
-    // becomes its tangent. It is an identity of that design rather than anything measured here, it
-    // is -3.0103 dB at the cutoff for the same reason, and it is wrong for a design of the wrong
-    // order or the wrong cutoff, which a DC gain of 1 is not.
+    // The analog magnitude read at the pre-warped frequency: an identity, not a measurement.
     [[nodiscard]] double butterworthGainDb(std::size_t order, double frequencyHz, double cutoffHz,
                                            double sampleRateHz) {
         const double ratio =
@@ -203,22 +159,16 @@ namespace {
         return -10.0 * std::log10(1.0 + std::pow(ratio, 2.0 * static_cast<double>(order)));
     }
 
-    // One period of a sine, sampled, for the cases that need a bounded non-constant input.
     template <typename T>
     [[nodiscard]] T sineAt(std::size_t index, double frequencyHz, double sampleRateHz, double amplitude) {
         return static_cast<T>(amplitude
                               * std::sin(2.0 * pi * frequencyHz * static_cast<double>(index) / sampleRateHz));
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Polynomial and TransferFunction: the analysis pair, which stay complex inside.
-    // ---------------------------------------------------------------------------------------------
     template <typename T>
     bool instantiateAnalysisTypes(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
 
-        // Polynomial: both scalar constructors, both complex ones, the accessors, the scalar
-        // division, and evaluation. 1 + 2z + 3z^2 at z = 2 is 1 + 4 + 12 = 17.
         Polynomial<T> polynomial({ static_cast<T>(1), static_cast<T>(2), static_cast<T>(3) });
         failed |= check(polynomial.getSize() == 3, "a three-coefficient polynomial has size 3" + suffix);
         failed |= check(polynomial.getOrder() == 2, "and order 2" + suffix);
@@ -236,8 +186,6 @@ namespace {
                             && fromComplexList.getSize() == 2,
                         "the four constructors agree on the same polynomial" + suffix);
 
-        // The two free function templates on Polynomial. (1 + z)*(1 + z) is 1 + 2z + z^2, and
-        // (1 + z) + (1 + z) is 2 + 2z.
         Polynomial<T> product(multiply(fromVector, fromVector));
         failed |= check(product.getSize() == 3, "multiply gives the convolution length" + suffix);
         failed |= checkCloseRel(static_cast<double>(product.getCoefficient(1).real()), 2.0,
@@ -271,9 +219,6 @@ namespace {
         return failed;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Designer.h: every free design function, plus the deprecated spellings that forward into it.
-    // ---------------------------------------------------------------------------------------------
     template <typename T>
     bool instantiateDesigners(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
@@ -284,9 +229,7 @@ namespace {
         const double centreHz = 50.0;
         const double qualityFactor = 1.0 / std::sqrt(2.0);
 
-        // The prototype tables the cascades are built from. These two are not templates -- the
-        // prototype is the same table whatever the sample type -- so they are called once per
-        // sample type and asserted on the identity that links them.
+        // Not templates: the prototype is the same table whatever the sample type.
         const std::vector<double> dampingRatios(butterworthDampingRatios(4));
         const std::vector<double> qualityFactors(butterworthQualityFactors(4));
         failed |= check(dampingRatios.size() == 2 && qualityFactors.size() == 2,
@@ -294,8 +237,7 @@ namespace {
         failed |= checkCloseRel(qualityFactors.front(), 1.0 / (2.0 * dampingRatios.front()), 1e-15,
                                 "and Q is 1/(2 zeta) for the first of them" + suffix);
 
-        // The six single sections. Every one of them is 3.0103 dB down at the frequency it was
-        // asked for, which is the definition of the cutoff and not a measurement of ours.
+        // 3.0103 dB down at the frequency asked for is the definition of the cutoff.
         const BiquadCoefficients<T> lowPass(lowPassBiquad<T>(cutoffHz, sampleRateHz, qualityFactor));
         const BiquadCoefficients<T> highPass(highPassBiquad<T>(cutoffHz, sampleRateHz, qualityFactor));
         const BiquadCoefficients<T> firstOrderLow(firstOrderLowPassBiquad<T>(cutoffHz, sampleRateHz));
@@ -314,9 +256,7 @@ namespace {
         failed |= checkClose(gainDbAt(firstOrderHigh, cutoffHz, sampleRateHz), minusThreeDecibels,
                              tolerance.response, "and the first-order high-pass" + suffix);
 
-        // The notch and the peak share a denominator and their numerators sum to it, so the two
-        // responses add to exactly 1 at every frequency. That identity is what makes them a pair,
-        // and it fails for any other numerator -- including one that is merely close.
+        // The two numerators sum to the denominator they share, so the responses add to 1.
         const Biquad<T> notchFilter(notch);
         const Biquad<T> peakFilter(peak);
         const double radiansAtCentre = 2.0 * pi * centreHz / sampleRateHz;
@@ -330,18 +270,15 @@ namespace {
                                       + peakFilter.getResponseAt(0.6 * radiansAtCentre)),
                              1.0, tolerance.response, "and the two sum to one between them" + suffix);
 
-        // The cascades. Section counts are asserted because a design that silently rounds an odd
-        // order up to the next even one is the pre-1.0 defect this refresh started from.
+        // Section counts: silently rounding an odd order up is the pre-1.0 defect.
         const SosParameters<T> lowPassCascade(butterworthLowPass<T>(4, cutoffHz, sampleRateHz));
         const SosParameters<T> highPassCascade(butterworthHighPass<T>(3, cutoffHz, sampleRateHz));
         const SosParameters<T> bandPass(butterworthBandPass<T>(2, lowHz, highHz, sampleRateHz));
         const SosParameters<T> bandStop(butterworthBandStop<T>(2, lowHz, highHz, sampleRateHz));
         const SosParameters<T> viaResponse(
             butterworth<T>(Response::LowPass, 4, cutoffHz, highHz, sampleRateHz));
-        // The zero-lag correction is an ANALOG identity that the bilinear transform warps, so it is
-        // asserted where a zero-lag design is actually used. At 100 Hz on a 1 kHz rate the warping
-        // is worth 0.17 dB; at 6 Hz it is 0.0006 dB, and 6 Hz on a 1 kHz rate is the marker filter
-        // the library exists for.
+        // The correction is an ANALOG identity the bilinear transform warps: 0.17 dB at 100 Hz
+        // on a 1 kHz rate, 0.0006 dB at 6 Hz.
         const double zeroLagCutoffHz = 6.0;
         const SosParameters<T> zeroLag(butterworthZeroLagLowPass<T>(4, zeroLagCutoffHz, sampleRateHz));
         const SosParameters<T> notchBank(harmonicNotchBank<T>(centreHz, 30.0, sampleRateHz, 4));
@@ -375,15 +312,11 @@ namespace {
                              "and at its upper edge" + suffix);
         failed |= checkClose(gainDbAt(sections, cutoffHz), minusThreeDecibels, tolerance.response,
                              "and so does the odd-order butter" + suffix);
-        // The honest-name cascade is the one design that is NOT 3.0103 dB down at its cutoff: two
-        // identical Q = 1/sqrt(2) sections are 3.0103 dB down each. Asserting the old number is
-        // what keeps the old behaviour available rather than quietly repaired.
+        // The one design NOT 3.0103 dB down at its cutoff: two identical sections are each.
         failed |= checkClose(gainDbAt(identicalSections, cutoffHz), 2.0 * minusThreeDecibels,
                              tolerance.response,
                              "while two identical sections are twice that far down" + suffix);
 
-        // butterworth(Response::LowPass, ...) is butterworthLowPass with the response chosen at run
-        // time, so the two have to be the same filter and not merely similar ones.
         bool sameDesign = (viaResponse.sections.size() == lowPassCascade.sections.size());
         for (std::size_t k = 0; sameDesign && k < viaResponse.sections.size(); ++k)
             sameDesign = (viaResponse.sections[k].b0 == lowPassCascade.sections[k].b0)
@@ -393,8 +326,6 @@ namespace {
                         "the run-time response selector gives the same low-pass, coefficient for "
                         "coefficient" + suffix);
 
-        // The bank of notches keeps DC, which is the whole reason to prefer it to a comb on a
-        // signal with an offset, and nulls every harmonic it was asked for.
         const SosFilter<T> notchBankFilter(notchBank);
         failed |= checkClose(std::abs(notchBankFilter.getResponseAt(0.0)), 1.0, tolerance.response,
                              "the harmonic notch bank passes DC" + suffix);
@@ -405,30 +336,23 @@ namespace {
                                  "and nulls harmonic " + std::to_string(harmonic) + suffix);
         }
 
-        // The zero-lag design is deliberately WIDER than the cutoff it was asked for, because it is
-        // going to be applied twice: it is the SQUARE of its magnitude that is 3.0103 dB down.
+        // Wider than the cutoff asked for, because the SQUARE of it is what lands on the cutoff.
         const double zeroLagGainDb = gainDbAt(zeroLag, zeroLagCutoffHz);
         failed |= check(zeroLagGainDb > minusThreeDecibels,
                         "a single pass of the zero-lag design is wider than its cutoff" + suffix);
-        // 0.01 dB and not tolerance.response, for the warping reason above. Measured residual is
-        // 0.00059 dB for double and 0.00047 dB for float.
+        // 0.01 dB for the warping above: measured 0.00059 dB for double, 0.00047 dB for float.
         failed |= checkClose(2.0 * zeroLagGainDb, minusThreeDecibels, 0.01,
                              "and two passes of it land on the cutoff that was asked for" + suffix);
 
-        // multiPassCutoffCorrection and butterworthDcGroupDelay are not templates either, and both
-        // have a closed form that does not need a golden.
         failed |= checkClose(multiPassCutoffCorrection(4, 1), 1.0, 0.0,
                              "one pass needs no cutoff correction at all" + suffix);
         failed |= check(multiPassCutoffCorrection(4, 2) < 1.0,
                         "and two passes need the design made wider" + suffix);
-        // tau = [(N mod 2) + 2*sum(zeta_k)] / (2 pi fc), which at order 2 is sqrt(2)/(2 pi fc) --
-        // the 0.2251/f0 of van den Bogert et al. 2013 to nine parts in 100000.
+        // sqrt(2)/(2 pi fc) at order 2 is the published 0.2251/f0 to nine parts in 100000.
         failed |= checkCloseRel(butterworthDcGroupDelay(2, cutoffHz), 0.2251 / cutoffHz, 1e-3,
                                 "the order-2 DC group delay is the published 0.2251/f0" + suffix);
 
-        // The deprecated spellings, which are function templates of their own and so are compiled
-        // only where somebody calls them. butter<float> not compiling at all was one of the defects
-        // this refresh started from.
+        // butter<float> not compiling at all was one of the defects this refresh started from.
         TransferFunction<T> fromAngle(rtb::Filter::butter2ndOrder<T>(std::tan(pi * cutoffHz / sampleRateHz)));
         TransferFunction<T> design(rtb::Filter::butter2ndOrder<T>(cutoffHz, sampleRateHz));
         TransferFunction<T> cascade(rtb::Filter::butter<T>(4, cutoffHz, sampleRateHz));
@@ -444,11 +368,8 @@ namespace {
         failed |= check(cascade.getDenominatorSize() == 5,
                         "and the two-section cascade has five" + suffix);
         failed |= check(std::abs(design.getPhaseAt(0.0)) < 1e-6, "the phase at DC is zero" + suffix);
-        // The DC assertions above cannot catch a wrong design: this transfer function is built so
-        // that 1 + a1 + a2 equals b0 + b1 + b2 identically, which makes its DC gain exactly 1 for
-        // ANY value of b0. Measured by putting a factor of 1 + 1e-9 on b0 and watching every DC
-        // assertion in this case still pass. What pins the shape is the gain at the cutoff, so
-        // that is asserted too, and it is the assertion a perturbed coefficient trips.
+        // The DC gain above is 1 for ANY b0, measured with a factor of 1 + 1e-9 on it; the gain
+        // at the cutoff is what a perturbed coefficient trips.
         failed |= checkClose(design.getGainAt(2.0 * pi * cutoffHz / sampleRateHz), minusThreeDecibels,
                              tolerance.response, "and it is 3.0103 dB down at its own cutoff" + suffix);
         failed |= checkClose(static_cast<double>(design.getDenominatorCoefficient(0).real()), 1.0,
@@ -459,13 +380,7 @@ namespace {
         return failed;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // FrequencyResponse.h: both responseAtHz overloads, both freqz overloads and the group delay.
-    // Everything here takes hertz and answers in decibels and radians, and everything here answers
-    // in double whatever the design was stored as -- so the sample type under test is the design's,
-    // and what the float half of this case says is that a float design still has a response and
-    // that the same assertions hold of it.
-    // ---------------------------------------------------------------------------------------------
+    // FrequencyResponse.h answers in double whatever the design is stored as.
     template <typename T>
     bool instantiateFrequencyResponse(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
@@ -474,8 +389,6 @@ namespace {
         constexpr std::size_t order = 4;
         const SosParameters<T> design(butterworthLowPass<T>(order, cutoffHz, sampleRateHz));
 
-        // responseAtHz on a cascade, at four frequencies rather than at DC alone, against the
-        // closed form of the filter that was asked for.
         for (const int frequencyHz : { 0, 50, 100, 200 }) {
             const double magnitude = std::abs(responseAtHz(design, static_cast<double>(frequencyHz)));
             failed |= checkClose(20.0 * std::log10(magnitude),
@@ -486,8 +399,7 @@ namespace {
                                      + " Hz is the analytic one" + suffix);
         }
 
-        // The transfer-function overload, which reads the rate off the design it is handed. The
-        // deprecated second-order designer is what still returns a TransferFunction carrying one.
+        // The deprecated designer is what still returns a design carrying its own rate.
         const TransferFunction<T> secondOrder(rtb::Filter::butter2ndOrder<T>(cutoffHz, sampleRateHz));
         for (const int frequencyHz : { 50, 100, 200 }) {
             const double magnitude =
@@ -500,7 +412,6 @@ namespace {
                                      + " Hz is the analytic one" + suffix);
         }
 
-        // The default grid: 512 logarithmically spaced points over [sampleRateHz/1e4, Nyquist].
         const FrequencyResponse defaultBand(freqz(design));
         const std::size_t points = defaultBand.frequencyHz.size();
         failed |= check(points == 512 && defaultBand.gainDb.size() == 512
@@ -511,10 +422,7 @@ namespace {
         failed |= checkClose(defaultBand.frequencyHz.back(), 0.5 * sampleRateHz, 0.0,
                              "and ends exactly on Nyquist" + suffix);
 
-        // A low-pass has a transmission zero at Nyquist, so the far end of the default band is
-        // where the gain floor and the missing phase both show: |H| there is measured EXACTLY zero
-        // in both sample types, because b0 + b1 z^-1 + b2 z^-2 with (1, 2, 1) at z^-1 = -1 cancels
-        // to the last bit whatever the coefficients are stored as.
+        // |H| at Nyquist is measured exactly zero in both types: (1, 2, 1) at z^-1 = -1 cancels.
         failed |= checkClose(defaultBand.gainDb.back(), gainDbFloor, 1e-9,
                              "the gain at Nyquist is the floor and not minus infinity" + suffix);
         failed |= check(std::isnan(defaultBand.phaseRad.back()),
@@ -522,13 +430,8 @@ namespace {
         failed |= check(std::isnan(groupDelaySeconds(defaultBand, points - 1)),
                         "so there is no group delay to report there either" + suffix);
 
-        // |H| of a Butterworth falls with frequency, so the grid has to fall too. The sweep starts
-        // at the cutoff because that is where the fall is worth asserting: from there up to the
-        // floor, the smallest step between consecutive log-grid points is a measured 0.334 dB and
-        // no round-off can reorder those. Below the cutoff the design is flat -- the double one to
-        // 1e-14 dB -- and there the round-off of evaluating it does reorder neighbours: measured,
-        // 69 inversions of up to 1.4e-14 dB on the double grid, against none at all on the float
-        // one, whose stored coefficients are perturbed far enough to droop monotonically instead.
+        // From the cutoff up the smallest step between grid points is a measured 0.334 dB; below
+        // it the design is flat and round-off reorders neighbours by up to 1.4e-14 dB.
         bool fallsFromTheCutoff{ true };
         for (std::size_t i = 1; i < points; ++i) {
             if (defaultBand.frequencyHz[i - 1] >= cutoffHz
@@ -539,11 +442,8 @@ namespace {
         failed |= check(fallsFromTheCutoff,
                         "and the gain falls from the cutoff upward, point by point" + suffix);
 
-        // The cutoff gain read back off that grid, which lands no point on 100 Hz: interpolated
-        // between the two that bracket it, in the logarithm of the frequency, because that is how
-        // the grid was laid out. What the interpolation costs is the curvature of the response over
-        // one grid step, a measured 0.0028 dB in both sample types; a design turning over at the
-        // wrong frequency misses the assertion by decibels.
+        // No grid point lands on 100 Hz. Interpolating in log frequency costs the curvature over
+        // one grid step, a measured 0.0028 dB, against decibels for a wrong cutoff.
         std::size_t above = 0;
         while (above < points && defaultBand.frequencyHz[above] < cutoffHz)
             ++above;
@@ -561,9 +461,7 @@ namespace {
                                  "and the grid interpolates to 3.0103 dB down at the cutoff" + suffix);
         }
 
-        // The transfer-function grid, with its band given rather than defaulted. The two ends are
-        // PLACED on minHz and maxHz rather than computed from a logarithm, so a grid asked to stop
-        // at the cutoff has a point exactly on it, and the gain there is what a cutoff means.
+        // The two ends are PLACED on minHz and maxHz, not computed from a logarithm.
         const FrequencyResponse band(freqz(secondOrder, 65, Spacing::Logarithmic, 10.0, cutoffHz));
         failed |= check(band.frequencyHz.size() == 65 && band.gainDb.size() == 65,
                         "a 65-point grid has 65 points" + suffix);
@@ -573,33 +471,23 @@ namespace {
         failed |= checkClose(band.gainDb.back(), minusThreeDecibels, tolerance.response,
                              "where the second-order design is 3.0103 dB down" + suffix);
 
-        // The group delay at DC against Designer.h's closed form, on a linear grid: a delay is a
-        // derivative with respect to frequency, and a central difference of one wants an even
-        // spacing. The band stops a sixtieth of the way to the cutoff because the closed form is a
-        // statement about DC and a real design's delay has begun to droop above that.
+        // A linear grid, because a central difference wants an even spacing, stopping a sixtieth
+        // of the way to the cutoff, because the closed form is about DC and the delay droops.
         const double markerCutoffHz = 6.0;
         const SosParameters<T> marker(butterworthLowPass<T>(2, markerCutoffHz, sampleRateHz));
         const FrequencyResponse nearDc(freqz(marker, 201, Spacing::Linear, 0.001, 0.101));
         const double delaySeconds = groupDelaySeconds(nearDc, 1);
-        // 1e-3 and not tolerance.response: what is left is the bilinear transform's warping, which
-        // the closed form of the analog prototype does not carry. Measured 1.18e-4 relative for
-        // double and 9.99e-5 for float, and the gap between the order-1 and the order-2 delay at
-        // this cutoff is 0.011 s, three hundred times the tolerance, so a delay belonging to the
-        // wrong order could not pass.
+        // 1e-3 for the bilinear warping the analog closed form does not carry: measured 1.18e-4
+        // relative, against 0.011 s between the order-1 and the order-2 delay at this cutoff.
         failed |= checkCloseRel(delaySeconds, butterworthDcGroupDelay(2, markerCutoffHz), 1e-3,
                                 "the group delay near DC is the closed form of the prototype" + suffix);
-        // Index 0 has no neighbour below it and falls back to a one-sided difference. On this grid
-        // the two agree to a measured 2.1e-8 relative, so the fallback is covered without a second
-        // oracle.
+        // Index 0 falls back to a one-sided difference, measured 2.1e-8 relative from the central.
         failed |= checkCloseRel(groupDelaySeconds(nearDc, 0), delaySeconds, 1e-6,
                                 "and the one-sided difference at the first point agrees with it"
                                     + suffix);
         return failed;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // The run-time filters: the atom, the cascade, the bank and the general direct form.
-    // ---------------------------------------------------------------------------------------------
     template <typename T>
     bool instantiateRunTimeFilters(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
@@ -607,8 +495,7 @@ namespace {
         const double sampleRateHz = 1000.0;
         const std::vector<T> constantInput(400, static_cast<T>(700));
 
-        // A second-order low-pass built by hand from the bilinear transform, so that the one thing
-        // asserted -- a constant in gives that constant out -- does not depend on a designer.
+        // Built by hand, so that a constant in giving that constant out does not need a designer.
         BiquadCoefficients<T> section;
         {
             const double angle = std::tan(pi * cutoffHz / sampleRateHz);
@@ -677,9 +564,7 @@ namespace {
         failed |= check(expanded.getDenominatorSize() == 5,
                         "and expanding it gives a fourth-order denominator" + suffix);
 
-        // The bank: the same cascade on several channels at once. Each channel is seeded with its
-        // own steady value, so the assertion is that the three channels come back different and
-        // each settled on its own level -- one shared state array would make them all the same.
+        // Its own steady value per channel, so one shared state array makes all three the same.
         constexpr std::size_t channelCount = 3;
         SosFilterBank<T> bank(cascadeParameters, channelCount);
         SosFilterBank<T> defaultBank;
@@ -717,8 +602,6 @@ namespace {
         failed |= checkClose(static_cast<double>(bank.getState1(0, 0)), 0.0, 0.0,
                              "and resetState puts the bank back to rest" + suffix);
 
-        // The general direct form: both constructors, setTransferFunction, filter, pass, both
-        // resetState overloads and both process overloads.
         const TransferFunction<T> design(rtb::Filter::butter2ndOrder<T>(cutoffHz, sampleRateHz));
         DirectFormFilter<T> filter(design);
         DirectFormFilter<T> defaultFilter;
@@ -750,9 +633,6 @@ namespace {
         return failed;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // StateSpaceFilter: both entry points, the observers, both resetState overloads and pass.
-    // ---------------------------------------------------------------------------------------------
     template <typename T>
     bool instantiateStateSpaceFilter(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
@@ -780,7 +660,6 @@ namespace {
         failed |= checkClose(stateSpace.getLastTime(), 4000.0 / sampleRateHz, 1e-9,
                              "and advances the clock by the step it was given" + suffix);
 
-        // Both block entry points, which are the same recursion over a span.
         std::vector<T> blockOut(constantInput.size(), T{});
         stateSpace.process(std::span<const T>(constantInput), std::span<T>(blockOut), 1.0 / sampleRateHz);
         failed |= checkCloseRel(static_cast<double>(blockOut.back()), 700.0, tolerance.settled,
@@ -805,16 +684,13 @@ namespace {
         return failed;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // The interference-rejection trio: comb, LMS/NLMS and the Widrow line canceller.
-    // ---------------------------------------------------------------------------------------------
     template <typename T>
     bool instantiateInterferenceFilters(const std::string& suffix, const Tolerances& tolerance) {
         bool failed{ false };
         const double sampleRateHz = 1000.0;
         const double fundamentalHz = 50.0;
 
-        // CombFilter. 1000/50 is exactly 20 samples, which is what the feedback form needs.
+        // 1000/50 is exactly 20 samples, which is what the feedback form needs.
         typename CombFilter<T>::Parameters combParameters;
         combParameters.fundamentalHz = fundamentalHz;
         combParameters.sampleRateHz = sampleRateHz;
@@ -826,14 +702,12 @@ namespace {
                         "a 50 Hz comb at 1 kHz is a twenty-sample delay line" + suffix);
         failed |= checkClose(comb.getSampleRateHz(), sampleRateHz, 0.0,
                              "and carries its sample rate" + suffix);
-        // BW = (1-r) f0 / pi and the pole radius is r^(1/D), both closed forms of the design.
         failed |= checkCloseRel(comb.getNotchBandwidthHz(), 0.1 * fundamentalHz / pi, 1e-12,
                                 "its notch width is (1-r) f0 / pi" + suffix);
         failed |= checkCloseRel(comb.getPoleRadius(), std::pow(0.9, 1.0 / 20.0), 1e-12,
                                 "and its poles sit at r to the power 1/D" + suffix);
         failed |= check(comb.getPoleRadius() < 1.0, "which is inside the unit circle" + suffix);
-        // The notching feedback comb has an exact zero at DC and at every harmonic of f0, and unit
-        // gain midway between two of them. Both are properties of (1 - z^-D), not measurements.
+        // Properties of (1 - z^-D) rather than measurements.
         failed |= checkClose(std::abs(comb.getResponseAt(0.0)), 0.0, tolerance.response,
                              "the notching comb kills DC outright" + suffix);
         failed |= checkClose(std::abs(comb.getResponseAt(2.0 * pi * fundamentalHz / sampleRateHz)), 0.0,
@@ -841,17 +715,14 @@ namespace {
         failed |= checkClose(std::abs(comb.getResponseAt(pi * fundamentalHz / sampleRateHz)), 1.0,
                              tolerance.response, "and passes the midpoint between two nulls" + suffix);
 
-        // 3000 samples because the transient decays as the pole radius r^(1/D) = 0.99476 per
-        // sample, which is an e-fold every 191 samples: 3000 leaves 3*0.99476^3000 = 4.4e-7 of the
-        // amplitude behind, and 400 would still be holding 0.12 of it.
+        // 3000 samples leave 4.4e-7 of the amplitude behind, where 400 would hold 0.12 of it.
         std::vector<T> combInput(3000, T{});
         for (std::size_t i = 0; i < combInput.size(); ++i)
             combInput[i] = sineAt<T>(i, fundamentalHz, sampleRateHz, 3.0);
         std::vector<T> combOut(combInput.size(), T{});
         comb.resetState();
         comb.process(std::span<const T>(combInput), std::span<T>(combOut));
-        // 1e-5 and not tolerance.adaptive: what is left here is the remains of the transient, not
-        // round-off, and it is the same 1.3e-7 in both sample types.
+        // 1e-5 and not tolerance.adaptive: what is left is the transient, measured 1.3e-7.
         failed |= checkClose(static_cast<double>(combOut.back()), 0.0, 1e-5,
                              "and a pure 50 Hz tone is gone by the end of the block" + suffix);
         comb.resetState(static_cast<T>(1));
@@ -863,22 +734,16 @@ namespace {
         CombFilter<T> lobe(feedforward);
         failed |= checkClose(std::abs(lobe.getResponseAt(0.0)), 1.0, tolerance.response,
                              "the feedforward peaking comb passes DC instead" + suffix);
-        // r = 1 - pi*BW/f0 and BW = (1-r)*f0/pi are each other's inverse, which is the only thing
-        // a caller ever needs of the two free helpers. A round trip on its own survives a
-        // consistent error in both of them -- measured, by doubling one and halving the other --
-        // so the outward leg is pinned to its closed form before the trip is asserted.
+        // A round trip alone survives a consistent error in both, measured by doubling one and
+        // halving the other, so the outward leg is pinned to its closed form.
         failed |= checkCloseRel(combBandwidthFromFeedback(fundamentalHz, 0.9), 0.1 * fundamentalHz / pi,
                                 1e-12, "the comb bandwidth helper is (1-r) f0 / pi" + suffix);
         failed |= checkCloseRel(combFeedbackFromBandwidth(fundamentalHz,
                                                           combBandwidthFromFeedback(fundamentalHz, 0.9)),
                                 0.9, 1e-12, "and the two comb helpers invert each other" + suffix);
 
-        // LmsFilter. A desired signal that is exactly twice the reference is a one-tap system
-        // inside the canceller's span, so its residual has to go to zero -- the analytic property
-        // of NLMS on a noiseless model it can reproduce, and nothing to do with our output. The
-        // weights are NOT the assertion: a sinusoidal reference makes the autocorrelation matrix
-        // rank 2, so they converge to one of the many vectors that cancel and not to the one that
-        // generated the signal.
+        // A desired signal twice the reference is a one-tap system inside the canceller's span.
+        // The weights are NOT the assertion: a sinusoidal reference leaves many that cancel.
         typename LmsFilter<T>::Parameters lmsParameters;
         lmsParameters.taps = 4;
         lmsParameters.stepSize = 0.5;
@@ -912,9 +777,7 @@ namespace {
         failed |= checkClose(static_cast<double>(lms.getWeights()[2]), 0.5, 0.0,
                              "and setWeights puts a known weight vector back" + suffix);
 
-        // AdaptiveLineCanceller. Its reference is generated internally, so a pure tone at its
-        // fundamental is exactly in its span: the residual goes to zero and the recovered
-        // amplitude is the injected one.
+        // A pure tone at its fundamental is exactly in the span of its internal reference.
         typename AdaptiveLineCanceller<T>::Parameters cancellerParameters;
         cancellerParameters.fundamentalHz = fundamentalHz;
         cancellerParameters.sampleRateHz = sampleRateHz;
@@ -930,17 +793,14 @@ namespace {
             cancelled = canceller.filter(sineAt<T>(i, fundamentalHz, sampleRateHz, 3.0));
         failed |= checkClose(static_cast<double>(cancelled), 0.0, tolerance.adaptive,
                              "the line canceller removes a tone at its own fundamental" + suffix);
-        // hypot of the two converged weights, which is the injected amplitude once the residual is
-        // at tolerance.adaptive. Measured 3.6e-15 relative for double and 3.2e-7 for float.
+        // Measured 3.6e-15 relative for double and 3.2e-7 for float; 1e-5 leaves margin.
         failed |= checkCloseRel(static_cast<double>(canceller.getHarmonicAmplitude(1)), 3.0, 1e-5,
                                 "and recovers the amplitude it cancelled" + suffix);
         failed |= check(std::isfinite(static_cast<double>(canceller.getHarmonicPhase(1)))
                             && std::isfinite(static_cast<double>(canceller.getInterferenceEstimate()))
                             && canceller.isLastInputFinite(),
                         "with a finite phase, a finite estimate and a finite last input" + suffix);
-        // The reference is a phase accumulator, so after 4000 samples it has to still be inside one
-        // turn: an accumulator that was not wrapped would be 4000*2*pi*50/1000 = 1257 radians here,
-        // and its sine would be losing digits to cancellation.
+        // A phase accumulator that was not wrapped would be 1257 radians here.
         failed |= check(canceller.getPhase() >= 0.0 && canceller.getPhase() < 2.0 * pi,
                         "and a phase accumulator still inside one turn" + suffix);
         std::vector<T> cancellerBlock(64, static_cast<T>(1));
@@ -950,8 +810,6 @@ namespace {
         canceller.resetState();
         failed |= checkClose(static_cast<double>(canceller.getWeights().front()), 0.0, 0.0,
                              "and resetState clears the weights it had learned" + suffix);
-        // mu = pi*BW/fs and BW = mu*fs/pi are each other's inverse, the same way the comb's two
-        // helpers are, and the outward leg is pinned to its closed form for the same reason.
         failed |= checkCloseRel(lineCancellerBandwidth(0.05, sampleRateHz), 0.05 * sampleRateHz / pi,
                                 1e-12, "the line canceller bandwidth helper is mu fs / pi" + suffix);
         failed |= checkCloseRel(lineCancellerStepFromBandwidth(
@@ -960,7 +818,6 @@ namespace {
         return failed;
     }
 
-    // Every class template and every free function template, for one sample type.
     template <typename T>
     int runInstantiation(const std::string& typeName, const Tolerances& tolerance) {
         bool failed{ false };
@@ -990,10 +847,8 @@ namespace {
 
     int runStreamsEveryType() {
         bool failed{ false };
-        // Explicit class instantiation does not instantiate a friend free operator<<, so every one
-        // of these has to be called from somewhere to be compiled at all. That is how
-        // StateSpaceFilter's operator<< referred to a member called lasValue_ for nine years.
-
+        // Explicit class instantiation does not instantiate a friend free operator<<, so every
+        // one of these has to be called here to be compiled at all.
         Polynomial<double> polynomial({ 1.0, 2.0, 3.0 });
         std::ostringstream polynomialStream;
         polynomialStream << polynomial;
@@ -1019,9 +874,7 @@ namespace {
         failed |= check(contains(filterText, "s: ") && contains(filterText, "lastInputFinite="),
                         "and prints its state words and the non-finite flag");
 
-        // A value that is exact in binary and distinctive in the output. The first sample seeds the
-        // filter, so lastValue_ is exactly 0.5 here: if operator<< printed some other member, or
-        // failed to print the value at all, this is the assertion that says so.
+        // The first sample seeds the filter, so the value printed is exactly 0.5 here.
         StateSpaceFilter<double> stateSpace;
         stateSpace.filter(0.5, 0.0);
         std::ostringstream stateSpaceStream;
@@ -1108,11 +961,7 @@ namespace {
         failed |= check(contains(cancellerText, "harmonic 3 cos="),
                         "and the weight pair of the last of them");
 
-        // FrequencyResponse is the one streamable type here that is not a class template, so it has
-        // no float half in the block below: freqz answers in double whatever the design it was
-        // handed is stored as. Its operator<< is a summary and not a table -- 512 points printed
-        // would bury whatever was printed beside them -- so what is asserted is the band and the
-        // extreme gains, the floor at Nyquist among them.
+        // The one streamable type that is not a class template, so it has no float half below.
         const FrequencyResponse response(freqz(butterworthLowPass<double>(4, 100.0, 1000.0)));
         std::ostringstream responseStream;
         responseStream << response;
@@ -1124,11 +973,8 @@ namespace {
         failed |= check(contains(responseText, "gainDb -400 to "),
                         "and the extreme gains, the floor among them");
 
-        // The same types, instantiated for float, because a friend operator<< is a separate
-        // specialisation for every sample type and only the one that is called gets compiled.
-        // Each one goes into a stream of its own, as above: streamed into a shared buffer they
-        // would all be greppable through each other, and "the float polynomial streams too" would
-        // be satisfied by the transfer function, which prints a polynomial of its own.
+        // Only the specialisation that is called gets compiled. Each into a stream of its own,
+        // because in a shared buffer the transfer function would satisfy every phrase below.
         Polynomial<float> floatPolynomial({ 1.0f, 2.0f, 3.0f });
         TransferFunction<float> floatDesign(rtb::Filter::butter2ndOrder<float>(100.0, 1000.0));
         DirectFormFilter<float> floatFilter(floatDesign);
@@ -1177,13 +1023,8 @@ namespace {
         return failed ? 1 : 0;
     }
 
-    // The sample type is constrained to std::floating_point, and this is how that is asserted
-    // without the assertion being unable to fail. static_assert(!requires { typename
-    // Polynomial<int>; }) written inline would not do it: an unsatisfied constraint on a template
-    // parameter is a substitution failure only in the immediate context of the requires-expression,
-    // and anything the library rejected some other way would be a hard error that stops the
-    // translation unit rather than a red test. A named concept over the type-id yields false, so
-    // both directions are assertions: the floating-point types must still work.
+    // Named concepts, because an unsatisfied constraint is a substitution failure only in the
+    // immediate context of a requires-expression: anything else is a hard error, not a red test.
     template <typename T>
     concept CanInstantiatePolynomial = requires { typename Polynomial<T>; };
 
@@ -1224,8 +1065,6 @@ namespace {
     template <typename T>
     concept CanDesignButterworth = requires { butter<T>(2u, 6.0, 1000.0); };
 
-    // So do the free functions that describe a design, which take the constraint through the
-    // SosParameters they are handed rather than on a parameter of their own.
     template <typename T>
     concept CanEvaluateFrequencyResponse = requires { freqz(SosParameters<T>{}); };
 
