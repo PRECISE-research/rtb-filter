@@ -14,12 +14,9 @@
  * -------------------------------------------------------------------------- */
 
 // The standard offline biomechanics filter: a recorded trial filtered forwards and then backwards,
-// so that the two phase responses cancel and nothing comes out delayed.
-//
-// IT CANNOT BE USED ONLINE, for two separate reasons. The backward pass starts at the end, so
-// every output sample depends on samples that have not been recorded yet; and a design meant for
-// two passes is deliberately WIDER than its cutoff -- run once, it is a filter with the wrong
-// corner. realTimeLoop is what the same job looks like when the samples are still arriving.
+// so that the two phase responses cancel and nothing comes out delayed. IT CANNOT BE USED ONLINE:
+// the backward pass starts at the end, and a design meant for two passes is deliberately WIDER than
+// its cutoff, so run once it has the wrong corner. realTimeLoop is the same job as samples arrive.
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +31,7 @@
 
 namespace {
 
-    // A recorded-style trial: one smooth movement with a small tremor on it.
+    // One smooth movement with a small tremor on it.
     std::vector<double> recordTrial(std::size_t count, std::size_t peakSample, double rateHz) {
         std::vector<double> samples(count);
         for (std::size_t i = 0; i < count; ++i) {
@@ -78,10 +75,8 @@ int main(int argc, char* argv[]) {
     SosFilter<double> online(causalDesign);
     const std::vector<double> causal = online.pass(raw);
 
-    // The movement peaks at peakSample by construction. The raw trace does not, quite: the tremor
-    // on it has a crest of its own nearby, and that is what a maximum taken off an unfiltered
-    // signal finds. It is the reason the comparison below is against the constructed sample rather
-    // than against the raw one.
+    // The movement peaks at peakSample by construction; the raw trace does not, quite, because the
+    // tremor has a crest of its own nearby, so the comparison below uses the constructed sample.
     const std::size_t rawPeak = peakIndex(raw);
     const std::size_t zeroLagPeak = peakIndex(zeroLag);
     const std::size_t causalPeak = peakIndex(causal);

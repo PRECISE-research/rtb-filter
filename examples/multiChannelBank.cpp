@@ -14,12 +14,9 @@
  * -------------------------------------------------------------------------- */
 
 // Sixteen channels of one acquisition through one design. A bank holds the coefficients once and
-// the state per channel, and processFrame takes one sample from every channel and hands one sample
-// back to every channel -- which is the shape a frame of data arrives in.
-//
-// It is not an approximation of running sixteen filters. Each channel's three lines are the same
-// expressions in the same order as SosFilter's, so the two agree to the last bit; this example
-// runs both and prints the difference, which is exactly zero and is asserted to be.
+// the state per channel, and processFrame takes and returns one sample per channel. It is not an
+// approximation of running sixteen filters: the expressions are SosFilter's in the same order, so
+// the difference this example prints is exactly zero and is asserted to be.
 
 #include <algorithm>
 #include <cmath>
@@ -65,9 +62,8 @@ int main(int argc, char* argv[]) {
             worstDifference = std::max(worstDifference,
                                        std::abs(filtered[channel] - oneEach[channel].filter(frame[channel])));
     }
-    // The loop above allocates nothing and copies nothing: the two buffers are made once and
-    // written in place, which is the whole point of a frame API. What is left in filtered when it
-    // ends is the last frame.
+    // The loop above allocates nothing: the two buffers are made once and written in place, which
+    // is the point of a frame API.
     const std::vector<double>& lastFrame = filtered;
 
     std::cout << bank.getChannelCount() << " channels, " << bank.getSectionCount()

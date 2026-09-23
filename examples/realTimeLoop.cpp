@@ -14,8 +14,7 @@
  * -------------------------------------------------------------------------- */
 
 // A fixed-rate loop: one sample in, one sample out, nothing allocated and nothing thrown between
-// the first sample and the last. The design is made once, before the loop starts; filter() is
-// noexcept and allocation-free, which is what makes it safe to call from a control thread.
+// the first sample and the last, which is what makes it safe to call from a control thread.
 //
 // Every constant below is a local rather than a file-scope one, so that no name here can hide a
 // parameter of the same name inside a template this file instantiates (MSVC /W4 C4459).
@@ -34,7 +33,6 @@
 
 namespace {
 
-    // Stands in for the sensor: a 1 Hz movement with mains interference on top of it.
     double readSensor(std::size_t sample, double rateHz, double lineHz) {
         const double seconds = static_cast<double>(sample) / rateHz;
         return std::sin(2.0 * std::numbers::pi * 1.0 * seconds)
@@ -53,9 +51,8 @@ int main(int argc, char* argv[]) {
 
     SosFilter<double> lowPass(butterworthLowPass<double>(4, cornerHz, rateHz));
 
-    // The samples are generated up front so that the timed loop below holds the filter and nothing
-    // else. Measured on this machine, the two std::sin calls a sample costs about twice what
-    // filtering it does, so a loop that did both would be reporting the sine generator.
+    // Generated up front so that the timed loop holds the filter and nothing else: the two
+    // std::sin calls a sample cost about twice what filtering it does.
     std::vector<double> raw(count);
     for (std::size_t i = 0; i < count; ++i)
         raw[i] = readSensor(i, rateHz, lineHz);
@@ -66,8 +63,8 @@ int main(int argc, char* argv[]) {
         filtered[i] = lowPass.filter(raw[i]);
     const auto elapsed = std::chrono::steady_clock::now() - started;
 
-    // What is left of the 50 Hz line in the settled part of the output, by correlation against it.
-    // The window is a whole number of periods of both 1 Hz and 50 Hz, so nothing else leaks in.
+    // What is left of the 50 Hz line, by correlation. The window is a whole number of periods of
+    // both 1 Hz and 50 Hz, so nothing else leaks in.
     double cosine = 0.0;
     double sine = 0.0;
     for (std::size_t i = settledFrom; i < count; ++i) {
@@ -77,11 +74,8 @@ int main(int argc, char* argv[]) {
     }
     const double residual = 2.0 * std::hypot(cosine, sine) / static_cast<double>(count - settledFrom);
 
-    // Only an optimised build's timing is worth reading: measured on this machine the same loop
-    // reports single-digit nanoseconds a sample built /O2 and about five times that built for
-    // debugging, and the run-to-run spread on a loaded machine is wide enough that only the order
-    // of magnitude means anything either way. NDEBUG rather than a compiler-specific macro,
-    // because that is the one every toolchain here defines for an optimised build.
+    // Only an optimised build's timing is worth reading: the same loop reports single-digit
+    // nanoseconds a sample built /O2 and about five times that built for debugging.
 #ifdef NDEBUG
     const char* const buildNote = "";
 #else
@@ -89,8 +83,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     // What the roll-off costs: a causal filter cannot hand a passband back without delaying it.
-    // Nothing in this library takes that lag off, and an offline recording does not have to pay it
-    // at all -- see zeroLagOffline.
+    // An offline recording need not pay it -- see zeroLagOffline.
     std::cout << "per-sample cost "
               << std::chrono::duration<double, std::nano>(elapsed).count() / static_cast<double>(count)
               << " ns over " << count << " samples" << buildNote << "\n"
@@ -106,12 +99,9 @@ int main(int argc, char* argv[]) {
         std::cout << "wrote " << argv[1] << "\n";
     }
 
-    // WHAT A SENSOR DROPOUT DOES, which is the other half of being safe to call from a control
-    // thread. A NaN in a recursive filter is permanent: it enters the state and every later output
-    // is NaN. filter() tests each sample instead, and for a non-finite one it returns the last
-    // valid output and leaves the state alone, so the samples after the bad one are the samples
-    // they would have been had it never been offered. isLastInputFinite() is how the loop finds
-    // out, and it describes THE LAST SAMPLE OFFERED and nothing before it.
+    // WHAT A SENSOR DROPOUT DOES, the other half of being safe to call from a control thread. A
+    // non-finite sample returns the last valid output and leaves the state alone, rather than
+    // putting a permanent NaN into it; isLastInputFinite() is how the loop finds out.
     const double held = lowPass.filter(std::numeric_limits<double>::quiet_NaN());
     std::cout << "one NaN sample later: output " << held << ", held from " << filtered.back()
               << ", isLastInputFinite " << std::boolalpha << lowPass.isLastInputFinite() << "\n";

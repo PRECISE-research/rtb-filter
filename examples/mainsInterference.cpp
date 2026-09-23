@@ -16,21 +16,15 @@
 // The three ways this library takes a mains line and its harmonics out of a recording, on one
 // synthetic EMG-like trace at 2000 Hz. Which one to reach for is decided by the fundamental:
 //
-//   CombFilter             when sampleRateHz/fundamentalHz is a whole number, as 2000/50 is. One
-//                          delay line notches every harmonic at once, for three multiplies a
-//                          sample, where a notch bank reaching Nyquist here needs nineteen sections
-//                          (the 20th harmonic of 50 Hz is 1000 Hz, which IS Nyquist, and a harmonic
-//                          at or above it is dropped).
-//                          It has an exact zero at DC as well, so it is the wrong tool for a force
-//                          plate or a joint angle, whose level is the measurement.
-//   harmonicNotchBank      for any fundamental: 49.87 Hz at 2000 Hz is as exact as 50 Hz, where a
-//                          comb refuses the pair outright. DC gain 1, one section per harmonic.
-//   AdaptiveLineCanceller  when the fundamental drifts, which a grid does by a fraction of a hertz.
-//                          It learns each harmonic's amplitude and phase instead of being told.
+//   CombFilter             when sampleRateHz/fundamentalHz is a whole number, as 2000/50 is: one
+//                          delay line notches every harmonic at once. Its exact zero at DC makes it
+//                          the wrong tool for a force plate or a joint angle.
+//   harmonicNotchBank      for any fundamental, which a comb refuses. DC gain 1.
+//   AdaptiveLineCanceller  when the fundamental drifts, as a grid does by a fraction of a hertz.
 //
-// The residual printed for each is the amplitude left AT the harmonics, by correlation, rather
-// than the difference from the clean signal: all three pass the 80 Hz content, but a comb and a
-// notch bank shift its phase, and a time-domain difference would report that as interference.
+// The residual printed is the amplitude left AT the harmonics, by correlation, and not the
+// difference from the clean signal: all three pass the 80 Hz content, but a comb and a notch bank
+// shift its phase, which a time-domain difference would report as interference.
 
 #include <algorithm>
 #include <cmath>
@@ -46,8 +40,8 @@
 
 namespace {
 
-    // An 80 Hz burst modulated at 1 Hz: not EMG, but the same part of the spectrum. Both rates
-    // divide the analysis window below exactly, so none of it leaks into the mains bins.
+    // Not EMG, but the same part of the spectrum. Both rates divide the analysis window exactly,
+    // so none of it leaks into the mains bins.
     double emgLike(std::size_t sample, double rateHz) {
         const double t = static_cast<double>(sample) / rateHz;
         return (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * 1.0 * t))
@@ -92,8 +86,6 @@ int main(int argc, char* argv[]) {
     for (std::size_t i = 0; i < count; ++i)
         raw[i] = emgLike(i, rateHz) + interference(i, rateHz, lineHz);
 
-    // Designated initialisers, so that what is set is visible beside what it is set to and the
-    // defaults the class documents are left alone rather than restated.
     CombFilter<double> comb({ .fundamentalHz = lineHz, .sampleRateHz = rateHz, .feedback = 0.95 });
     std::vector<double> combed(count);
     comb.process(raw, combed);
@@ -111,11 +103,8 @@ int main(int argc, char* argv[]) {
     const double leftByComb = worstHarmonic(combed, settledFrom, lineHz, rateHz);
     const double leftByBank = worstHarmonic(notched, settledFrom, lineHz, rateHz);
     const double leftByCanceller = worstHarmonic(cancelled, settledFrom, lineHz, rateHz);
-    // getHarmonicAmplitude reads the weights AS THEY STAND, which is not a converged estimate of
-    // the 0.8 that went in: measured over the settled half it wanders between 0.735 and 0.866,
-    // which is the gradient noise the 80 Hz content drives into an algorithm that is still
-    // adapting. Compare it with 0.8 to see that the canceller found the line, not to read an
-    // amplitude off it.
+    // getHarmonicAmplitude reads the weights AS THEY STAND, not a converged estimate of the 0.8
+    // that went in: over the settled half it wanders between 0.735 and 0.866.
     std::cout << "worst harmonic left over the last " << count - settledFrom
               << " samples, injected 0.8 / 0.4 / 0.2:\n"
               << "  untouched       " << leftUntouched << "\n"

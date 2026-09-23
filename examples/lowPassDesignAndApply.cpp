@@ -14,7 +14,7 @@
  * -------------------------------------------------------------------------- */
 
 // Design a Butterworth low-pass, see what it is made of, run a signal through it one sample at a
-// time, and check what came out against the gain the design promises at its cutoff.
+// time, and check what came out against the gain the design promises.
 
 #include <cmath>
 #include <cstddef>
@@ -30,13 +30,11 @@ int main() {
     constexpr std::size_t count = 2000;
     constexpr std::size_t settledFrom = count / 2;
 
-    // Second order, 6 Hz, for a stream sampled at 1000 Hz: one second-order section.
     const SosParameters<double> design = butterworthLowPass<double>(2, 6.0, 1000.0);
     std::cout << design << "\n";
 
-    // A movement AT the cutoff, with mains on top of it. The second half of the run is a whole
-    // number of periods of both and the start-up transient is long dead by then, so correlating it
-    // against 6 Hz measures the gain the FILTER applied, not the one the design promises.
+    // The second half of the run is a whole number of periods of both and the transient is dead by
+    // then, so correlating it against 6 Hz measures the gain the FILTER applied.
     SosFilter<double> lowPass(design);
     double filtered = 0.0;
     double cosine = 0.0;

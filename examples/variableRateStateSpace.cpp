@@ -14,19 +14,14 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// A stream whose samples do not arrive on a clock -- a motion capture system dropping the odd
-// frame, a device timestamping in its own time base -- filtered without being resampled first, and
+// A stream whose samples do not arrive on a clock, filtered without being resampled first, and
 // giving back the velocity and the acceleration OF THE FILTERED SIGNAL rather than a difference
-// taken afterwards of something that has already been smoothed.
-//
-// filter(value, time) works the step out from the timestamps; filterTimeStep(value, dt) is handed
-// it. They are peers, and the second is the one to prefer when the timestamps are epoch-sized: a
-// double holds about 2.4e-7 s of resolution near 1.8e9 s, where a Unix or ROS 2 clock sits, so a
-// 1 ms step arrives quantised and no longer uniform.
+// taken afterwards of something already smoothed. filter(value, time) works the step out from the
+// timestamps; filterTimeStep(value, dt) is handed it and is the one to prefer when the timestamps
+// are epoch-sized.
 //
 // The signal below is a ramp. IF IT WERE A JOINT ANGLE IT WOULD HAVE TO BE UNWRAPPED FIRST: this is
-// a linear filter on a scalar, so an angle that jumps from +pi to -pi has that jump filtered, and
-// the output swings across the whole range on its way over.
+// a linear filter on a scalar, so a jump from +pi to -pi is filtered like any other.
 
 #include <cmath>
 #include <cstddef>
@@ -39,8 +34,7 @@
 
 namespace {
 
-    // Deterministic jitter of +-30 % on the nominal step. The timestamps stay strictly increasing,
-    // which is what the filter asks of them.
+    // Deterministic jitter of +-30 %, which keeps the timestamps strictly increasing.
     double jitteredStep(std::size_t sample, double nominal) {
         return nominal * (1.0 + 0.3 * std::sin(0.7 * static_cast<double>(sample)));
     }
@@ -59,9 +53,8 @@ int main(int argc, char* argv[]) {
     StateSpaceFilter<double> jittered(parameters);
     StateSpaceFilter<double> fixedRate(parameters);
 
-    // A ramp, so that the settled answers are known from the signal and not from the filter: the
-    // velocity is the slope, the acceleration is zero, and the value trails the input by the
-    // filter's group delay, 0.2251/cutoffHz seconds.
+    // A ramp, so that the settled answers are known from the signal: the velocity is the slope, the
+    // acceleration is zero, and the value trails the input by the group delay, 0.2251/cutoffHz.
     std::vector<double> times(count);
     std::vector<double> values(count);
     std::vector<double> filtered(count);
@@ -109,10 +102,9 @@ int main(int argc, char* argv[]) {
                   << jittered.getFilteredSecondDerivative() << "\n";
         return EXIT_FAILURE;
     }
-    // The lag is the number this filter is chosen for, and the only one of the three that a
-    // low-pass with the wrong recursion in it would get wrong: a ramp through any unit-DC-gain
-    // smoother still comes out with the slope as its velocity and zero as its acceleration. The
-    // measured error against 0.2251/cutoffHz is 8.6e-6 s, so 1e-3 s is a margin of about 100.
+    // The lag is the only one of the three that a low-pass with the wrong recursion would get
+    // wrong: a ramp through any unit-DC-gain smoother comes out with the slope as its velocity and
+    // zero as its acceleration. Measured 8.6e-6 s from 0.2251/cutoffHz, so 1e-3 s leaves margin.
     if (std::abs(jitteredLag - publishedLag) > 1e-3 || std::abs(fixedRateLag - publishedLag) > 1e-3) {
         std::cerr << "expected both streams to lag by 0.2251/" << cornerHz << " = " << publishedLag
                   << " s, got " << jitteredLag << " s and " << fixedRateLag << " s\n";

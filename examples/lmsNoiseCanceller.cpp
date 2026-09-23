@@ -13,14 +13,9 @@
  * limitations under the License.                                             *
  * -------------------------------------------------------------------------- */
 
-// Interference removed with a REFERENCE CHANNEL rather than with a frequency: an accelerometer on
-// the frame for motion artefact, a spare electrode for mains, the drive current for a stimulator.
-// The canceller adapts an FIR from the reference towards whatever of it is in the measurement, and
-// returns what is left -- so the interference does not have to sit at a known frequency, or stay
-// at one. That is the thing a notch cannot do.
-//
-// Here the interference reaches the measurement through a three-tap path the canceller is never
-// told about. What it learns is that path.
+// Interference removed with a REFERENCE CHANNEL rather than with a frequency, so it does not have
+// to sit at a known frequency or stay at one. Here it reaches the measurement through a three-tap
+// path the canceller is never told about, and what the canceller learns is that path.
 
 #include <array>
 #include <cmath>
@@ -51,11 +46,10 @@ int main(int argc, char* argv[]) {
     constexpr double rateHz = 1000.0;
     constexpr std::size_t count = 40000;
     constexpr std::size_t settledFrom = count / 2;
-    // The path from the reference sensor to the measurement. The canceller is never told it.
     constexpr std::array<double, 3> leakPath{ 0.6, -0.3, 0.15 };
 
-    // mt19937_64's raw output, scaled by hand: uniform_real_distribution is not specified to give
-    // the same numbers on two implementations, and this example is also a test.
+    // Scaled by hand because uniform_real_distribution is not specified to give the same numbers on
+    // two implementations, and this example is also a test.
     std::mt19937_64 source(12345);
     std::vector<double> reference(count);
     for (std::size_t i = 0; i < count; ++i)
@@ -71,11 +65,9 @@ int main(int argc, char* argv[]) {
         desired[i] = wanted[i] + leaked;
     }
 
-    // Eight taps for a three-tap path, which is deliberately more than LmsFilter's note advises:
-    // in the field the path length is what you do not know, and the five extra weights are the
-    // price of not having to guess it. They are not free -- each one is driven by the signal alone
-    // and adds gradient noise to the output -- so a path whose length IS known gets exactly that
-    // many taps.
+    // Eight taps for a three-tap path, deliberately more than LmsFilter's note advises: in the
+    // field the path length is what you do not know. The five extra weights are not free -- each
+    // adds gradient noise to the output -- so a path whose length IS known gets exactly that many.
     LmsFilter<double>::Parameters parameters;
     parameters.taps = 8;
     parameters.stepSize = 0.002;

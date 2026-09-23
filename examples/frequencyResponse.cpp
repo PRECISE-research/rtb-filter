@@ -14,14 +14,9 @@
  * -------------------------------------------------------------------------- */
 
 // What a design does to every frequency, written out as a CSV to plot: the Bode dump, in hertz and
-// on a log grid.
-//
-// The grid is logarithmic by default because of what these filters are. A 6 Hz low-pass at 1000 Hz
-// does everything interesting in the bottom one per cent of the band, and one point per hertz
-// spends five of its five hundred points below the cutoff the design is named after. The default
-// band starts four decades below the SAMPLE RATE and stops AT Nyquist, which is where a low-pass
-// puts its transmission zero -- so the last row carries the gain floor, -400 dB, and a phase of
-// nan, because a magnitude of exactly zero has no phase to report.
+// on a log grid, because a 6 Hz low-pass at 1000 Hz does everything interesting in the bottom one
+// per cent of the band. The default band stops AT Nyquist, where a low-pass puts its transmission
+// zero, so the last row carries the gain floor of -400 dB and a phase of nan.
 
 #include <cmath>
 #include <cstddef>
@@ -46,23 +41,20 @@ int main(int argc, char* argv[]) {
     const FrequencyResponse response = freqz(design, gridPoints);
     std::cout << response << "\n";
 
-    // Four rows out of the 512, to show what the CSV holds.
     std::cout << "frequencyHz,gainDb,phaseRad\n";
     for (std::size_t i : { std::size_t{ 0 }, gridPoints / 4, gridPoints / 2, gridPoints - 1 })
         std::cout << response.frequencyHz[i] << ',' << response.gainDb[i] << ',' << response.phaseRad[i] << '\n';
 
-    // The grid point nearest the cutoff. groupDelaySeconds is a central difference of the unwrapped
-    // phase, so it wants its frequency in the interior of the grid, which 6 Hz is.
+    // groupDelaySeconds is a central difference of the unwrapped phase, so it wants a frequency in
+    // the interior of the grid, which 6 Hz is.
     std::size_t nearestToCorner = 0;
     for (std::size_t i = 1; i < gridPoints; ++i)
         if (std::abs(response.frequencyHz[i] - cornerHz)
             < std::abs(response.frequencyHz[nearestToCorner] - cornerHz))
             nearestToCorner = i;
 
-    // Two delays, and they are not the same number. butterworthDcGroupDelay answers for DC, and a
-    // Butterworth's delay rises towards its corner -- it peaks just below it. What a real-time
-    // caller feels is the delay over the band it is KEEPING, so the corner figure is the one to
-    // budget against and the DC one is the best case.
+    // Two delays, and not the same number: a Butterworth's delay rises towards its corner, so the
+    // corner figure is the one a real-time caller budgets against and the DC one is the best case.
     const double gainAtCornerDb = 20.0 * std::log10(std::abs(responseAtHz(design, cornerHz)));
     std::cout << "gain at the " << cornerHz << " Hz cutoff " << gainAtCornerDb << " dB\n"
               << "group delay " << 1000.0 * butterworthDcGroupDelay(designOrder, cornerHz) << " ms at DC, "
@@ -95,9 +87,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "expected -3.0103 dB at the cutoff, got " << gainAtCornerDb << " dB\n";
         return EXIT_FAILURE;
     }
-    // The grid itself, which is the half of freqz nothing above reads: both ends exactly on the
-    // default band, and a constant ratio between neighbours because the grid is logarithmic. A
-    // linear grid lands on the same two ends and fails the ratio.
+    // A linear grid lands on the same two ends and fails the constant ratio.
     if (std::abs(response.frequencyHz.front() - rateHz / 1.0e4) > 1e-12
         || std::abs(response.frequencyHz.back() - rateHz / 2.0) > 1e-12) {
         std::cerr << "expected the default band " << rateHz / 1.0e4 << " to " << rateHz / 2.0 << " Hz, got "
@@ -112,10 +102,9 @@ int main(int argc, char* argv[]) {
             return EXIT_FAILURE;
         }
     }
-    // And every gain in the column against the closed form of a bilinear-transformed Butterworth,
-    // |H| = 1/sqrt(1 + (tan(pi f/fs)/tan(pi fc/fs))^(2N)), which owes this library nothing. The
-    // last point is left out: the gain there is the -400 dB floor and the closed form is -inf.
-    // Measured, the two agree over the other 511 points to 3.1e-12 dB.
+    // Every gain against the closed form of a bilinear-transformed Butterworth, which owes this
+    // library nothing; measured, the two agree to 3.1e-12 dB. The last point is left out because
+    // its gain is the -400 dB floor and the closed form is -inf there.
     for (std::size_t i = 0; i + 1 < gridPoints; ++i) {
         const double warped = std::tan(std::numbers::pi * response.frequencyHz[i] / rateHz)
                             / std::tan(std::numbers::pi * cornerHz / rateHz);

@@ -1,19 +1,14 @@
 # One example per thing the library is reached for, each self-contained and each a registered test.
 #
 # EVERY EXAMPLE ASSERTS SOMETHING and returns non-zero when the answer is wrong, which is what lets
-# it be registered with add_test: the conventions do not register a program that only prints. So an
-# example that stops compiling, stops running, or quietly stops being right is a red test rather
-# than a file nobody opens. The pre-1.0 demo that lived here printed CSVs and always exited 0, and
-# the proof it carried -- that an unmodified pre-1.0 consumer still compiles through the deprecated
-# rtb::Filter shim -- is now in test/testCompatibilityShim.cpp and in the packaging consumer, which
-# assert it instead of leaving it to be noticed.
+# it be registered with add_test: an example that stops being right is then a red test rather than a
+# file nobody opens.
 #
 # Any CSV is written only when an output path is passed on the command line, so the registered runs
 # write no files and can share a working directory.
 #
-# Warning flags belong on the targets this project compiles and not on the INTERFACE library, which
-# would push them onto every consumer's build. Nothing here writes a deprecated spelling, so the
-# flags stay clean without exceptions.
+# Warning flags go on the targets this project compiles and not on the INTERFACE library, which
+# would push them onto every consumer's build.
 function(filter_add_example name)
     add_executable(${name} ${name}.cpp)
     target_link_libraries(${name} PRIVATE rtb::Filter)
@@ -28,9 +23,9 @@ function(filter_add_example name)
     else()
         target_compile_options(${name} PRIVATE -Wall)
     endif()
-    # enable_testing() runs at the top level only when FILTER_BUILD_TESTING is on, and an add_test
-    # without it registers nothing at all rather than failing, so the guard is what makes the two
-    # options independent: examples on and testing off builds them and registers none.
+    # enable_testing() runs only when FILTER_BUILD_TESTING is on, and an add_test without it
+    # registers nothing rather than failing, so this guard is what keeps the two options
+    # independent.
     if(FILTER_BUILD_TESTING)
         add_test(NAME example.${name} COMMAND ${name})
     endif()
