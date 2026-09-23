@@ -99,15 +99,14 @@ control thread.
 
 ## 5. Comments
 
-**A comment earns its place by saying why, not what, and by being true.** Keep a measurement, a
-defect and how it was found, a decision and what it rejected, an invariant that is not visible
-locally. `Types.h` records that the Jury stability condition matched 400000 random coefficient pairs
-with zero mismatches, and that a root finder calls a stable order-8 design unstable; that is why
-nobody re-proposes root finding.
+**As few as possible, and none on code that says what it does.** A comment earns its place only by
+stating a why the code cannot show: an invariant, a compiler quirk being worked around, or the
+measurement behind a tolerance or a threshold, in one or two lines with the number. Derivations,
+rejected alternatives and measurement stories belong in `doc/`, not next to the code.
 
-Delete narration of a refactor that has landed, and anything false: a wrong comment is worse than
-no comment, because it is trusted. When behaviour changes, check the comments around it in the
-same commit.
+Delete anything that narrates what the code does, restates a name, or has become false: a wrong
+comment is worse than no comment, because it is trusted. When behaviour changes, check the comments
+around it in the same commit.
 
 ## 6. Tests
 
