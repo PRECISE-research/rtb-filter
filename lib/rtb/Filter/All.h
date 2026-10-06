@@ -33,6 +33,7 @@
 #include "FrequencyResponse.h"
 #include "LmsFilter.h"
 #include "Polynomial.h"
+#include "Sample.h"
 #include "SosFilter.h"
 #include "SosFilterBank.h"
 #include "StateSpaceFilter.h"

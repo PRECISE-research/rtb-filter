@@ -50,12 +50,12 @@ namespace rtb {
             }
         }// namespace detail
 
-        template <std::floating_point T>
+        template <Sample T>
         SosFilter<T>::SosFilter(const Parameters& parameters) {
             setParameters(parameters);
         }
 
-        template <std::floating_point T>
+        template <Sample T>
         void SosFilter<T>::setParameters(const Parameters& parameters) {
             if (parameters.sections.empty())
                 throw std::invalid_argument("SosFilter::setParameters: sections must not be empty, got "
@@ -96,8 +96,8 @@ namespace rtb {
             resetState();
         }
 
-        template <std::floating_point T>
-        T SosFilter<T>::filter(T x) noexcept {
+        template <Sample T>
+        T SosFilter<T>::filter(T x) noexcept(std::floating_point<T>) {
             if (!std::isfinite(x)) {
                 lastInputFinite_ = false;
                 return lastOutput_;
@@ -109,8 +109,8 @@ namespace rtb {
             return x;
         }
 
-        template <std::floating_point T>
-        void SosFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept {
+        template <Sample T>
+        void SosFilter<T>::process(std::span<const T> in, std::span<T> out) noexcept(std::floating_point<T>) {
             assert(in.size() == out.size());
             // Sample i is read before it is written, which is what makes this correct when the two
             // spans are the same memory.
@@ -118,12 +118,12 @@ namespace rtb {
                 out[i] = filter(in[i]);
         }
 
-        template <std::floating_point T>
-        void SosFilter<T>::process(std::span<T> samples) noexcept {
+        template <Sample T>
+        void SosFilter<T>::process(std::span<T> samples) noexcept(std::floating_point<T>) {
             process(std::span<const T>(samples), samples);
         }
 
-        template <std::floating_point T>
+        template <Sample T>
         void SosFilter<T>::resetState() noexcept {
             for (Biquad<T>& section : sections_)
                 section.resetState();
@@ -131,8 +131,8 @@ namespace rtb {
             lastInputFinite_ = true;
         }
 
-        template <std::floating_point T>
-        void SosFilter<T>::resetState(T steadyValue) noexcept {
+        template <Sample T>
+        void SosFilter<T>::resetState(T steadyValue) noexcept(std::floating_point<T>) {
             // A non-finite seed would go straight into every section's state and from there into
             // every later output, while isLastInputFinite() went on reporting true.
             if (!std::isfinite(steadyValue)) {
@@ -153,7 +153,7 @@ namespace rtb {
             lastInputFinite_ = true;
         }
 
-        template <std::floating_point T>
+        template <Sample T>
         std::vector<T> SosFilter<T>::pass(const std::vector<T>& values, InitialState initialState) {
             if (initialState == InitialState::SteadyState && !values.empty())
                 resetState(values.front());
@@ -167,8 +167,8 @@ namespace rtb {
             return filtered;
         }
 
-        template <std::floating_point T>
-        std::size_t SosFilter<T>::getDefaultPadLength() const noexcept {
+        template <Sample T>
+        std::size_t SosFilter<T>::getDefaultPadLength() const noexcept(std::floating_point<T>) {
             // A filter with no design has no default to report; the formula below would answer 3,
             // for a filter filtfilt refuses outright.
             if (p_.sections.empty())
@@ -227,7 +227,7 @@ namespace rtb {
             }
         }// namespace detail
 
-        template <std::floating_point T>
+        template <Sample T>
         std::vector<T> SosFilter<T>::filtfilt(const std::vector<T>& values, PadMode padMode,
                                               std::size_t padLength) const {
             if (sections_.empty())
@@ -261,16 +261,17 @@ namespace rtb {
                                   working.end() - static_cast<std::ptrdiff_t>(edge));
         }
 
-        template <std::floating_point T>
-        std::complex<double> SosFilter<T>::getResponseAt(double radiansPerSample) const noexcept {
+        template <Sample T>
+        std::complex<double> SosFilter<T>::getResponseAt(double radiansPerSample) const noexcept
+            requires std::floating_point<T> {
             std::complex<double> response(1.0, 0.0);
             for (const Biquad<T>& section : sections_)
                 response *= section.getResponseAt(radiansPerSample);
             return response;
         }
 
-        template <std::floating_point T>
-        TransferFunction<T> SosFilter<T>::toTransferFunction() const {
+        template <Sample T>
+        auto SosFilter<T>::toTransferFunction() const requires std::floating_point<T> {
             Polynomial<T> numerator({ T{ 1 } });
             Polynomial<T> denominator({ T{ 1 } });
             for (const BiquadCoefficients<T>& c : p_.sections) {
@@ -280,7 +281,7 @@ namespace rtb {
             return TransferFunction<T>(numerator, denominator, p_.sampleRateHz);
         }
 
-        template <std::floating_point T>
+        template <Sample T>
         std::ostream& operator<<(std::ostream& os, const SosFilter<T>& filter) {
             os << "SosFilter over " << filter.getParameters();
             const std::vector<Biquad<T>>& sections = filter.getSections();

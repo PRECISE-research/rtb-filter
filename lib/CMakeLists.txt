@@ -12,6 +12,7 @@ set(Filter_HEADERS rtb/Filter/AdaptiveLineCanceller.h
                    rtb/Filter/FrequencyResponse.h
                    rtb/Filter/LmsFilter.h
                    rtb/Filter/Polynomial.h
+                   rtb/Filter/Sample.h
                    rtb/Filter/SosFilter.h
                    rtb/Filter/SosFilterBank.h
                    rtb/Filter/StateSpaceFilter.h

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "Biquad.h"
+#include "Sample.h"
 #include "TransferFunction.h"
 #include "Types.h"
 
@@ -46,7 +47,7 @@ namespace rtb {
         // check: the test is one comparison per sample rather than one per section.
         //
         // Distinct objects are safe to use from different threads. One object is not.
-        template <std::floating_point T = double>
+        template <Sample T = double>
         class SosFilter {
 
         public:
@@ -65,13 +66,13 @@ namespace rtb {
             // Const, so a caller cannot change a coefficient behind setParameters' validation.
             [[nodiscard]] const std::vector<Biquad<T>>& getSections() const noexcept { return sections_; }
 
-            T filter(T x) noexcept;
+            T filter(T x) noexcept(std::floating_point<T>);
 
             // They do NOT reset the state, so filtering a long signal in blocks is the same as
             // filtering it in one call, and they are correct when out and in are the same memory.
             // A size mismatch is a programming error: assert in debug, undefined otherwise.
-            void process(std::span<const T> in, std::span<T> out) noexcept;
-            void process(std::span<T> samples) noexcept;
+            void process(std::span<const T> in, std::span<T> out) noexcept(std::floating_point<T>);
+            void process(std::span<T> samples) noexcept(std::floating_point<T>);
 
             void resetState() noexcept;
 
@@ -79,7 +80,7 @@ namespace rtb {
             // steadyValue. The seeding is CHAINED -- section k from the steady OUTPUT of k-1, which
             // is what it sees -- as scipy.signal.sosfilt_zi chains, to 4.4e-16 across the goldens.
             // A NON-FINITE steadyValue resets to rest, because a seed goes straight into the state.
-            void resetState(T steadyValue) noexcept;
+            void resetState(T steadyValue) noexcept(std::floating_point<T>);
 
             // Offline convenience: reset, filter the whole signal, return it. The default zero
             // state is what a streaming filter does, so pass() and a live loop agree sample for
@@ -109,7 +110,7 @@ namespace rtb {
 
             // The pad length filtfilt() uses when it is given 0, for a caller deciding whether its
             // recording is long enough before it calls. A filter with no sections answers 0.
-            [[nodiscard]] std::size_t getDefaultPadLength() const noexcept;
+            [[nodiscard]] std::size_t getDefaultPadLength() const noexcept(std::floating_point<T>);
 
             // False when the last sample offered was a NaN or an infinity, true again after the
             // next finite one. It says nothing about the samples before the last one.
@@ -117,12 +118,17 @@ namespace rtb {
 
             // H(z) at z = exp(j*radiansPerSample): the product of the section responses. Always
             // evaluated in double, whatever the sample type.
-            [[nodiscard]] std::complex<double> getResponseAt(double radiansPerSample) const noexcept;
+            [[nodiscard]] std::complex<double> getResponseAt(double radiansPerSample) const noexcept
+                requires std::floating_point<T>;
 
             // The cascade expanded into one numerator and one denominator, FOR ANALYSIS ONLY.
             // NEVER FILTER WITH THE RESULT: it is the expansion described at the top of this file,
             // and at order 8 it reads 0.897 after 200000 samples of a unit step.
-            [[nodiscard]] TransferFunction<T> toTransferFunction() const;
+            //
+            // auto, which is TransferFunction<T>: a trailing requires-clause does not keep a declared
+            // return type from being formed when the class is, and TransferFunction<torch::Tensor>
+            // fails its own constraint.
+            [[nodiscard]] auto toTransferFunction() const requires std::floating_point<T>;
 
         private:
             Parameters p_{};
@@ -131,7 +137,7 @@ namespace rtb {
             bool lastInputFinite_{ true };
         };
 
-        template <std::floating_point T>
+        template <Sample T>
         std::ostream& operator<<(std::ostream& os, const SosFilter<T>& filter);
     }// namespace filter
 }// namespace rtb
