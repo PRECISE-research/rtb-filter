@@ -183,7 +183,7 @@ output at lag 1 or more runs through the state.
 
 | call | effect |
 |---|---|
-| `setTruncateStateGradient(true)` | every committed state, including the held output, is detached; the returned `y` stays live, so `dy_n/dx_0` is 0 for `n >= 1` |
+| `setTruncateStateGradient(true)` | every committed state, a seeded one and the held output included, is detached; the returned `y` stays live, so `dy_n/dx_0` is 0 for `n >= 1` |
 | `detachState()` | cuts the graph now |
 | `resetState()` | sets undefined handles, so there is no graph |
 | `resetState(steadyValue)` | **keeps the seed's graph** unless truncating |

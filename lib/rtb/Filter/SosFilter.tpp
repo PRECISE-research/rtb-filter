@@ -268,11 +268,6 @@ namespace rtb {
                 const T finite = Ops::isFinite(steadyValue);
                 const bool allFinite = Ops::allTrue(finite);
                 T level = allFinite ? steadyValue : Ops::where(finite, steadyValue, Ops::zerosLike(steadyValue));
-                // The seed keeps its gradient unless truncating: filtfilt seeds each pass from the
-                // padded signal's first sample, and detaching it here would make the gradient wrong
-                // within a transient of both ends. A caller that wants a detached seed passes one.
-                if (truncateStateGradient_)
-                    level = Ops::detach(level);
 
                 for (Biquad<T>& section : sections_) {
                     section.resetState(level);
@@ -291,6 +286,14 @@ namespace rtb {
                 }
                 lastOutput_ = level;
                 lastInputFinite_ = true;
+
+                // The seed keeps its gradient unless truncating: filtfilt seeds each pass from the
+                // padded signal's first sample, and detaching it would make the gradient wrong within
+                // a transient of both ends. A caller that wants a detached seed passes one. Truncating
+                // detaches the seeded states and the held output whole, as it does every committed
+                // state, because they are functions of the coefficients as well as of the seed.
+                if (truncateStateGradient_)
+                    detachState();
             }
         }
 

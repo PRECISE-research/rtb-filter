@@ -1192,6 +1192,55 @@ namespace {
         failed |= check(cutGradients == 0, "and dy_n/dx_0 is exactly 0 for every n >= 1, under truncation and "
                                            "after detachState, non-zero gradients "
                                                + std::to_string(cutGradients));
+
+        // Truncation cuts a seeded state too: it is a function of the coefficients as well as of the
+        // seed. With the state cut, the first output of a one-section cascade is b0 x plus a constant,
+        // so of the five coefficients only b0 takes a gradient from it, and that gradient is sum(x);
+        // and the held output, all a NaN sample returns, takes none.
+        const std::vector<double> seedLevels{ 700.0, -3.25, 1.0 };
+        const Tensor seed = tensorOf(seedLevels, { 3 });
+        const Tensor allNan = torch::full({ 3 }, std::numeric_limits<double>::quiet_NaN(), torch::kDouble);
+        const auto trainable = torch::TensorOptions(torch::kDouble).requires_grad(true);
+        SosFilter<Tensor> live(convertParameters<Tensor>(twoSectionDesign()));
+        const SosParameters<Tensor> twoSections = convertParameters<Tensor>(twoSectionDesign(), trainable);
+        SosFilter<Tensor> truncated(twoSections);
+        truncated.setTruncateStateGradient(true);
+        live.resetState(seed);
+        truncated.resetState(seed);
+        std::size_t liveWords{ 0 };
+        BitComparison seededValues;
+        for (std::size_t k = 0; k < truncated.getSectionCount(); ++k) {
+            const Biquad<Tensor>& section = truncated.getSections()[k];
+            liveWords += (section.getState1().requires_grad() ? 1 : 0) + (section.getState2().requires_grad() ? 1 : 0);
+            compareBits(seededValues, section.getState1(), elementsOf<double>(live.getSections()[k].getState1()));
+            compareBits(seededValues, section.getState2(), elementsOf<double>(live.getSections()[k].getState2()));
+        }
+        const Tensor held = truncated.filter(allNan);
+        compareBits(seededValues, held, elementsOf<double>(live.filter(allNan)));
+        held.sum().backward();
+        for (const BiquadCoefficients<Tensor>& c : twoSections.sections) {
+            for (const Tensor& coefficient : { c.b0, c.b1, c.b2, c.a1, c.a2 })
+                liveWords += (coefficient.grad().defined() && coefficient.grad().item<double>() != 0.0) ? 1 : 0;
+        }
+        failed |= check(liveWords == 0, "truncating, resetState(steadyValue) leaves neither a seeded state nor the "
+                                        "held output in the graph of trainable coefficients, live ones "
+                                            + std::to_string(liveWords));
+        failed |= checkBitEqual(seededValues, "and seeds the same values as without truncation");
+
+        const SosParameters<Tensor> oneSection =
+            convertParameters<Tensor>(parametersFromGolden(goldens::sosFilterCases[1]), trainable);
+        SosFilter<Tensor> first(oneSection);
+        first.setTruncateStateGradient(true);
+        first.resetState(seed);
+        const Tensor x = tensorOf(std::vector<double>{ 0.5, 2.0, -1.25 }, { 3 });
+        first.filter(x).sum().backward();
+        const BiquadCoefficients<Tensor>& c = oneSection.sections[0];
+        std::size_t throughTheSeed{ 0 };
+        for (const Tensor& coefficient : { c.b1, c.b2, c.a1, c.a2 })
+            throughTheSeed += (coefficient.grad().defined() && coefficient.grad().item<double>() != 0.0) ? 1 : 0;
+        failed |= check(throughTheSeed == 0, "and dy_0/d(b1, b2, a1, a2) is 0 after a truncated seeding, non-zero "
+                                             + std::to_string(throughTheSeed) + " of 4");
+        failed |= checkClose(c.b0.grad().item<double>(), 1.25, 0.0, "while dy_0/db0 is sum(x) exactly");
         return failed ? 1 : 0;
     }
 
