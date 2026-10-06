@@ -129,7 +129,9 @@ first offending element by its flat, row-major index:
 makes every coefficient a leaf that autograd tracks. Two caveats:
 
 * **An optimiser step on leaf coefficients bypasses the stability check.** The check runs in
-  `setParameters`, not in the sample loop. Call `setParameters` again after a step to re-validate.
+  `setParameters`, not in the sample loop. `isStable(filter.getParameters())` checks the stepped
+  coefficients without touching the filter. Calling `setParameters` again re-validates everything,
+  but it also resets the filter to rest and unprimed, as it does for any new design.
 * **Coefficients computed from something trainable must be set again before every forward pass.**
   `backward()` frees their graph, so a second backward through the same coefficients fails.
 
