@@ -16,17 +16,13 @@
 #ifndef rtb_Filter_TensorSample_h
 #define rtb_Filter_TensorSample_h
 
-#include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <optional>
 #include <ostream>
 #include <sstream>
-#include <stdexcept>
 #include <string>
-#include <vector>
 
 #include <torch/torch.h>
 
@@ -175,36 +171,10 @@ namespace rtb {
         // which sets the dtype, the device and requires_grad; at a floating T options is ignored.
         template <Sample T>
         [[nodiscard]] SosParameters<T> convertParameters(const SosParameters<double>& design,
-                                                         const torch::TensorOptions& options = torch::kDouble) {
-            if constexpr (std::same_as<T, double>) {
-                return design;
-            } else {
-                SosParameters<T> converted;
-                converted.sampleRateHz = design.sampleRateHz;
-                converted.sections.reserve(design.sections.size());
-                if constexpr (std::floating_point<T>) {
-                    for (const BiquadCoefficients<double>& c : design.sections)
-                        converted.sections.push_back(BiquadCoefficients<T>{ static_cast<T>(c.b0), static_cast<T>(c.b1),
-                                                                            static_cast<T>(c.b2), static_cast<T>(c.a1),
-                                                                            static_cast<T>(c.a2) });
-                } else {
-                    // Options that name no dtype would give torch's default dtype, normally kFloat,
-                    // where the default argument says kDouble.
-                    const torch::TensorOptions resolved = options.has_dtype() ? options : options.dtype(torch::kDouble);
-                    const c10::ScalarType dtype = resolved.dtype().toScalarType();
-                    if (!c10::isFloatingType(dtype))
-                        throw std::invalid_argument(std::string("convertParameters: options must name a "
-                                                                "floating-point dtype, got k")
-                                                    + c10::toString(dtype));
-                    for (const BiquadCoefficients<double>& c : design.sections)
-                        converted.sections.push_back(BiquadCoefficients<T>{
-                            torch::tensor(c.b0, resolved), torch::tensor(c.b1, resolved), torch::tensor(c.b2, resolved),
-                            torch::tensor(c.a1, resolved), torch::tensor(c.a2, resolved) });
-                }
-                return converted;
-            }
-        }
+                                                         const torch::TensorOptions& options = torch::kDouble);
     }// namespace filter
 }// namespace rtb
+
+#include "TensorSample.tpp"
 
 #endif

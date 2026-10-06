@@ -31,6 +31,7 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
                                    rtb/Filter/SosFilter.tpp
                                    rtb/Filter/SosFilterBank.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
+                                   rtb/Filter/TensorSample.tpp
                                    rtb/Filter/TransferFunction.tpp)
 
 # TensorSample.h is public and installed like the others, but it includes libtorch: nothing compiles
