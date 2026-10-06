@@ -72,8 +72,9 @@ At `torch::Tensor` the sample loop is not `noexcept`, because torch ops throw, a
 every op allocates its result. A tick of an order-4 design on an `[8]` `kDouble` sample costs about
 18 us, where eight `SosFilter<double>` cost about 45 ns, and the non-finite check reads a value back
 from the device on every tick. The tensor filters are for batches inside an autograd graph, not for a
-control thread. `ScopedDenormalsAreZero` does not reach torch's pool threads. [tensor.md](tensor.md)
-has the contract table and the measurements.
+control thread. Neither `ScopedDenormalsAreZero` nor torch's own `setFlushDenormal` is known to reach
+torch's intra-op pool threads; with `torch::set_num_threads(1)` the calling thread is the only one.
+[tensor.md](tensor.md) has the contract table and the measurements.
 
 ## Timestamps
 

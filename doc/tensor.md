@@ -161,7 +161,7 @@ torch::Tensor y = torch::stack(filter.filtfilt(xs));
 | Matches scipy goldens | 1e-12 (`sosfilt`), 1e-10 (`sosfiltfilt`) | same tolerances, and equals the double path bit for bit (`kDouble`, CPU) |
 | `getResponseAt`, `toTransferFunction` | yes | not declared; analyse the double design |
 | One object per thread | yes | yes; torch's intra-op threads live inside a single call |
-| Denormal guard (`ScopedDenormalsAreZero`) | per calling thread | does not reach torch's pool threads; use torch's own, `at::globalContext().setFlushDenormal(true)` |
+| Denormal guard (`ScopedDenormalsAreZero`) | per calling thread | the calling thread only; neither it nor torch's `setFlushDenormal` is known to reach torch's intra-op pool threads, and with `torch::set_num_threads(1)` the calling thread is the only one |
 
 The sample loop is not `noexcept` at tensors because a torch op throws `c10::Error` or
 `std::bad_alloc`, and a `noexcept` member that throws calls `std::terminate` in the middle of a
