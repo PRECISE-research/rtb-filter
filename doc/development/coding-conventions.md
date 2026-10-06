@@ -88,7 +88,10 @@ A member that has to differ at `torch::Tensor` keeps its floating text and gains
 beside it, in the same body. Five rules:
 
 1. The floating branch is the current text, inside `if constexpr (std::floating_point<T>)`, changed
-   in nothing but its indentation. The byte-identical capture of section 7 proves it.
+   in nothing but its indentation. The byte-identical capture of section 7 proves it. The tensor
+   work made one edit to floating text, and showed it byte-identical the same way: `detail::extend`
+   in `SosFilter.tpp` doubles each end sample once instead of once per padded sample, which
+   doubling being exact cannot move.
 2. The tensor branch names no torch symbol. It goes through `TensorOps<T>` and operators on `T`;
    only `TensorSample.h` defines `TensorOps`, so a build without torch still compiles the branch
    that is never instantiated.
@@ -113,7 +116,9 @@ control thread.
   `std::invalid_argument` naming the offending value: `"SosFilter::setParameters: sampleRateHz must
   be finite and positive, got ..."`. A message without the number sends the reader to a debugger.
 - **The sample loop does not.** `filter`, `process`, `resetState` and the observers are `noexcept`
-  and allocate nothing. Anything that allocates -- `pass()`, which returns a vector -- says so.
+  and allocate nothing. Anything that allocates -- `pass()`, which returns a vector -- says so. This
+  is the floating-point contract; at `torch::Tensor` the sample loop throws and allocates, and
+  [doc/tensor.md](../tensor.md) says what holds there.
 - **A non-finite input is held, not propagated.** One NaN in a recursive filter is permanent, so a
   non-finite sample returns the last valid output and leaves the state untouched; the samples after
   it are exactly the samples they would have been. A flag reports it. This confines the damage; it
