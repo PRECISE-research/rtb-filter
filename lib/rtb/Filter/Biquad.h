@@ -24,6 +24,7 @@
 #include <ostream>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 #include "Sample.h"
 #include "Types.h"
@@ -45,7 +46,9 @@ namespace rtb {
         // This is the raw atom, deliberately unguarded: filter() does not test its input for NaN or
         // infinity, does not bound-check and does not validate its coefficients. SosFilter is the
         // level that validates a design once at set-up and holds the last valid output for a
-        // non-finite input; use Biquad directly only where both are already known to be sound.
+        // non-finite input; use Biquad directly only where both are already known to be sound. At
+        // torch::Tensor it does not check a sample's layout either, and its state is primed with
+        // zeros of the first sample's.
         //
         // Distinct objects are safe to use from different threads; one object is not.
         template <Sample T = double>
@@ -63,6 +66,10 @@ namespace rtb {
             [[nodiscard]] const Coefficients& getCoefficients() const noexcept { return c_; }
 
             T filter(T x) noexcept(std::floating_point<T>) {
+                if constexpr (!std::floating_point<T>) {
+                    if (!TensorOps<T>::isDefined(s1_))
+                        s1_ = s2_ = TensorOps<T>::zerosLike(x);
+                }
                 const T y = c_.b0 * x + s1_;
                 s1_ = c_.b1 * x - c_.a1 * y + s2_;
                 s2_ = c_.b2 * x - c_.a2 * y;
@@ -86,13 +93,34 @@ namespace rtb {
             // A section with 1 + a1 + a2 == 0 has a pole at z = 1 and no finite steady state, so the
             // division below produces an infinity; SosFilter refuses such a section at set-up.
             void resetState(T steadyValue) noexcept(std::floating_point<T>) {
-                const T y = steadyValue * (c_.b0 + c_.b1 + c_.b2) / (T{ 1 } + c_.a1 + c_.a2);
-                s1_ = (c_.b1 + c_.b2) * steadyValue - (c_.a1 + c_.a2) * y;
-                s2_ = c_.b2 * steadyValue - c_.a2 * y;
+                if constexpr (std::floating_point<T>) {
+                    const T y = steadyValue * (c_.b0 + c_.b1 + c_.b2) / (T{ 1 } + c_.a1 + c_.a2);
+                    s1_ = (c_.b1 + c_.b2) * steadyValue - (c_.a1 + c_.a2) * y;
+                    s2_ = c_.b2 * steadyValue - c_.a2 * y;
+                } else {
+                    // 1.0 + a1 is bit-equal to T{ 1 } + a1 here, because the scalar takes the tensor's
+                    // dtype and addition commutes. Not in the floating branch: at float it promotes.
+                    const T y = steadyValue * (c_.b0 + c_.b1 + c_.b2) / (1.0 + c_.a1 + c_.a2);
+                    s1_ = (c_.b1 + c_.b2) * steadyValue - (c_.a1 + c_.a2) * y;
+                    s2_ = c_.b2 * steadyValue - c_.a2 * y;
+                }
             }
 
             [[nodiscard]] T getState1() const noexcept { return s1_; }
             [[nodiscard]] T getState2() const noexcept { return s2_; }
+
+            void setState(T state1, T state2) requires (!std::floating_point<T>) {
+                s1_ = std::move(state1);
+                s2_ = std::move(state2);
+            }
+
+            // Cuts the gradient at the state; the values do not change.
+            void detachState() requires (!std::floating_point<T>) {
+                if (TensorOps<T>::isDefined(s1_))
+                    s1_ = TensorOps<T>::detach(s1_);
+                if (TensorOps<T>::isDefined(s2_))
+                    s2_ = TensorOps<T>::detach(s2_);
+            }
 
             // H(z) at z = exp(j*radiansPerSample), evaluated in z^-1 by Horner. Always in double: a
             // float design evaluated in float would report the type's round-off as the filter's.
@@ -121,8 +149,13 @@ namespace rtb {
 
         template <Sample T>
         std::ostream& operator<<(std::ostream& os, const Biquad<T>& biquad) {
-            os << "Biquad " << biquad.getCoefficients() << " s1=" << biquad.getState1()
-               << " s2=" << biquad.getState2();
+            if constexpr (std::floating_point<T>) {
+                os << "Biquad " << biquad.getCoefficients() << " s1=" << biquad.getState1()
+                   << " s2=" << biquad.getState2();
+            } else {
+                os << "Biquad " << biquad.getCoefficients() << " s1=" << TensorOps<T>::describe(biquad.getState1())
+                   << " s2=" << TensorOps<T>::describe(biquad.getState2());
+            }
             return os;
         }
     }// namespace filter

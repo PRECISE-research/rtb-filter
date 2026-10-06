@@ -46,6 +46,10 @@ namespace rtb {
         // valid output and leave the state completely untouched. Biquad, the raw atom, does NOT
         // check: the test is one comparison per sample rather than one per section.
         //
+        // AT torch::Tensor (TensorSample.h) the policy applies per element, the sample loop throws and
+        // allocates, and nothing writes a tensor in place: the state advances by replacing handles,
+        // which autograd needs, and which makes a copy of a filter a snapshot of it.
+        //
         // Distinct objects are safe to use from different threads. One object is not.
         template <Sample T = double>
         class SosFilter {
@@ -130,11 +134,24 @@ namespace rtb {
             // fails its own constraint.
             [[nodiscard]] auto toTransferFunction() const requires std::floating_point<T>;
 
+            // Default false: every input-to-output path at a lag of one sample or more runs through
+            // the state. True detaches each committed state and the held output; what filter()
+            // returns stays live.
+            void setTruncateStateGradient(bool truncate) noexcept requires (!std::floating_point<T>) {
+                truncateStateGradient_ = truncate;
+            }
+            [[nodiscard]] bool getTruncateStateGradient() const noexcept requires (!std::floating_point<T>) {
+                return truncateStateGradient_;
+            }
+            // Cuts the gradient at the state and the held output now; the values do not change.
+            void detachState() requires (!std::floating_point<T>);
+
         private:
             Parameters p_{};
             std::vector<Biquad<T>> sections_;
             T lastOutput_{};
             bool lastInputFinite_{ true };
+            bool truncateStateGradient_{ false };
         };
 
         template <Sample T>

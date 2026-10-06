@@ -20,9 +20,9 @@
 // Production code that needs one filter should include that filter's header.
 //
 // Filter.h is deliberately absent: it is the compatibility header, and everything it provides comes
-// from DirectFormFilter.h, which is here. cmake/CheckHeaderList.cmake fails the configure when the
-// directory, Filter_HEADERS and the includes below stop agreeing, and is told about that one
-// exception at the call in lib/CMakeLists.txt.
+// from DirectFormFilter.h, which is here. TensorSample.h is absent too, because it includes libtorch.
+// cmake/CheckHeaderList.cmake fails the configure when the directory, Filter_HEADERS and the
+// includes below stop agreeing, and is told about both exceptions at the call in lib/CMakeLists.txt.
 #include "AdaptiveLineCanceller.h"
 #include "Biquad.h"
 #include "CombFilter.h"

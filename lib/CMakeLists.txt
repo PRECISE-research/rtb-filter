@@ -16,6 +16,7 @@ set(Filter_HEADERS rtb/Filter/AdaptiveLineCanceller.h
                    rtb/Filter/SosFilter.h
                    rtb/Filter/SosFilterBank.h
                    rtb/Filter/StateSpaceFilter.h
+                   rtb/Filter/TensorSample.h
                    rtb/Filter/TransferFunction.h
                    rtb/Filter/Types.h
                    rtb/Filter/Version.h)
@@ -32,6 +33,10 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/TransferFunction.tpp)
 
+# Public and installed like the others, but they include libtorch: nothing compiles them unless
+# FILTER_BUILD_TORCH_TESTS is on, and All.h leaves them out.
+set(Filter_TORCH_HEADERS rtb/Filter/TensorSample.h)
+
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 # The lists are what gets installed and the directory is what gets compiled, so a disagreement is a
@@ -39,9 +44,10 @@ set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_
 filter_check_header_list("${CMAKE_CURRENT_SOURCE_DIR}/rtb/Filter"
                          "${Filter_HEADERS};${Filter_TEMPLATE_IMPLEMENTATION}"
                          UMBRELLA "${CMAKE_CURRENT_SOURCE_DIR}/rtb/Filter/All.h"
-                         NOT_IN_UMBRELLA rtb/Filter/Filter.h)
+                         NOT_IN_UMBRELLA rtb/Filter/Filter.h rtb/Filter/TensorSample.h)
 
 set(Filter_HEADERS "${Filter_HEADERS}" PARENT_SCOPE)
+set(Filter_TORCH_HEADERS "${Filter_TORCH_HEADERS}" PARENT_SCOPE)
 
 source_group("Header files" FILES ${Filter_HEADERS})
 source_group("Implementation files" FILES ${Filter_TEMPLATE_IMPLEMENTATION})

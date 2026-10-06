@@ -29,10 +29,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "Polynomial.h"
+#include "Sample.h"
 #include "SosFilter.h"
 
 namespace rtb {
@@ -47,6 +49,38 @@ namespace rtb {
                 std::ostringstream stream;
                 stream << std::setprecision(std::numeric_limits<T>::max_digits10) << value;
                 return stream.str();
+            }
+
+            // A tensor sample primes the state, so it has to be one the coefficients reach without
+            // growing it, and of their dtype and device: a 0-d coefficient does not promote a
+            // dimensioned sample, so mixed dtypes would compute silently at the sample's precision.
+            // setParameters gives every coefficient section 0's b0 layout, so b0 answers for all.
+            template <typename T, typename Parameters>
+            void requireSampleFitsDesign(std::string_view caller, const T& sample, const Parameters& parameters) {
+                using Ops = TensorOps<T>;
+                if (!Ops::isFloatingPoint(sample))
+                    throw std::invalid_argument(std::string(caller) + ": the sample must be a defined "
+                                                "floating-point tensor, got " + Ops::layout(sample));
+                if (parameters.sections.empty())
+                    return;
+                const T& b0 = parameters.sections.front().b0;
+                if (!Ops::sameKind(b0, sample))
+                    throw std::invalid_argument(std::string(caller) + ": a sample of " + Ops::layout(sample)
+                                                + " for coefficients of " + Ops::layout(b0)
+                                                + "; the dtype and the device must be theirs");
+                if (!Ops::broadcastsOnto(b0, sample))
+                    throw std::invalid_argument(std::string(caller) + ": coefficients of " + Ops::layout(b0)
+                                                + " would grow a sample of " + Ops::layout(sample)
+                                                + "; they must broadcast onto it without growing it");
+            }
+
+            template <typename T>
+            void requireSameSampleLayout(std::string_view caller, const T& sample, const T& primed) {
+                using Ops = TensorOps<T>;
+                if (!Ops::isFloatingPoint(sample) || !Ops::sameLayout(sample, primed))
+                    throw std::invalid_argument(std::string(caller) + ": a sample of " + Ops::layout(sample)
+                                                + " after the filter was primed with " + Ops::layout(primed)
+                                                + "; resetState() first to change it");
             }
         }// namespace detail
 
@@ -65,23 +99,55 @@ namespace rtb {
                                             "positive, got sampleRateHz="
                                             + detail::asText(parameters.sampleRateHz));
 
-            for (std::size_t k = 0; k < parameters.sections.size(); ++k) {
-                const BiquadCoefficients<T>& c = parameters.sections[k];
-                const std::string where = "SosFilter::setParameters: section " + std::to_string(k) + " ";
-                // Named one at a time: which of the five is wrong is the whole of the diagnosis.
-                const T values[]{ c.b0, c.b1, c.b2, c.a1, c.a2 };
-                const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
-                for (std::size_t i = 0; i < 5; ++i) {
-                    if (!std::isfinite(values[i]))
-                        throw std::invalid_argument(where + "coefficient " + names[i] + " is not finite, got "
-                                                    + names[i] + "=" + detail::asText(values[i]));
+            if constexpr (std::floating_point<T>) {
+                for (std::size_t k = 0; k < parameters.sections.size(); ++k) {
+                    const BiquadCoefficients<T>& c = parameters.sections[k];
+                    const std::string where = "SosFilter::setParameters: section " + std::to_string(k) + " ";
+                    // Named one at a time: which of the five is wrong is the whole of the diagnosis.
+                    const T values[]{ c.b0, c.b1, c.b2, c.a1, c.a2 };
+                    const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
+                    for (std::size_t i = 0; i < 5; ++i) {
+                        if (!std::isfinite(values[i]))
+                            throw std::invalid_argument(where + "coefficient " + names[i] + " is not finite, got "
+                                                        + names[i] + "=" + detail::asText(values[i]));
+                    }
+                    // Checked here and not left to the first NaN in the output: an unstable section
+                    // grows quietly for hundreds of samples, and by then the design is far away.
+                    if (!isStable(c))
+                        throw std::invalid_argument(where + "is unstable: the Jury condition |a2| < 1 and "
+                                                    "|a1| < 1 + a2 fails, got a1=" + detail::asText(c.a1)
+                                                    + ", a2=" + detail::asText(c.a2));
                 }
-                // Checked here and not left to the first NaN in the output: an unstable section
-                // grows quietly for hundreds of samples, and by then the design is far away.
-                if (!isStable(c))
-                    throw std::invalid_argument(where + "is unstable: the Jury condition |a2| < 1 and "
-                                                "|a1| < 1 + a2 fails, got a1=" + detail::asText(c.a1)
-                                                + ", a2=" + detail::asText(c.a2));
+            } else {
+                using Ops = TensorOps<T>;
+                const T& reference = parameters.sections.front().b0;
+                for (std::size_t k = 0; k < parameters.sections.size(); ++k) {
+                    const BiquadCoefficients<T>& c = parameters.sections[k];
+                    const std::string where = "SosFilter::setParameters: section " + std::to_string(k) + " ";
+                    const T values[]{ c.b0, c.b1, c.b2, c.a1, c.a2 };
+                    const char* const names[]{ "b0", "b1", "b2", "a1", "a2" };
+                    for (std::size_t i = 0; i < 5; ++i) {
+                        const T& value = values[i];
+                        const std::string coefficient = where + "coefficient " + names[i];
+                        if (!Ops::isFloatingPoint(value))
+                            throw std::invalid_argument(coefficient + " must be a defined floating-point "
+                                                        "tensor, got " + Ops::layout(value));
+                        // One layout for the whole design, so that a sample is checked against one.
+                        if (!Ops::sameLayout(value, reference))
+                            throw std::invalid_argument(coefficient + " must have the shape, dtype and device "
+                                                        "of section 0's b0, got " + Ops::layout(value)
+                                                        + " where b0 is " + Ops::layout(reference));
+                        if (const auto bad = Ops::firstFalse(Ops::isFinite(value)))
+                            throw std::invalid_argument(coefficient + " is not finite, got " + names[i] + "["
+                                                        + std::to_string(*bad) + "]="
+                                                        + detail::asText(Ops::valueAt(value, *bad)));
+                    }
+                    if (const auto bad = Ops::firstFalse(Ops::stableElements(c.a1, c.a2)))
+                        throw std::invalid_argument(where + "is unstable: the Jury condition |a2| < 1 and "
+                                                    "|a1| < 1 + a2 fails at element " + std::to_string(*bad)
+                                                    + ", got a1=" + detail::asText(Ops::valueAt(c.a1, *bad))
+                                                    + ", a2=" + detail::asText(Ops::valueAt(c.a2, *bad)));
+                }
             }
 
             // Both allocations happen before anything is stored, and the two stores are noexcept
@@ -98,15 +164,58 @@ namespace rtb {
 
         template <Sample T>
         T SosFilter<T>::filter(T x) noexcept(std::floating_point<T>) {
-            if (!std::isfinite(x)) {
-                lastInputFinite_ = false;
-                return lastOutput_;
+            if constexpr (std::floating_point<T>) {
+                if (!std::isfinite(x)) {
+                    lastInputFinite_ = false;
+                    return lastOutput_;
+                }
+                lastInputFinite_ = true;
+                for (Biquad<T>& section : sections_)
+                    x = section.filter(x);
+                lastOutput_ = x;
+                return x;
+            } else {
+                using Ops = TensorOps<T>;
+                if (!Ops::isDefined(lastOutput_)) {
+                    detail::requireSampleFitsDesign("SosFilter::filter", x, p_);
+                    const T zero = Ops::zerosLike(x);
+                    for (Biquad<T>& section : sections_)
+                        section.setState(zero, zero);
+                    lastOutput_ = zero;
+                } else {
+                    detail::requireSameSampleLayout("SosFilter::filter", x, lastOutput_);
+                }
+
+                const T finite = Ops::isFinite(x);
+                if (Ops::allTrue(finite)) {
+                    lastInputFinite_ = true;
+                    for (Biquad<T>& section : sections_)
+                        x = section.filter(x);
+                } else {
+                    lastInputFinite_ = false;
+                    // The guard sits on the argument: a non-finite element enters the arithmetic as 0
+                    // and its result is discarded, because d(b*x)/db = x would otherwise put a NaN in
+                    // the coefficient gradients however the result was masked afterwards.
+                    T guarded = Ops::where(finite, x, Ops::zerosLike(x));
+                    for (Biquad<T>& section : sections_) {
+                        const T state1 = section.getState1();
+                        const T state2 = section.getState2();
+                        guarded = section.filter(guarded);
+                        section.setState(Ops::where(finite, section.getState1(), state1),
+                                         Ops::where(finite, section.getState2(), state2));
+                    }
+                    x = Ops::where(finite, guarded, lastOutput_);
+                }
+
+                if (truncateStateGradient_) {
+                    for (Biquad<T>& section : sections_)
+                        section.detachState();
+                    lastOutput_ = Ops::detach(x);
+                } else {
+                    lastOutput_ = x;
+                }
+                return x;
             }
-            lastInputFinite_ = true;
-            for (Biquad<T>& section : sections_)
-                x = section.filter(x);
-            lastOutput_ = x;
-            return x;
         }
 
         template <Sample T>
@@ -133,24 +242,56 @@ namespace rtb {
 
         template <Sample T>
         void SosFilter<T>::resetState(T steadyValue) noexcept(std::floating_point<T>) {
-            // A non-finite seed would go straight into every section's state and from there into
-            // every later output, while isLastInputFinite() went on reporting true.
-            if (!std::isfinite(steadyValue)) {
-                resetState();
-                return;
-            }
+            if constexpr (std::floating_point<T>) {
+                // A non-finite seed would go straight into every section's state and from there into
+                // every later output, while isLastInputFinite() went on reporting true.
+                if (!std::isfinite(steadyValue)) {
+                    resetState();
+                    return;
+                }
 
-            T level = steadyValue;
-            for (Biquad<T>& section : sections_) {
-                section.resetState(level);
-                // What the next section sees is this one's settled OUTPUT, the input times its DC
-                // gain; going through filter() would advance the state that was just seeded.
-                const BiquadCoefficients<T>& c = section.getCoefficients();
-                level = level * (c.b0 + c.b1 + c.b2) / (T{ 1 } + c.a1 + c.a2);
+                T level = steadyValue;
+                for (Biquad<T>& section : sections_) {
+                    section.resetState(level);
+                    // What the next section sees is this one's settled OUTPUT, the input times its DC
+                    // gain; going through filter() would advance the state that was just seeded.
+                    const BiquadCoefficients<T>& c = section.getCoefficients();
+                    level = level * (c.b0 + c.b1 + c.b2) / (T{ 1 } + c.a1 + c.a2);
+                }
+                // The held output for a non-finite first sample is the settled one, not zero.
+                lastOutput_ = level;
+                lastInputFinite_ = true;
+            } else {
+                using Ops = TensorOps<T>;
+                // The seed sets the layout, so it may change it.
+                detail::requireSampleFitsDesign("SosFilter::resetState", steadyValue, p_);
+                const T finite = Ops::isFinite(steadyValue);
+                const bool allFinite = Ops::allTrue(finite);
+                T level = allFinite ? steadyValue : Ops::where(finite, steadyValue, Ops::zerosLike(steadyValue));
+                // The seed keeps its gradient unless truncating: filtfilt seeds each pass from the
+                // padded signal's first sample, and detaching it here would make the gradient wrong
+                // within a transient of both ends. A caller that wants a detached seed passes one.
+                if (truncateStateGradient_)
+                    level = Ops::detach(level);
+
+                for (Biquad<T>& section : sections_) {
+                    section.resetState(level);
+                    const BiquadCoefficients<T>& c = section.getCoefficients();
+                    // 1.0 + a1 is bit-equal to the floating branch's T{ 1 } + a1 at a tensor; not at float.
+                    level = level * (c.b0 + c.b1 + c.b2) / (1.0 + c.a1 + c.a2);
+                }
+
+                // An exact +0 by selection rather than a seeding from 0, which could leave a -0.
+                if (!allFinite) {
+                    const T zero = Ops::zerosLike(steadyValue);
+                    for (Biquad<T>& section : sections_)
+                        section.setState(Ops::where(finite, section.getState1(), zero),
+                                         Ops::where(finite, section.getState2(), zero));
+                    level = Ops::where(finite, level, zero);
+                }
+                lastOutput_ = level;
+                lastInputFinite_ = true;
             }
-            // The held output for a non-finite first sample is the settled one, not zero.
-            lastOutput_ = level;
-            lastInputFinite_ = true;
         }
 
         template <Sample T>
@@ -179,10 +320,19 @@ namespace rtb {
             std::size_t numeratorFirstOrder{ 0 };
             std::size_t denominatorFirstOrder{ 0 };
             for (const BiquadCoefficients<T>& c : p_.sections) {
-                if (c.b2 == T{})
-                    ++numeratorFirstOrder;
-                if (c.a2 == T{})
-                    ++denominatorFirstOrder;
+                if constexpr (std::floating_point<T>) {
+                    if (c.b2 == T{})
+                        ++numeratorFirstOrder;
+                    if (c.a2 == T{})
+                        ++denominatorFirstOrder;
+                } else {
+                    // First order only where every element is: a mixed per-channel design gets the
+                    // longer pad of the two.
+                    if (TensorOps<T>::allZero(c.b2))
+                        ++numeratorFirstOrder;
+                    if (TensorOps<T>::allZero(c.a2))
+                        ++denominatorFirstOrder;
+                }
             }
             const std::size_t firstOrder = (numeratorFirstOrder < denominatorFirstOrder)
                                                ? numeratorFirstOrder
@@ -282,12 +432,26 @@ namespace rtb {
         }
 
         template <Sample T>
+        void SosFilter<T>::detachState() requires (!std::floating_point<T>) {
+            for (Biquad<T>& section : sections_)
+                section.detachState();
+            if (TensorOps<T>::isDefined(lastOutput_))
+                lastOutput_ = TensorOps<T>::detach(lastOutput_);
+        }
+
+        template <Sample T>
         std::ostream& operator<<(std::ostream& os, const SosFilter<T>& filter) {
             os << "SosFilter over " << filter.getParameters();
             const std::vector<Biquad<T>>& sections = filter.getSections();
-            for (std::size_t k = 0; k < sections.size(); ++k)
-                os << "\n  state [" << k << "] s1=" << sections[k].getState1()
-                   << " s2=" << sections[k].getState2();
+            for (std::size_t k = 0; k < sections.size(); ++k) {
+                if constexpr (std::floating_point<T>) {
+                    os << "\n  state [" << k << "] s1=" << sections[k].getState1()
+                       << " s2=" << sections[k].getState2();
+                } else {
+                    os << "\n  state [" << k << "] s1=" << TensorOps<T>::describe(sections[k].getState1())
+                       << " s2=" << TensorOps<T>::describe(sections[k].getState2());
+                }
+            }
             os << "\n  lastInputFinite=" << (filter.isLastInputFinite() ? "true" : "false");
             return os;
         }
