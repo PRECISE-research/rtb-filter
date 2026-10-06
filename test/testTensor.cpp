@@ -1355,30 +1355,39 @@ namespace {
         failed |= checkSamples(causalLoss, false, "causal");
         failed |= checkSamples(zeroLagLoss, true, "through filtfilt, both ends included");
 
-        // Coefficients: a1 is not linear, so this is truncation as well as rounding, at a relative
-        // step of 1e-6.
-        const SosParameters<Tensor> trainable =
-            convertParameters<Tensor>(design, torch::TensorOptions(torch::kDouble).requires_grad(true));
-        causalLoss(trainable, x).backward();
-        const auto coefficientCheck = [&](const auto& coefficientOf, const Tensor& autograd, const std::string& name) {
+        // Coefficients, causal from rest and through filtfilt, where each pass is seeded with a steady
+        // state computed from the coefficients, a dependence the gradient has to carry too. L is not
+        // linear in a1, so a central difference D(h) is also off by its h^2 term: at a relative step
+        // of 1e-6 that is 3.9e-6 of dL/da1 through filtfilt, shrinking 100 times per decade of h.
+        // (4 D(h) - D(2h)) / 3 removes it, leaving h^4, and is held to 1e-6 relative.
+        const auto coefficientCheck = [&](const auto& loss, const auto& coefficientOf, const std::string& name) {
+            const SosParameters<Tensor> trainable =
+                convertParameters<Tensor>(design, torch::TensorOptions(torch::kDouble).requires_grad(true));
+            loss(trainable, x).backward();
+            const double autograd = coefficientOf(trainable.sections[0]).grad().template item<double>();
             torch::NoGradGuard noGrad;
-            SosParameters<double> up(design), down(design);
-            const double value = coefficientOf(up.sections[0]);
-            const double step = 1e-6 * std::abs(value);
-            coefficientOf(up.sections[0]) = value + step;
-            coefficientOf(down.sections[0]) = value - step;
-            const double lossUp = causalLoss(convertParameters<Tensor>(up), x).template item<double>();
-            const double lossDown = causalLoss(convertParameters<Tensor>(down), x).template item<double>();
-            const double centralDifference =
-                (lossUp - lossDown) / (coefficientOf(up.sections[0]) - coefficientOf(down.sections[0]));
-            return checkCloseRel(autograd.item<double>(), centralDifference, 1e-6,
-                                 "dL/d" + name + " of section 0 agrees with a central difference at a relative "
-                                 "step of 1e-6");
+            const double value = coefficientOf(design.sections[0]);
+            const auto centralDifference = [&](double relativeStep) {
+                SosParameters<double> up(design), down(design);
+                coefficientOf(up.sections[0]) = value + relativeStep * std::abs(value);
+                coefficientOf(down.sections[0]) = value - relativeStep * std::abs(value);
+                const double lossUp = loss(convertParameters<Tensor>(up), x).template item<double>();
+                const double lossDown = loss(convertParameters<Tensor>(down), x).template item<double>();
+                return (lossUp - lossDown) / (coefficientOf(up.sections[0]) - coefficientOf(down.sections[0]));
+            };
+            const double plain = centralDifference(1e-6);
+            const double extrapolated = (4.0 * plain - centralDifference(2e-6)) / 3.0;
+            return checkCloseRel(autograd, extrapolated, 1e-6,
+                                 "dL/d" + name + " of section 0 agrees with a central difference at a relative step "
+                                 "of 1e-6, extrapolated (the plain one is off by "
+                                     + atFullPrecision(std::abs(plain - autograd) / std::abs(autograd)) + ")");
         };
-        failed |= coefficientCheck([](BiquadCoefficients<double>& c) -> double& { return c.b0; },
-                                   trainable.sections[0].b0.grad(), "b0");
-        failed |= coefficientCheck([](BiquadCoefficients<double>& c) -> double& { return c.a1; },
-                                   trainable.sections[0].a1.grad(), "a1");
+        const auto b0 = [](auto& c) -> auto& { return c.b0; };
+        const auto a1 = [](auto& c) -> auto& { return c.a1; };
+        failed |= coefficientCheck(causalLoss, b0, "b0, causal,");
+        failed |= coefficientCheck(causalLoss, a1, "a1, causal,");
+        failed |= coefficientCheck(zeroLagLoss, b0, "b0 through filtfilt and its seeds,");
+        failed |= coefficientCheck(zeroLagLoss, a1, "a1 through filtfilt and its seeds,");
         return failed ? 1 : 0;
     }
 
