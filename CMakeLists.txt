@@ -37,6 +37,16 @@ option(FILTER_BUILD_PACKAGING_TESTS "Build the consumer packaging tests" ${FILTE
 # Off even at top level: the benchmarks take minutes and nothing depends on them.
 option(FILTER_BUILD_BENCHMARKS "Build the benchmarks" OFF)
 
+# Off by default and for every consumer: the library never links libtorch. On builds the test suite and
+# the example that run the filters on torch::Tensor, against find_package(Torch).
+option(FILTER_BUILD_TORCH_TESTS "Build the torch::Tensor tests and example (needs libtorch)" OFF)
+if(FILTER_BUILD_TORCH_TESTS)
+    if(NOT FILTER_BUILD_TESTING)
+        message(FATAL_ERROR "Filter: FILTER_BUILD_TORCH_TESTS needs FILTER_BUILD_TESTING")
+    endif()
+    find_package(Torch REQUIRED)
+endif()
+
 # On because a consumer translation unit may be reading M_PI out of the <cmath> we pull in for it;
 # the headers themselves stopped needing it at 1.0.
 option(FILTER_DEFINE_USE_MATH_DEFINES "Keep defining _USE_MATH_DEFINES for consumers" ON)

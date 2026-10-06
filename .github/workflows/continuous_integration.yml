@@ -84,6 +84,36 @@ jobs:
           python -c "import numpy, scipy; print('numpy', numpy.__version__, 'scipy', scipy.__version__)"
           python tools/generateGoldens.py --check
 
+  # The one slow job, and the one place the torch::Tensor suite and example are built: it downloads
+  # a libtorch of several hundred megabytes, which the minute quoted above does not include. Every
+  # other job leaves FILTER_BUILD_TORCH_TESTS off, and so is the proof that the library builds and
+  # passes without torch. Linux and GCC only; Windows with libtorch is a follow-up.
+  linux-torch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # Pinned: the parity cases assert bit equality, which is a statement about one libtorch. The
+      # CPU wheel rather than a libtorch zip, because TorchConfig then carries the ABI flag on the
+      # torch target and nothing here has to choose an archive by its ABI.
+      - name: libtorch 2.7.0, CPU
+        run: pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.7.0
+
+      - name: GCC, Release, with the torch::Tensor suite
+        run: |
+          cmake -S . -B build/torch -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
+                -DFILTER_BUILD_TORCH_TESTS=ON \
+                -DCMAKE_PREFIX_PATH="$(python -c 'import torch; print(torch.utils.cmake_prefix_path)')"
+          cmake --build build/torch
+          ctest --test-dir build/torch --output-on-failure --no-tests=error
+
   windows:
     runs-on: windows-latest
     steps:
