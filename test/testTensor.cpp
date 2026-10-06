@@ -1294,7 +1294,11 @@ namespace {
         // the sample really took. The bound is twice (|r+| + |r-|) / step, with r measured against
         // the long double L, plus the autograd allowance. A bound of 10 eps |L| / h, which assumes L
         // is rounded once, is exceeded 2.9 times causal and 25 times through filtfilt: the
-        // recursion carries every rounding through its poles.
+        // recursion carries every rounding through its poles. This check illustrates that and adds
+        // no power beyond the oracle: |D - g| <= |r+ - r-| / step + |g* - g|, so it cannot fail
+        // while the oracle passes. Where long double is double (MSVC), r cannot be measured and it
+        // is skipped; the oracle still holds there, its own rounding far below 1e-12.
+        constexpr bool roundingIsMeasurable = std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits;
         const SosParameters<Tensor> fixed = convertParameters<Tensor>(design);
         constexpr double autogradTolerance = 1e-12;
         const auto checkSamples = [&](const auto& loss, bool zeroLag, const std::string& what) {
@@ -1343,7 +1347,12 @@ namespace {
                                          + atFullPrecision(worstAutograd) + " of its tolerance, at sample "
                                          + std::to_string(worstAutogradAt) + " where dL/dx_k is "
                                          + atFullPrecision(gradient[worstAutogradAt]));
-            std::cout << "	" << what << ": worst |autograd - central difference| " << atFullPrecision(worstError)
+            if (!roundingIsMeasurable) {
+                std::cout << "\t" << what << ": long double is double here, so the rounding of L cannot be "
+                                              "measured and the central-difference bound is not checked" << std::endl;
+                return sampleFailed;
+            }
+            std::cout << "\t" << what << ": worst |autograd - central difference| " << atFullPrecision(worstError)
                       << " at sample " << worstAt << ", where the derived bound is " << atFullPrecision(worstAllowed)
                       << "; 10 eps |L| / h is exceeded up to " << atFullPrecision(worstOnceRounded) << " times"
                       << std::endl;
