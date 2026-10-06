@@ -15,8 +15,9 @@
 
 // zeroLagOffline's filter on a batch of 8 x 3 channels held in one torch::Tensor per sample, inside
 // an autograd graph: the envelope a model trains through. Every element comes out exactly as
-// SosFilter<double>::filtfilt gives that channel on its own, and the gradient reaches both ends of
-// the record, which seeding each pass from a sample that keeps its gradient is for.
+// SosFilter<double>::filtfilt gives that channel on its own, and the gradient at the first and the
+// last sample of the record is finite and non-zero. That says the graph reaches both ends; it would
+// say the same with detached seeds, whose gradient testTensor checks.
 //
 // Built only with FILTER_BUILD_TORCH_TESTS. TensorSample.h comes first here and after SosFilter.h in
 // testTensor, so that both include orders are compiled.
@@ -81,8 +82,8 @@ int main() {
         }
     }
 
-    // d(sum of the envelope)/d(record): every sample of every channel contributes, the first and the
-    // last through the padding and the seeds as well as through the passes.
+    // d(sum of the envelope)/d(record) at the first and the last sample of every channel: finite and
+    // non-zero, which the two passes alone would make it.
     envelope.sum().backward();
     const torch::Tensor ends = torch::stack({ record.grad()[0], record.grad()[ticks - 1] });
     const bool endsAreLive = torch::isfinite(ends).all().item<bool>() && (ends != 0).all().item<bool>();
