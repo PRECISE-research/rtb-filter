@@ -67,8 +67,9 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   library still takes no dependency. Coefficients are tensors too (`SosParameters<torch::Tensor>`,
   from a double design by `convertParameters`), so gradients reach samples and coefficients, through
   the state by default (`setTruncateStateGradient`, `detachState`, Tensor only). Every element is
-  filtered as an independent double filter would filter it, bit for bit at `kDouble` on the CPU, and
-  the non-finite hold applies per element. `filtfilt` takes and returns
+  filtered as an independent double filter would filter it, bit for bit at `kDouble` on the CPU,
+  except `filtfilt`'s default pad on a per-channel design whose channels differ in order, and the
+  non-finite hold applies per element. `filtfilt` takes and returns
   `std::vector<torch::Tensor>`. At Tensor the sample loop is not `noexcept` and allocates. The
   concept `Sample` that admits it is in `Sample.h`; `doc/tensor.md` has the contract.
 * A dependency-free benchmark harness with the pre-1.0 implementation vendored as the baseline, and

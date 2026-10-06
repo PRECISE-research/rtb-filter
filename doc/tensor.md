@@ -232,8 +232,12 @@ returns. Clone it first, or use the out-of-place `torch::clamp`.
 ## Parity, and its scope
 
 At `kDouble` on the CPU the tensor path equals the double path element by element, bit for bit,
-because each tensor op rounds once and in the same order as the scalar expression. `testTensor`
-counts mismatches with `memcmp`:
+because each tensor op rounds once and in the same order as the scalar expression. One exception:
+`filtfilt` at its default pad length on a per-channel design whose channels disagree on which
+sections are first order pads every channel by the longest default (an order-1 channel stacked with
+an order-2 one gets 9 samples, not its own 6), so that channel differs from its own
+`SosFilter<double>::filtfilt`; pass `padLength` explicitly and they agree. `testTensor` counts
+mismatches with `memcmp`:
 
 | check | mismatches |
 |---|---|

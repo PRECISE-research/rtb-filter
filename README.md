@@ -15,7 +15,8 @@ libtorch only if you include `rtb/Filter/TensorSample.h`.
 - A sample loop that never throws or allocates, and holds through NaN input
 - Any filter runs from `SosParameters`, so you can also paste coefficients from MATLAB or scipy
 - `Biquad` and `SosFilter` also run on `torch::Tensor` batches inside an autograd graph, each element
-  bit for bit what the double filter gives at `kDouble` on the CPU
+  bit for bit what the double filter gives at `kDouble` on the CPU, with one exception that
+  [doc/tensor.md](doc/tensor.md) names
 
 ## Quickstart
 
