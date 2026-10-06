@@ -1426,6 +1426,47 @@ namespace {
             compareBits(atBad, inputGradient[i], 0.0);
         failed |= checkBitEqual(atBad, "the gradient at each held sample is exactly +0");
 
+        // The values, not only their finiteness. With the non-finite samples held where they are, L
+        // is still linear in the finite ones, and zero when they are all zero, so dL/dx at a finite
+        // sample is L of a unit impulse there: SosFilter<long double> fed each element's stream
+        // with the same samples held gives it, at the oracle tolerance of
+        // gradientsMatchCentralDifferences. A guarded path that cut the graph through a held state
+        // would leave every sample before the hold short of the gradient that crosses it.
+        const SosParameters<long double> wideDesign = convertParameters<long double>(twoSectionDesign());
+        double worstHeld{ 0.0 };
+        std::size_t worstHeldAt{ 0 }, finiteCompared{ 0 };
+        for (std::size_t e = 0; e < static_cast<std::size_t>(width); ++e) {
+            for (std::size_t n = 0; n < static_cast<std::size_t>(length); ++n) {
+                const std::size_t at = n * static_cast<std::size_t>(width) + e;
+                if (!std::isfinite(values[at]))
+                    continue;
+                std::vector<long double> impulse(static_cast<std::size_t>(length), 0.0L);
+                for (std::size_t m = 0; m < impulse.size(); ++m) {
+                    const double sample = values[m * static_cast<std::size_t>(width) + e];
+                    if (!std::isfinite(sample))
+                        impulse[m] = static_cast<long double>(sample);
+                }
+                impulse[n] = 1.0L;
+                SosFilter<long double> reference(wideDesign);
+                const std::vector<long double> response = reference.pass(impulse);
+                long double exact{ 0.0L };
+                for (std::size_t m = 0; m < response.size(); ++m)
+                    exact += static_cast<long double>(weights[m * static_cast<std::size_t>(width) + e]) * response[m];
+                const double error = std::abs(inputGradient[at] - static_cast<double>(exact))
+                                     / (1e-12 * std::max(1.0, std::abs(static_cast<double>(exact))));
+                ++finiteCompared;
+                if (error > worstHeld) {
+                    worstHeld = error;
+                    worstHeldAt = at;
+                }
+            }
+        }
+        failed |= check(finiteCompared == 251 && worstHeld <= 1.0,
+                        "every one of the " + std::to_string(finiteCompared) + " finite samples' gradients is L "
+                        "of a unit impulse there with the same samples held, worst at " + atFullPrecision(worstHeld)
+                            + " of its tolerance, at tick " + std::to_string(worstHeldAt / width) + " of element "
+                            + std::to_string(worstHeldAt % width));
+
         std::size_t coefficientsChecked{ 0 }, coefficientsNonFinite{ 0 };
         for (const BiquadCoefficients<Tensor>& c : design.sections) {
             for (const Tensor& coefficient : { c.b0, c.b1, c.b2, c.a1, c.a2 }) {
