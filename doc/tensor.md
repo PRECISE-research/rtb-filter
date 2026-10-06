@@ -191,6 +191,14 @@ output at lag 1 or more runs through the state.
 `setTruncateStateGradient`, `getTruncateStateGradient` and `detachState` (and `Biquad::setState`
 and `Biquad::detachState`) exist at `torch::Tensor` only, so the floating API stays identical.
 
+**Between two backward passes on a continuing stream, cut the state.** Without truncation the state
+carries the graph of every sample before it, and `backward()` frees that graph, so a second backward
+through outputs that came after the first fails with "Trying to backward through the graph a second
+time". The same state also saved the coefficients it was computed from, so after an optimiser step
+on trainable coefficients a backward through it fails with "modified by an inplace operation". Call
+`detachState()` after each backward, or after each step, or set `setTruncateStateGradient(true)`.
+`resetState()`, which starts a new stream, cuts it too.
+
 The seed keeps its gradient on purpose. `filtfilt` seeds each pass from the first sample of the
 padded signal, which is a function of the samples, and detaching it makes the gradient wrong within a
 transient of both ends: on the test design it moves `dL/dx_15` through `filtfilt` from -25.75 to
