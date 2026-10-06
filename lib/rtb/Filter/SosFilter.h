@@ -48,7 +48,8 @@ namespace rtb {
         //
         // AT torch::Tensor (TensorSample.h) the policy applies per element, the sample loop throws and
         // allocates, and nothing writes a tensor in place: the state advances by replacing handles,
-        // which autograd needs, and which makes a copy of a filter a snapshot of it.
+        // which autograd needs, and which makes a copy of a filter a snapshot of it. The tensor
+        // filter() returns is the held output itself: clone it before writing to it in place.
         //
         // Distinct objects are safe to use from different threads. One object is not.
         template <Sample T = double>

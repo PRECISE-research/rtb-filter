@@ -214,6 +214,11 @@ because an in-place write to a tensor saved for backward is an error. So a copy 
 snapshot. `filtfilt` relies on it for its scratch copy, and so does the pattern of filtering a copy
 and assigning it back on commit.
 
+The rule binds the caller too. The tensor `filter` returns is the held output itself, the same
+tensor, and under truncation a detached view of the same storage; so is the last one `pass` returns.
+Writing to it in place, `e.clamp_(0, 1)` for instance, changes what the next non-finite sample
+returns. Clone it first, or use the out-of-place `torch::clamp`.
+
 ## Parity, and its scope
 
 At `kDouble` on the CPU the tensor path equals the double path element by element, bit for bit,
