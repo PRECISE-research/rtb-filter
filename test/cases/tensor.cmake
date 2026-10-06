@@ -12,4 +12,9 @@ filter_add_test_suite(testTensor TORCH
             refusesCoefficientsThatGrowTheSample
             floatTensorMatchesFloat
             biquadMatchesDoubleBitForBit
-            streamsTensorFilters)
+            streamsTensorFilters
+            filtfiltMatchesScipyAndDouble
+            filtfiltDoesNotDisturbStreamingState
+            gradientIsTheImpulseResponse
+            gradientsMatchCentralDifferences
+            nonFiniteInputNeverReachesTheGradient)

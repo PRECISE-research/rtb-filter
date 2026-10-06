@@ -346,7 +346,7 @@ namespace rtb {
             // so a straight line continues straight across the boundary, Even through the end
             // SAMPLE, which folds a trend back on itself. Indexing follows scipy's slices exactly --
             // the leading pad is x[edge], ..., x[1] -- so neither pad repeats the end sample.
-            template <std::floating_point T>
+            template <Sample T>
             [[nodiscard]] inline std::vector<T> extend(const std::vector<T>& values, std::size_t edge,
                                                        PadMode padMode) {
                 // PadMode::None is not a fourth reflection: filtfilt forces its pad length to 0.
@@ -359,9 +359,20 @@ namespace rtb {
                 extended.reserve(values.size() + 2 * edge);
                 const T front = values.front();
                 const T back = values.back();
+                // Once per end rather than once per padded sample, which moves no bit: doubling is
+                // exact. 2.0 * front at a tensor, where T{ 2 } has no spelling.
+                T twiceFront{};
+                T twiceBack{};
+                if constexpr (std::floating_point<T>) {
+                    twiceFront = T{ 2 } * front;
+                    twiceBack = T{ 2 } * back;
+                } else {
+                    twiceFront = 2.0 * front;
+                    twiceBack = 2.0 * back;
+                }
                 for (std::size_t k = edge; k >= 1; --k) {
                     const T mirrored = values[k];
-                    extended.push_back(padMode == PadMode::Odd      ? T{ 2 } * front - mirrored
+                    extended.push_back(padMode == PadMode::Odd      ? twiceFront - mirrored
                                        : padMode == PadMode::Even   ? mirrored
                                                                     : front);
                 }
@@ -369,7 +380,7 @@ namespace rtb {
                 const std::size_t last = values.size() - 1;
                 for (std::size_t k = 1; k <= edge; ++k) {
                     const T mirrored = values[last - k];
-                    extended.push_back(padMode == PadMode::Odd      ? T{ 2 } * back - mirrored
+                    extended.push_back(padMode == PadMode::Odd      ? twiceBack - mirrored
                                        : padMode == PadMode::Even   ? mirrored
                                                                     : back);
                 }

@@ -54,8 +54,10 @@
 #include "support/Signals.h"
 #include "support/TensorCheck.h"
 #include "support/goldens/Filtering.h"
+#include "support/goldens/ZeroLag.h"
 
 template class rtb::filter::Biquad<torch::Tensor>;
+template class rtb::filter::SosFilter<torch::Tensor>;
 
 using namespace rtb::filter;
 using namespace rtb::test;
@@ -235,6 +237,8 @@ namespace {
         const std::vector<Tensor> zeroStart(filter.pass(samples));
         const std::vector<Tensor> settledStart(filter.pass(samples, InitialState::SteadyState));
         failed |= check(zeroStart.size() == 3 && settledStart.size() == 3, "pass returns one sample per sample");
+        const std::vector<Tensor> zeroLag(filter.filtfilt(std::vector<Tensor>(20, level), PadMode::Odd, 15));
+        failed |= check(zeroLag.size() == 20, "and so does filtfilt");
         failed |= check(filter.getDefaultPadLength() == 15,
                         "the default pad length of the order-4 design is scipy's 15, measured "
                             + std::to_string(filter.getDefaultPadLength()));
@@ -936,6 +940,437 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // 14. filtfilt
+
+    // Relative to the signal, as testFiltfilt measures it: worst 5.2e-13 there, and 1e-10 is its
+    // tolerance; the tensor path is bit-equal to the double one, so it is held to the same.
+    constexpr double scipyTolerance = 1e-10;
+
+    [[nodiscard]] double scaleOf(const double* values, std::size_t length) {
+        double scale{ 1.0 };
+        for (std::size_t i = 0; i < length; ++i)
+            scale = std::max(scale, std::abs(values[i]));
+        return scale;
+    }
+
+    // One row per tick, one column per element.
+    [[nodiscard]] std::vector<std::vector<double>> elementsOfSeries(const std::vector<Tensor>& series) {
+        std::vector<std::vector<double>> elements;
+        elements.reserve(series.size());
+        for (const Tensor& tick : series)
+            elements.push_back(elementsOf<double>(tick));
+        return elements;
+    }
+
+    int runFiltfiltMatchesScipyAndDouble() {
+        bool failed{ false };
+        BitComparison againstDouble;
+        double worst{ 0.0 };
+        std::string worstName;
+        std::size_t compared{ 0 };
+
+        // The six designs at the default odd padding, with the four signals as the elements of one
+        // [4] batch, so that one filtfilt call answers for all four.
+        const double* const inputs[]{ goldens::constantInput, goldens::rampInput, goldens::sineInput,
+                                      goldens::noiseInput };
+        const char* const inputNames[]{ "constant", "ramp", "sine", "noise" };
+        std::vector<std::vector<double>> signals;
+        for (const double* input : inputs)
+            signals.push_back(fromGolden<double>(input, goldens::offlineLength));
+        const std::vector<Tensor> batch = seriesOf(signals, { 4 });
+        for (std::size_t index = 0; index < goldens::filtfiltCaseCount; ++index) {
+            const goldens::FiltfiltCase& golden = goldens::filtfiltCases[index];
+            const SosParameters<double> design = parametersFromGolden(golden.sections, golden.sectionCount);
+            const SosFilter<Tensor> tensor(convertParameters<Tensor>(design));
+            const SosFilter<double> reference(design);
+            failed |= check(tensor.getDefaultPadLength() == golden.padLength
+                                && tensor.getDefaultPadLength() == reference.getDefaultPadLength(),
+                            std::string("the default pad length for ") + golden.name + " is scipy's "
+                                + std::to_string(golden.padLength) + ", measured "
+                                + std::to_string(tensor.getDefaultPadLength()));
+            const std::vector<std::vector<double>> got = elementsOfSeries(tensor.filtfilt(batch));
+            const double* const outputs[]{ golden.constantOutput, golden.rampOutput, golden.sineOutput,
+                                           golden.noiseOutput };
+            for (std::size_t s = 0; s < signals.size(); ++s) {
+                const std::vector<double> want(reference.filtfilt(signals[s]));
+                double caseWorst{ 0.0 };
+                for (std::size_t n = 0; n < got.size(); ++n) {
+                    compareBits(againstDouble, got[n][s], want[n]);
+                    caseWorst = std::max(caseWorst, std::abs(got[n][s] - outputs[s][n]));
+                }
+                caseWorst /= scaleOf(outputs[s], got.size());
+                if (caseWorst > worst) {
+                    worst = caseWorst;
+                    worstName = std::string(golden.name) + " on " + inputNames[s];
+                }
+                ++compared;
+                failed |= checkClose(caseWorst, 0.0, scipyTolerance,
+                                     std::string("filtfilt matches scipy.signal.sosfiltfilt for ") + golden.name
+                                         + " on " + inputNames[s]);
+            }
+        }
+
+        // The other three pad modes, on a [2] batch of the ramp and the noise.
+        std::vector<std::vector<double>> padModeSignals{
+            fromGolden<double>(goldens::rampInput, goldens::padModeSignalLength),
+            fromGolden<double>(goldens::noiseInput, goldens::padModeSignalLength) };
+        const std::vector<Tensor> padModeBatch = seriesOf(padModeSignals, { 2 });
+        for (std::size_t index = 0; index < goldens::padModeCaseCount; ++index) {
+            const goldens::PadModeCase& golden = goldens::padModeCases[index];
+            const PadMode padMode = (std::strcmp(golden.padMode, "even") == 0)       ? PadMode::Even
+                                    : (std::strcmp(golden.padMode, "constant") == 0) ? PadMode::Constant
+                                                                                     : PadMode::None;
+            const SosParameters<double> design = parametersFromGolden(golden.sections, golden.sectionCount);
+            const SosFilter<Tensor> tensor(convertParameters<Tensor>(design));
+            const SosFilter<double> reference(design);
+            const std::vector<std::vector<double>> got = elementsOfSeries(tensor.filtfilt(padModeBatch, padMode));
+            const double* const outputs[]{ golden.rampOutput, golden.noiseOutput };
+            for (std::size_t s = 0; s < padModeSignals.size(); ++s) {
+                const std::vector<double> want(reference.filtfilt(padModeSignals[s], padMode));
+                double caseWorst{ 0.0 };
+                for (std::size_t n = 0; n < got.size(); ++n) {
+                    compareBits(againstDouble, got[n][s], want[n]);
+                    caseWorst = std::max(caseWorst, std::abs(got[n][s] - outputs[s][n]));
+                }
+                caseWorst /= scaleOf(outputs[s], got.size());
+                if (caseWorst > worst) {
+                    worst = caseWorst;
+                    worstName = std::string(golden.name) + " " + golden.padMode;
+                }
+                ++compared;
+                failed |= checkClose(caseWorst, 0.0, scipyTolerance,
+                                     std::string("filtfilt with ") + golden.padMode + " padding matches scipy for "
+                                         + golden.name);
+            }
+        }
+
+        std::size_t padLengthsRight{ 0 };
+        for (std::size_t index = 0; index < goldens::padLengthCaseCount; ++index) {
+            const goldens::PadLengthCase& golden = goldens::padLengthCases[index];
+            const SosParameters<double> design = parametersFromGolden(golden.sections, golden.sectionCount);
+            const SosFilter<Tensor> tensor(convertParameters<Tensor>(design));
+            padLengthsRight += (tensor.getDefaultPadLength() == golden.padLength
+                                && tensor.getDefaultPadLength() == SosFilter<double>(design).getDefaultPadLength())
+                                   ? 1
+                                   : 0;
+        }
+        failed |= check(padLengthsRight == goldens::padLengthCaseCount,
+                        "the default pad length is scipy's and the double filter's for all eight pad-length "
+                        "designs, measured " + std::to_string(padLengthsRight));
+
+        std::cout << "\t" << compared << " design-and-signal pairs, worst error relative to the signal "
+                  << atFullPrecision(worst) << " (" << worstName << ")" << std::endl;
+        failed |= check(compared == 42, "six designs times four signals and nine pad-mode cases times two, "
+                                        "measured " + std::to_string(compared));
+        failed |= checkBitEqual(againstDouble, "and every sample equals SosFilter<double>::filtfilt");
+        return failed ? 1 : 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 15. filtfilt is const
+
+    int runFiltfiltDoesNotDisturbStreamingState() {
+        bool failed{ false };
+        const SosParameters<Tensor> design = convertParameters<Tensor>(
+            parametersFromGolden(goldens::filtfiltCases[2].sections, goldens::filtfiltCases[2].sectionCount));
+        const std::vector<Tensor> series = seriesOf(distinctStreams(1, 3), { 3 });
+
+        SosFilter<Tensor> streaming(design);
+        SosFilter<Tensor> undisturbed(design);
+        for (std::size_t n = 0; n < 100; ++n) {
+            (void)streaming.filter(series[n]);
+            (void)undisturbed.filter(series[n]);
+        }
+
+        const std::vector<Tensor> firstHundred(series.begin(), series.begin() + 100);
+        const std::vector<Tensor> zeroLag(streaming.filtfilt(firstHundred));
+        failed |= check(zeroLag.size() == firstHundred.size(), "the zero-lag pass returns one sample per sample");
+        // A batch of another layout than the stream's: the scratch copy is reseeded from it.
+        const std::vector<Tensor> wider(streaming.filtfilt(seriesOf(distinctStreams(2, 5), { 2, 5 })));
+        failed |= check(wider.front().sizes() == torch::IntArrayRef({ 2, 5 }),
+                        "and a [2, 5] batch goes through a filter streaming [3] samples");
+
+        std::size_t moved{ 0 };
+        for (std::size_t k = 0; k < streaming.getSectionCount(); ++k) {
+            if (!torch::equal(streaming.getSections()[k].getState1(), undisturbed.getSections()[k].getState1())
+                || !torch::equal(streaming.getSections()[k].getState2(), undisturbed.getSections()[k].getState2()))
+                ++moved;
+        }
+        failed |= check(moved == 0, "every state word of the streaming filter is untouched, sections that moved "
+                                        + std::to_string(moved));
+
+        std::size_t differences{ 0 };
+        for (std::size_t n = 100; n < series.size(); ++n) {
+            if (!torch::equal(streaming.filter(series[n]), undisturbed.filter(series[n])))
+                ++differences;
+        }
+        failed |= check(differences == 0, "so the rest of the stream is what it would have been, differing samples "
+                                              + std::to_string(differences));
+
+        // The control that says the comparison could have failed.
+        streaming.resetState();
+        failed |= check(!torch::equal(streaming.filter(series[0]), undisturbed.filter(series[0])),
+                        "while a filter that HAD been reset produces a different next sample");
+        return failed ? 1 : 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 16. The gradient through the state
+
+    int runGradientIsTheImpulseResponse() {
+        bool failed{ false };
+        constexpr std::size_t ticks = goldens::impulseLength;
+        const std::int64_t width = static_cast<std::int64_t>(ticks);
+        double worst{ 0.0 }, worstCut{ 0.0 };
+        std::size_t cutGradients{ 0 };
+        std::string worstName;
+
+        for (std::size_t index = 0; index < goldens::sosFilterCaseCount; ++index) {
+            const goldens::SosFilterCase& golden = goldens::sosFilterCases[index];
+            const SosParameters<Tensor> design = convertParameters<Tensor>(parametersFromGolden(golden));
+            // Element m of a [128] batch carries x_0 at tick 0 and zero after, and the loss is the
+            // sum over n of element n of y_n. The elements are independent, so dL/dx_0[m] is
+            // dy_m/dx_0, the impulse response at m, and one backward pass gives all 128 of them.
+            const auto gradient = [&](bool truncate, bool detachAfterFirst) {
+                SosFilter<Tensor> filter(design);
+                filter.setTruncateStateGradient(truncate);
+                const Tensor x0 = torch::ones({ width }, torch::kDouble).requires_grad_(true);
+                const Tensor zero = torch::zeros({ width }, torch::kDouble);
+                Tensor loss = torch::zeros({}, torch::kDouble);
+                for (std::size_t n = 0; n < ticks; ++n) {
+                    loss = loss + filter.filter(n == 0 ? x0 : zero)[static_cast<std::int64_t>(n)];
+                    if (n == 0 && detachAfterFirst)
+                        filter.detachState();
+                }
+                loss.backward();
+                return elementsOf<double>(x0.grad());
+            };
+
+            const std::vector<double> throughState = gradient(false, false);
+            double caseWorst{ 0.0 };
+            for (std::size_t n = 0; n < ticks; ++n)
+                caseWorst = std::max(caseWorst, std::abs(throughState[n] - golden.impulseResponse[n]));
+            if (caseWorst > worst) {
+                worst = caseWorst;
+                worstName = golden.name;
+            }
+            failed |= checkClose(caseWorst, 0.0, 1e-12,
+                                 std::string("dy_n/dx_0 is scipy's impulse response h[n] for ") + golden.name);
+
+            // Truncating, or detaching after the first sample, leaves only the direct path: h[0] at
+            // n = 0 and nothing after.
+            for (const std::vector<double>& cut : { gradient(true, false), gradient(false, true) }) {
+                worstCut = std::max(worstCut, std::abs(cut[0] - golden.impulseResponse[0]));
+                for (std::size_t n = 1; n < ticks; ++n)
+                    cutGradients += (cut[n] == 0.0) ? 0 : 1;
+            }
+        }
+        std::cout << "\tworst |dy_n/dx_0 - h[n]| over 15 cascades and 128 lags: " << atFullPrecision(worst) << " ("
+                  << worstName << ")" << std::endl;
+        failed |= checkClose(worstCut, 0.0, 1e-12, "with the state cut, dy_0/dx_0 is still h[0]");
+        failed |= check(cutGradients == 0, "and dy_n/dx_0 is exactly 0 for every n >= 1, under truncation and "
+                                           "after detachState, non-zero gradients "
+                                               + std::to_string(cutGradients));
+        return failed ? 1 : 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 17. Central differences
+
+    int runGradientsMatchCentralDifferences() {
+        bool failed{ false };
+        const SosParameters<double> design =
+            parametersFromGolden(goldens::filtfiltCases[1].sections, goldens::filtfiltCases[1].sectionCount);
+        constexpr std::int64_t length = 64;
+        constexpr double h = 1e-6;
+        constexpr double eps = std::numeric_limits<double>::epsilon();
+        std::vector<double> input(static_cast<std::size_t>(length)), weight(static_cast<std::size_t>(length));
+        for (std::size_t n = 0; n < input.size(); ++n) {
+            input[n] = 5.0 + goldens::noiseInput[n];
+            weight[n] = 1.0 + static_cast<double>(n % 7) / 7.0;
+        }
+        const Tensor x = tensorOf(input, { length, 1 });
+        const Tensor w = tensorOf(weight, { length, 1 });
+
+        const auto causalLoss = [&](const SosParameters<Tensor>& parameters, const Tensor& samples) {
+            SosFilter<Tensor> filter(parameters);
+            return (torch::stack(filter.pass(samples.unbind(0))) * w).sum();
+        };
+        const auto zeroLagLoss = [&](const SosParameters<Tensor>& parameters, const Tensor& samples) {
+            const SosFilter<Tensor> filter(parameters);
+            return (torch::stack(filter.filtfilt(samples.unbind(0))) * w).sum();
+        };
+        // The same L through SosFilter<long double>, whose 64-bit significand leaves its rounding at
+        // 2^-11 of the double path's: the reference for what one evaluation of L rounds away.
+        const SosParameters<long double> wideDesign = convertParameters<long double>(design);
+        const auto referenceLoss = [&](bool zeroLag, const std::vector<double>& samples) {
+            SosFilter<long double> filter(wideDesign);
+            const std::vector<long double> wide(samples.begin(), samples.end());
+            const std::vector<long double> out = zeroLag ? filter.filtfilt(wide) : filter.pass(wide);
+            long double sum{ 0.0L };
+            for (std::size_t n = 0; n < out.size(); ++n)
+                sum += static_cast<long double>(weight[n]) * out[n];
+            return sum;
+        };
+
+        // L is linear in x, so L at a unit impulse at k IS dL/dx_k, which the long double filter
+        // gives to its own precision: the oracle for autograd, at 1e-12 of max(1, |dL/dx_k|), the
+        // tolerance of gradientIsTheImpulseResponse made relative because dL/dx_k through filtfilt
+        // reaches 90 near the ends, where every pad sample carries 2 x_0. Measured worst 1.7e-15
+        // causal and 1.4e-14 through filtfilt.
+        //
+        // And a central difference of a linear L has no truncation error: it is the gradient plus
+        // (r+ - r-) / step, where r is the rounding of one evaluation of L and the step is the one
+        // the sample really took. The bound is twice (|r+| + |r-|) / step, with r measured against
+        // the long double L, plus the autograd allowance. A bound of 10 eps |L| / h, which assumes L
+        // is rounded once, is exceeded 2.9 times causal and 25 times through filtfilt: the
+        // recursion carries every rounding through its poles.
+        const SosParameters<Tensor> fixed = convertParameters<Tensor>(design);
+        constexpr double autogradTolerance = 1e-12;
+        const auto checkSamples = [&](const auto& loss, bool zeroLag, const std::string& what) {
+            bool sampleFailed{ false };
+            const Tensor live = x.clone().requires_grad_(true);
+            loss(fixed, live).backward();
+            const std::vector<double> gradient = elementsOf<double>(live.grad());
+            double worstAutograd{ 0.0 }, worstRatio{ 0.0 }, worstError{ 0.0 }, worstAllowed{ 0.0 };
+            double worstOnceRounded{ 0.0 };
+            std::size_t worstAt{ 0 }, worstAutogradAt{ 0 };
+            torch::NoGradGuard noGrad;
+            for (std::size_t k = 0; k < input.size(); ++k) {
+                std::vector<double> impulse(input.size(), 0.0);
+                impulse[k] = 1.0;
+                const double exact = static_cast<double>(referenceLoss(zeroLag, impulse));
+                const double autogradAllowed = autogradTolerance * std::max(1.0, std::abs(exact));
+                if (std::abs(gradient[k] - exact) / autogradAllowed > worstAutograd) {
+                    worstAutograd = std::abs(gradient[k] - exact) / autogradAllowed;
+                    worstAutogradAt = k;
+                }
+
+                std::vector<double> up(input), down(input);
+                up[k] = input[k] + h;
+                down[k] = input[k] - h;
+                const double lossUp = loss(fixed, tensorOf(up, { length, 1 })).template item<double>();
+                const double lossDown = loss(fixed, tensorOf(down, { length, 1 })).template item<double>();
+                const double step = up[k] - down[k];
+                const double centralDifference = (lossUp - lossDown) / step;
+                const double roundingUp = std::abs(static_cast<double>(lossUp - referenceLoss(zeroLag, up)));
+                const double roundingDown = std::abs(static_cast<double>(lossDown - referenceLoss(zeroLag, down)));
+                const double allowed = 2.0 * (roundingUp + roundingDown) / step + autogradAllowed;
+                const double error = std::abs(gradient[k] - centralDifference);
+                if (error / allowed > worstRatio) {
+                    worstRatio = error / allowed;
+                    worstError = error;
+                    worstAllowed = allowed;
+                    worstAt = k;
+                }
+                worstOnceRounded =
+                    std::max(worstOnceRounded,
+                             error / (10.0 * eps * std::max(std::abs(lossUp), std::abs(lossDown)) / h));
+            }
+            sampleFailed |= check(worstAutograd <= 1.0,
+                                  what + ": autograd is dL/dx_k, L at a unit impulse at k in long double, at "
+                                         "every one of the " + std::to_string(input.size()) + " samples, worst at "
+                                         + atFullPrecision(worstAutograd) + " of its tolerance, at sample "
+                                         + std::to_string(worstAutogradAt) + " where dL/dx_k is "
+                                         + atFullPrecision(gradient[worstAutogradAt]));
+            std::cout << "	" << what << ": worst |autograd - central difference| " << atFullPrecision(worstError)
+                      << " at sample " << worstAt << ", where the derived bound is " << atFullPrecision(worstAllowed)
+                      << "; 10 eps |L| / h is exceeded up to " << atFullPrecision(worstOnceRounded) << " times"
+                      << std::endl;
+            sampleFailed |= check(worstRatio <= 1.0, what + ": central differences at h = 1e-6 agree within the "
+                                                            "derived bound at every sample, worst at "
+                                                            + atFullPrecision(worstRatio) + " of it");
+            return sampleFailed;
+        };
+        failed |= checkSamples(causalLoss, false, "causal");
+        failed |= checkSamples(zeroLagLoss, true, "through filtfilt, both ends included");
+
+        // Coefficients: a1 is not linear, so this is truncation as well as rounding, at a relative
+        // step of 1e-6.
+        const SosParameters<Tensor> trainable =
+            convertParameters<Tensor>(design, torch::TensorOptions(torch::kDouble).requires_grad(true));
+        causalLoss(trainable, x).backward();
+        const auto coefficientCheck = [&](const auto& coefficientOf, const Tensor& autograd, const std::string& name) {
+            torch::NoGradGuard noGrad;
+            SosParameters<double> up(design), down(design);
+            const double value = coefficientOf(up.sections[0]);
+            const double step = 1e-6 * std::abs(value);
+            coefficientOf(up.sections[0]) = value + step;
+            coefficientOf(down.sections[0]) = value - step;
+            const double lossUp = causalLoss(convertParameters<Tensor>(up), x).template item<double>();
+            const double lossDown = causalLoss(convertParameters<Tensor>(down), x).template item<double>();
+            const double centralDifference =
+                (lossUp - lossDown) / (coefficientOf(up.sections[0]) - coefficientOf(down.sections[0]));
+            return checkCloseRel(autograd.item<double>(), centralDifference, 1e-6,
+                                 "dL/d" + name + " of section 0 agrees with a central difference at a relative "
+                                 "step of 1e-6");
+        };
+        failed |= coefficientCheck([](BiquadCoefficients<double>& c) -> double& { return c.b0; },
+                                   trainable.sections[0].b0.grad(), "b0");
+        failed |= coefficientCheck([](BiquadCoefficients<double>& c) -> double& { return c.a1; },
+                                   trainable.sections[0].a1.grad(), "a1");
+        return failed ? 1 : 0;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 18. NaN and the gradient
+
+    int runNonFiniteInputNeverReachesTheGradient() {
+        bool failed{ false };
+        const SosParameters<Tensor> design =
+            convertParameters<Tensor>(twoSectionDesign(), torch::TensorOptions(torch::kDouble).requires_grad(true));
+        constexpr std::int64_t length = 64;
+        constexpr std::int64_t width = 4;
+        std::vector<double> values(static_cast<std::size_t>(length * width)), weights(values.size());
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = goldens::noiseInput[i % goldens::noiseLength];
+            weights[i] = 1.0 + static_cast<double>(i % 5) / 5.0;
+        }
+        const std::size_t badAt[]{ 10 * width + 1, 20 * width + 3, 20 * width + 0, 40 * width + 2, 41 * width + 2 };
+        values[badAt[0]] = std::numeric_limits<double>::quiet_NaN();
+        values[badAt[1]] = std::numeric_limits<double>::infinity();
+        values[badAt[2]] = -std::numeric_limits<double>::infinity();
+        values[badAt[3]] = std::numeric_limits<double>::quiet_NaN();
+        values[badAt[4]] = std::numeric_limits<double>::quiet_NaN();
+        const Tensor x = tensorOf(values, { length, width }).requires_grad_(true);
+        const Tensor w = tensorOf(weights, { length, width });
+
+        SosFilter<Tensor> filter(design);
+        const Tensor loss = (torch::stack(filter.pass(x.unbind(0))) * w).sum();
+        loss.backward();
+        failed |= check(std::isfinite(loss.item<double>()), "the loss over a series with five non-finite samples is "
+                                                            "finite, " + atFullPrecision(loss.item<double>()));
+
+        const std::vector<double> inputGradient = elementsOf<double>(x.grad());
+        std::size_t nonFinite{ 0 }, nonZero{ 0 };
+        for (double g : inputGradient) {
+            nonFinite += std::isfinite(g) ? 0 : 1;
+            nonZero += (g != 0.0) ? 1 : 0;
+        }
+        failed |= check(nonFinite == 0, "every input gradient is finite, non-finite " + std::to_string(nonFinite));
+        failed |= check(nonZero + std::size(badAt) == inputGradient.size(),
+                        "and every one is non-zero except at the five held samples, non-zero "
+                            + std::to_string(nonZero) + " of " + std::to_string(inputGradient.size()));
+        BitComparison atBad;
+        for (std::size_t i : badAt)
+            compareBits(atBad, inputGradient[i], 0.0);
+        failed |= checkBitEqual(atBad, "the gradient at each held sample is exactly +0");
+
+        std::size_t coefficientsChecked{ 0 }, coefficientsNonFinite{ 0 };
+        for (const BiquadCoefficients<Tensor>& c : design.sections) {
+            for (const Tensor& coefficient : { c.b0, c.b1, c.b2, c.a1, c.a2 }) {
+                ++coefficientsChecked;
+                const Tensor g = coefficient.grad();
+                coefficientsNonFinite += (g.defined() && std::isfinite(g.item<double>())) ? 0 : 1;
+            }
+        }
+        failed |= check(coefficientsChecked == 10 && coefficientsNonFinite == 0,
+                        "and so is the gradient of every one of the ten coefficients, non-finite or missing "
+                            + std::to_string(coefficientsNonFinite));
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -955,6 +1390,11 @@ namespace {
         { "floatTensorMatchesFloat", &runFloatTensorMatchesFloat },
         { "biquadMatchesDoubleBitForBit", &runBiquadMatchesDoubleBitForBit },
         { "streamsTensorFilters", &runStreamsTensorFilters },
+        { "filtfiltMatchesScipyAndDouble", &runFiltfiltMatchesScipyAndDouble },
+        { "filtfiltDoesNotDisturbStreamingState", &runFiltfiltDoesNotDisturbStreamingState },
+        { "gradientIsTheImpulseResponse", &runGradientIsTheImpulseResponse },
+        { "gradientsMatchCentralDifferences", &runGradientsMatchCentralDifferences },
+        { "nonFiniteInputNeverReachesTheGradient", &runNonFiniteInputNeverReachesTheGradient },
     };
 
     int usage(const char* program) {
