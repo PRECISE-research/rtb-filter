@@ -33,8 +33,8 @@ set(Filter_TEMPLATE_IMPLEMENTATION rtb/Filter/AdaptiveLineCanceller.tpp
                                    rtb/Filter/StateSpaceFilter.tpp
                                    rtb/Filter/TransferFunction.tpp)
 
-# Public and installed like the others, but they include libtorch: nothing compiles them unless
-# FILTER_BUILD_TORCH_TESTS is on, and All.h leaves them out.
+# TensorSample.h is public and installed like the others, but it includes libtorch: nothing compiles
+# it unless FILTER_BUILD_TORCH_TESTS is on, and All.h leaves it out.
 set(Filter_TORCH_HEADERS rtb/Filter/TensorSample.h)
 
 set_source_files_properties(${Filter_TEMPLATE_IMPLEMENTATION} PROPERTIES HEADER_FILE_ONLY TRUE)

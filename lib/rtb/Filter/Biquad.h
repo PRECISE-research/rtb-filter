@@ -47,8 +47,8 @@ namespace rtb {
         // infinity, does not bound-check and does not validate its coefficients. SosFilter is the
         // level that validates a design once at set-up and holds the last valid output for a
         // non-finite input; use Biquad directly only where both are already known to be sound. At
-        // torch::Tensor it does not check a sample's layout either, and its state is primed with
-        // zeros of the first sample's.
+        // torch::Tensor (TensorSample.h) it does not check a sample's layout either, and its state
+        // is primed with zeros of the first sample's.
         //
         // Distinct objects are safe to use from different threads; one object is not.
         template <Sample T = double>

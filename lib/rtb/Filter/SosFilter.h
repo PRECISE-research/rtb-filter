@@ -130,8 +130,8 @@ namespace rtb {
             // and at order 8 it reads 0.897 after 200000 samples of a unit step.
             //
             // auto, which is TransferFunction<T>: a trailing requires-clause does not keep a declared
-            // return type from being formed when the class is, and TransferFunction<torch::Tensor>
-            // fails its own constraint.
+            // return type from being formed when the class is, and TransferFunction<torch::Tensor>,
+            // with the tensor of TensorSample.h, fails its own constraint.
             [[nodiscard]] auto toTransferFunction() const requires std::floating_point<T>;
 
             // Default false: every input-to-output path at a lag of one sample or more runs through
