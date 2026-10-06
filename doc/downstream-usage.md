@@ -13,12 +13,13 @@ happens to offer. This page is the public summary of it: which entry points are 
 | [CEINMS](https://github.com/CEINMS/CEINMS) | `find_package(Filter REQUIRED)`, links `rtb::Filter` |
 | [cometa_middleware](https://github.com/RehabEngGroup/cometa_middleware) | `find_package(Filter REQUIRED)`, links `rtb::Filter` |
 | several private ROS 2 packages | `find_package(Filter REQUIRED)` and `find_package(Filter 0.1 REQUIRED)`, link `rtb::Filter` |
-| ceinms-nn (private) | a **vendored copy** of `lib/rtb/` pinned to the `feature-libtorch` branch, with no CMake from this repository; uses `SosFilter` at `double` and at `torch::Tensor` (through `TensorSample.h`), `butterworthLowPass`, `butterworthZeroLagLowPass`, `responseAtHz` and `butterworthDcGroupDelay` |
+| ceinms-nn (private) | vendors `lib/rtb/` at a pinned commit until 1.0 is released, with no CMake from this repository; uses `SosFilter` at `double` and at `torch::Tensor` (through `TensorSample.h`), `butterworthLowPass`, `butterworthZeroLagLowPass`, `responseAtHz` and `butterworthDcGroupDelay` |
 | [xliu0105/catkin_ur](https://github.com/xliu0105/catkin_ur) | a **vendored copy** of a pre-1.0 release inside its own tree, included by path, with no `find_package` at all |
 
 Nobody in the survey uses `add_subdirectory` on this source tree, and nobody sets `Filter_DIR` in
-checked-in CMake, so the install and export layout is the integration path that matters. The vendored
-copy is frozen: no change here reaches it, and no deprecation warning does either.
+checked-in CMake, so the install and export layout is the integration path that matters.
+xliu0105/catkin_ur's vendored copy is frozen: no change here reaches it, and no deprecation warning
+does either.
 
 One public project, [OpenSimRT](https://github.com/mitkof6/OpenSimRT), carries an independent hand
 transcription of the state-space algorithm rather than consuming this package. It is not a consumer,
@@ -36,7 +37,7 @@ The exercised surface is narrower than the API:
   and from `std::vector<std::complex<double>>` holding real-valued literals in another. Both spellings
   are live, and the default template argument `TransferFunction<>` is used in production code.
 * **`butter<double>(2, fc, fs)`** at order 2 in every live consumer, with cutoffs from 0.25 Hz to
-  300 Hz and rates from 20 Hz to 2000 Hz, several of them run-time values. Only the frozen vendored
+  300 Hz and rates from 20 Hz to 2000 Hz, several of them run-time values. Only catkin_ur's frozen
   copy uses order 4.
 * **`butter2ndOrder<double>(fc, fs)`**, the two-argument form.
 * **`TransferFunction::operator*`** to cascade a low-pass with a high-pass into an EMG band-pass.
@@ -94,7 +95,7 @@ Three things, all of them in `doc/migration.md` with numbers:
    fails confusingly — to remove any raw `-std=` flag from `CMAKE_CXX_FLAGS`, which can land after the
    propagated `-std=c++20` and silently downgrade the compile.
 2. **`butter` above order 2 is a different filter**, and its return type changed with it so that no
-   call site silently picks up new numbers. Only the frozen vendored copy uses order 4, so the live
+   call site silently picks up new numbers. Only catkin_ur's frozen copy uses order 4, so the live
    exposure is small.
 3. **Every `StateSpaceFilter` output moves.** This is the one that affects published results, and it
    affects every consumer of that class. The old numbers are a one-line parameter change away.
