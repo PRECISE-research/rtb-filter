@@ -3,7 +3,8 @@
 [![continuous integration](https://github.com/RealTimeBiomechanics/Filter/actions/workflows/continuous_integration.yml/badge.svg)](https://github.com/RealTimeBiomechanics/Filter/actions/workflows/continuous_integration.yml)
 
 Header-only C++20 digital filters for real-time biomechanics: motion capture, joint angles, force
-plates and EMG, one sample at a time or a whole trial at once. No dependencies, nothing to build.
+plates and EMG, one sample at a time or a whole trial at once. No dependencies, nothing to build;
+libtorch only if you include `rtb/Filter/TensorSample.h`.
 
 - Butterworth low-, high-, band-pass and band-stop designs as second-order sections, matching
   `scipy.signal.butter` and `sosfilt` bit for bit
@@ -13,6 +14,8 @@ plates and EMG, one sample at a time or a whole trial at once. No dependencies, 
 - Notch, harmonic notch bank, comb, LMS and adaptive line canceller for mains interference
 - A sample loop that never throws or allocates, and holds through NaN input
 - Any filter runs from `SosParameters`, so you can also paste coefficients from MATLAB or scipy
+- `Biquad` and `SosFilter` also run on `torch::Tensor` batches inside an autograd graph, each element
+  bit for bit what the double filter gives at `kDouble` on the CPU
 
 ## Quickstart
 
@@ -95,6 +98,7 @@ More in [examples/](examples/), one file per use case, each run by the test suit
 | Interference with a recorded reference | `LmsFilter` | none, after convergence |
 | Irregular timestamps, or velocity and acceleration wanted | `StateSpaceFilter` | 37.5 ms at 6 Hz |
 | Many channels, one design | `SosFilterBank` | as the design |
+| A batch inside an autograd graph | `SosFilter<torch::Tensor>` | as the design |
 | Coefficients from MATLAB or scipy, order 6 or below | `TransferFunction` into `DirectFormFilter` | as the design |
 | Inspecting a design | `freqz`, `responseAtHz`, `groupDelaySeconds` | — |
 
@@ -111,6 +115,9 @@ use `harmonicNotchBank` where the absolute level is the measurement. Unwrap angl
   `isLastInputFinite()` reports it.
 - Run-time filtering is real-valued; `Polynomial` and `TransferFunction` stay complex for analysis.
 - One object per channel per thread. Distinct objects are safe to use concurrently.
+
+These are the floating-point guarantees. [doc/tensor.md](doc/tensor.md) says which hold at
+`torch::Tensor`: the sample loop there is neither `noexcept` nor allocation-free.
 
 Details in [doc/real-time.md](doc/real-time.md) and [doc/theory.md](doc/theory.md).
 
@@ -136,6 +143,9 @@ cmake --build --preset gcc
 ctest --preset gcc
 ```
 
+`cmake --preset gcc-torch` adds the `torch::Tensor` suite and example. It needs libtorch, found
+through `Torch_DIR` in the environment, and is off for every consumer.
+
 Tests compare against scipy output committed under `test/support/goldens/`, so running them needs
 no Python; `python tools/generateGoldens.py --check` verifies the goldens are current. Embedding the
 project builds nothing but the library.
@@ -148,6 +158,7 @@ project builds nothing but the library.
 - [doc/real-time.md](doc/real-time.md): allocation, exceptions, timestamps, denormals, latency
 - [doc/adaptive.md](doc/adaptive.md): `LmsFilter` and `AdaptiveLineCanceller`
 - [doc/benchmarks.md](doc/benchmarks.md): measured per-sample cost
+- [doc/tensor.md](doc/tensor.md): `torch::Tensor` as the sample type, and which guarantees hold there
 - [doc/downstream-usage.md](doc/downstream-usage.md): what known users call
 - [doc/development/coding-conventions.md](doc/development/coding-conventions.md): how the code is written
 - [doc/README.md](doc/README.md): index

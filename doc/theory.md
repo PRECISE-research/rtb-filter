@@ -197,6 +197,10 @@ Those are scipy's numbers as much as this library's. A **constant** input is exa
 700 comes back to within 3.2e-10 — because the steady-state seeding is exact for a constant. If your
 recording has a trend at its ends and you care about the last centimetre of it, lengthen the pad.
 
+The same formulas run at `torch::Tensor`, and each pass's seed keeps its gradient: seeding from a
+sample that is a function of the signal and detaching it would make the gradient wrong within a
+transient of both ends. [tensor.md](tensor.md) has the numbers.
+
 One place where this is deliberately not scipy: every pass goes through `filter()`, which holds its
 last valid output for a non-finite sample, so a NaN in the middle of a signal leaves every output
 finite here where `scipy.sosfiltfilt` returns all NaN.
