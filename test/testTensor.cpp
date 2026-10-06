@@ -320,6 +320,26 @@ namespace {
             convertParameters<Tensor>(designs[3].second, torch::TensorOptions(torch::kDouble).requires_grad(true));
         failed |= check(trainable.sections[1].a1.requires_grad() && trainable.sections[1].a1.is_leaf(),
                         "options with requires_grad make every coefficient a leaf that takes a gradient");
+
+        // Options that name no dtype take the default argument's, kDouble, and not torch's default.
+        const SosParameters<double>& lowPass = designs[3].second;
+        const SosParameters<Tensor> undeclared =
+            convertParameters<Tensor>(lowPass, torch::TensorOptions().requires_grad(true));
+        BitComparison asUndeclared;
+        std::size_t notDouble{ 0 };
+        for (std::size_t k = 0; k < lowPass.sections.size(); ++k) {
+            const BiquadCoefficients<double>& c = lowPass.sections[k];
+            const BiquadCoefficients<Tensor>& t = undeclared.sections[k];
+            const double want[]{ c.b0, c.b1, c.b2, c.a1, c.a2 };
+            const Tensor got[]{ t.b0, t.b1, t.b2, t.a1, t.a2 };
+            for (std::size_t i = 0; i < 5; ++i) {
+                notDouble += (got[i].scalar_type() == torch::kDouble && got[i].requires_grad()) ? 0 : 1;
+                compareBits(asUndeclared, got[i].to(torch::kDouble), std::vector<double>{ want[i] });
+            }
+        }
+        failed |= check(notDouble == 0, "options with requires_grad and no dtype give kDouble leaves, coefficients "
+                                        "that are not " + std::to_string(notDouble));
+        failed |= checkBitEqual(asUndeclared, "holding the double coefficients exactly");
         failed |= checkThrows([&] { (void)convertParameters<Tensor>(designs[0].second, torch::kInt64); },
                               "convertParameters: options must name a floating-point dtype, got kLong",
                               "an integer dtype is refused, naming it");

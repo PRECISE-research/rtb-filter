@@ -188,15 +188,18 @@ namespace rtb {
                                                                             static_cast<T>(c.b2), static_cast<T>(c.a1),
                                                                             static_cast<T>(c.a2) });
                 } else {
-                    const c10::ScalarType dtype = options.dtype().toScalarType();
+                    // Options that name no dtype would give torch's default dtype, normally kFloat,
+                    // where the default argument says kDouble.
+                    const torch::TensorOptions resolved = options.has_dtype() ? options : options.dtype(torch::kDouble);
+                    const c10::ScalarType dtype = resolved.dtype().toScalarType();
                     if (!c10::isFloatingType(dtype))
                         throw std::invalid_argument(std::string("convertParameters: options must name a "
                                                                 "floating-point dtype, got k")
                                                     + c10::toString(dtype));
                     for (const BiquadCoefficients<double>& c : design.sections)
                         converted.sections.push_back(BiquadCoefficients<T>{
-                            torch::tensor(c.b0, options), torch::tensor(c.b1, options), torch::tensor(c.b2, options),
-                            torch::tensor(c.a1, options), torch::tensor(c.a2, options) });
+                            torch::tensor(c.b0, resolved), torch::tensor(c.b1, resolved), torch::tensor(c.b2, resolved),
+                            torch::tensor(c.a1, resolved), torch::tensor(c.a2, resolved) });
                 }
                 return converted;
             }

@@ -76,7 +76,7 @@ default, so a default constructor allocates nothing and chooses no dtype or devi
 |---|---|
 | `double` | the design, unchanged |
 | `float` | one `static_cast<float>` per coefficient; bit-equal to `butterworthLowPass<float>` and `butterworthZeroLagLowPass<float>` over 9 designs, 105 coefficients |
-| `torch::Tensor` | 0-d tensors made with `options`; an integer dtype throws `convertParameters: options must name a floating-point dtype, got kLong` |
+| `torch::Tensor` | 0-d tensors made with `options`, at `kDouble` when `options` names no dtype; an integer dtype throws `convertParameters: options must name a floating-point dtype, got kLong` |
 
 `options` is ignored at a floating `T`.
 
