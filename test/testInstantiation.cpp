@@ -40,6 +40,7 @@
 #include "rtb/Filter/FrequencyResponse.h"
 #include "rtb/Filter/LmsFilter.h"
 #include "rtb/Filter/Polynomial.h"
+#include "rtb/Filter/Sample.h"
 #include "rtb/Filter/SosFilter.h"
 #include "rtb/Filter/SosFilterBank.h"
 #include "rtb/Filter/StateSpaceFilter.h"
@@ -1090,6 +1091,9 @@ namespace {
     static_assert(CanDesignButterworth<double> && !CanDesignButterworth<int>);
     static_assert(CanEvaluateFrequencyResponse<double> && CanEvaluateFrequencyResponse<float>
                   && !CanEvaluateFrequencyResponse<int>);
+    // The concept Biquad and SosFilter take, which admits torch::Tensor only through TensorSample.h.
+    static_assert(Sample<double> && Sample<float> && Sample<long double>);
+    static_assert(!Sample<int> && !Sample<std::complex<double>>);
 
     int runRejectsNonFloatingPointTypes() {
         bool failed{ false };

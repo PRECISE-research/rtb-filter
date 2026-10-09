@@ -21,6 +21,8 @@
 #include <ostream>
 #include <vector>
 
+#include "Sample.h"
+
 namespace rtb {
     namespace filter {
 
@@ -41,7 +43,7 @@ namespace rtb {
         // is not stored: it is 1 by construction, which is scipy's sos layout minus its a0 column.
         // A FIRST-ORDER section is this with b2 == a2 == 0, which is how an odd-order design
         // carries its unpaired real pole; nothing downstream needs to know which it is holding.
-        template <std::floating_point T = double>
+        template <Sample T = double>
         struct BiquadCoefficients {
             T b0{ 1 }, b1{ 0 }, b2{ 0 }, a1{ 0 }, a2{ 0 };
         };
@@ -49,7 +51,7 @@ namespace rtb {
         // A complete cascade design, the currency between the designers and the run-time filters.
         // sampleRateHz is a double whatever the sample type: it describes the acquisition, not the
         // arithmetic.
-        template <std::floating_point T = double>
+        template <Sample T = double>
         struct SosParameters {
             std::vector<BiquadCoefficients<T>> sections;
             double sampleRateHz{ 0.0 };
@@ -92,7 +94,7 @@ namespace rtb {
             return os;
         }
 
-        template <std::floating_point T>
+        template <Sample T>
         std::ostream& operator<<(std::ostream& os, const SosParameters<T>& sos) {
             os << "SosParameters sampleRateHz=" << sos.sampleRateHz
                << " sections=" << sos.sections.size();
