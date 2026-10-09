@@ -1,0 +1,6 @@
+# A .tpp holds template definitions and is included by its own header, so it is C++; clangd has no
+# built-in mapping for the extension and would otherwise open one as C.
+If:
+  PathMatch: .*\.tpp
+CompileFlags:
+  Add: [-xc++]

@@ -1,0 +1,15 @@
+# What tools/generateGoldens.py needs, pinned exactly rather than as lower bounds.
+#
+# The freshness check is "rerun the generator and see git diff stay empty", and it only means
+# anything if the generator is deterministic. It is not deterministic across scipy releases:
+# measured, the committed headers come back byte for byte under numpy 2.5.0 with scipy 1.18.0, while
+# under numpy 1.26.4 with scipy 1.15.3 four of the nine come back different -- Designer.h,
+# Filtering.h, FrequencyResponse.h and ZeroLag.h -- in the last digit or two, on 5267 lines between
+# them. With lower bounds, whichever versions the resolver picked that week decided whether the
+# check passed, which made it a test of pip rather than of this library.
+#
+# A newer scipy that moves one of these numbers is still a finding, and the way to look at it is to
+# raise these pins on purpose, regenerate, and read the diff -- not to discover it in a red build
+# that nobody changed.
+numpy==2.5.0
+scipy==1.18.0

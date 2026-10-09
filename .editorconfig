@@ -1,0 +1,18 @@
+# Settings an editor applies before anyone runs a formatter, so that a file does not pick up the
+# habits of whichever machine it was last opened on.
+root = true
+
+[*]
+# LF everywhere, matching .gitattributes. Test output is compared byte for byte between Windows and
+# Linux, and a stray CR makes two identical runs look different.
+end_of_line = lf
+charset = utf-8
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+# The workflow files and any JSON this project carries are read as much as they are edited, and two
+# spaces is what keeps a deeply nested block inside a screen width.
+[*.{yml,yaml,json}]
+indent_size = 2

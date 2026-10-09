@@ -1,0 +1,44 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite both the software and the paper listed under references."
+title: "rtb::Filter"
+abstract: "Header-only filters for real-time biomechanics."
+type: software
+authors:
+  - family-names: Pizzolato
+    given-names: Claudio
+  - family-names: Reggiani
+    given-names: Monica
+  - family-names: Ceseracciu
+    given-names: Elena
+license: Apache-2.0
+repository-code: "https://github.com/RealTimeBiomechanics/Filter"
+# Tracks lib/rtb/Filter/Version.h, which is where the project() call reads the version from. There
+# is no date-released here because nothing has been released under this version yet.
+version: 1.0.0
+keywords:
+  - digital filter
+  - Butterworth
+  - biomechanics
+  - real-time
+  - "C++"
+references:
+  - type: article
+    title: "A real-time system for biomechanical analysis of human movement and muscle function"
+    authors:
+      - family-names: "van den Bogert"
+        given-names: "Antonie J."
+      - family-names: Geijtenbeek
+        given-names: Thomas
+      - family-names: Even-Zohar
+        given-names: Oshri
+      - family-names: Steenbrink
+        given-names: Frans
+      - family-names: Hardin
+        given-names: "Elizabeth C."
+    journal: "Medical & Biological Engineering & Computing"
+    year: 2013
+    volume: 51
+    issue: 10
+    start: 1069
+    end: 1077
+    doi: "10.1007/s11517-013-1076-z"

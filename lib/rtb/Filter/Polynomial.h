@@ -15,53 +15,99 @@
 
 #ifndef rtb_Filter_Polynomial_h
 #define rtb_Filter_Polynomial_h
-#include <vector>
-#include <iostream>
-#include <initializer_list>
+
 #include <complex>
+#include <concepts>
+#include <cstddef>
+#include <initializer_list>
+#include <ostream>
+#include <type_traits>
+#include <vector>
+
+#include "DeprecatedNamespace.h"
 
 namespace rtb {
-    namespace Filter {
+    namespace filter {
 
-        template <typename T = double>
+        // A polynomial in z as a coefficient list indexed by power: coefficient k multiplies z^k.
+        // Complex throughout, because analysis needs it even when the design that arrives is real.
+        //
+        // INVARIANT: at least one coefficient, and the last one is never zero, so getOrder() is the
+        // degree of the polynomial and not of the array it was handed; zeros() is the exception.
+        //
+        // The constructors throw std::invalid_argument on an empty coefficient list, getCoefficient
+        // throws std::out_of_range, and the other observers cannot fail. A non-finite coefficient is
+        // held and evaluated, not refused: TransferFunction is the boundary that refuses one.
+        //
+        // Distinct objects are safe to use from different threads; one object is not.
+        template <std::floating_point T = double>
         class Polynomial {
 
         public:
-            typedef std::complex<T> Complex;
+            using Complex = std::complex<T>;
             Polynomial() = delete;
-            Polynomial(const std::vector<T>& coefficients);
-            Polynomial(const std::vector<Complex>& coefficients);
+            // The initializer-list constructors stay implicit: call sites depend on it.
+            explicit Polynomial(const std::vector<T>& coefficients);
+            explicit Polynomial(std::vector<Complex> coefficients);
             Polynomial(const std::initializer_list<Complex>& coefficients);
             Polynomial(const std::initializer_list<T>& coefficients);
-            Polynomial(const Polynomial<T>& rhs);
-            Polynomial<T>& operator=(const Polynomial<T>& rhs);
 
-            Polynomial(size_t order);
-            Complex solveFor(Complex value) const;
-            size_t getOrder() const;
-            size_t getSize() const;
-            Complex getCoefficient(unsigned i) const { return coefficients_.at(i); }
+            // degree + 1 zero coefficients: the one polynomial here that carries trailing zeros on
+            // purpose, a fixed-length accumulator whose order is the degree it was asked for.
+            [[nodiscard]] static Polynomial<T> zeros(std::size_t degree);
+            [[nodiscard]] Complex evaluateAt(Complex value) const;
+            [[deprecated("use evaluateAt")]] Complex solveFor(Complex value) const { return evaluateAt(value); }
+            [[nodiscard]] std::size_t getOrder() const noexcept;
+            [[nodiscard]] std::size_t getSize() const noexcept;
+            [[nodiscard]] Complex getCoefficient(std::size_t i) const { return coefficients_.at(i); }
             void divideByScalar(Complex value);
 
-            template<typename U>
+            template <std::floating_point U>
             friend Polynomial<U> multiply(const Polynomial<U>& p1, const Polynomial<U>& p2);
 
             Polynomial operator* (const Polynomial<T>& p) const;
 
-            template<typename U>
+            template <std::floating_point U>
             friend Polynomial<U> add(const Polynomial<U>& p1, const Polynomial<U>& p2);
 
-            template<typename U>
+            template <std::floating_point U>
             friend std::ostream& operator<< (std::ostream& os, const Polynomial<U>& p);
 
         private:
+            void initialise();
             void removeHighOrderZeroCoefficients();
             void updateOrderAndSize();
             std::vector<Complex> coefficients_;
-            size_t order_;
-            size_t size_;
+            std::size_t order_{ 0 };
+            std::size_t size_{ 0 };
         };
-    }
-} // namespace
-#include "Polynomial.cpp"
+
+        // Declared at namespace scope as well as befriended above: a friend declaration may not
+        // carry a default template argument.
+        template <std::floating_point T = double>
+        Polynomial<T> multiply(const Polynomial<T>& p1, const Polynomial<T>& p2);
+
+        template <std::floating_point T = double>
+        Polynomial<T> add(const Polynomial<T>& p1, const Polynomial<T>& p2);
+
+        // Below the declarations above and not next to the class: a static_assert on
+        // Polynomial<double> instantiates its friend declarations of multiply and add, and GCC 11.4
+        // then refuses the default template argument on the redeclaration that follows.
+        static_assert(std::is_nothrow_move_constructible_v<Polynomial<double>>);
+        static_assert(std::is_nothrow_move_assignable_v<Polynomial<double>>);
+        static_assert(std::is_nothrow_move_constructible_v<Polynomial<float>>);
+        static_assert(std::is_nothrow_move_assignable_v<Polynomial<float>>);
+    }// namespace filter
+
+    // The pre-1.0 spelling of the names above. DeprecatedNamespace.h says why the attribute is
+    // repeated on every reopening.
+    namespace [[deprecated(RTB_FILTER_NAMESPACE_MOVED)]] Filter {
+        using filter::Polynomial;
+        using filter::multiply;
+        using filter::add;
+    }// namespace Filter
+}// namespace rtb
+
+#include "Polynomial.tpp"
+
 #endif

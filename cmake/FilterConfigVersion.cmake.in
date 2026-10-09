@@ -1,0 +1,47 @@
+# Hand-written rather than write_basic_package_version_file(SameMajorVersion ARCH_INDEPENDENT), for
+# one rule no built-in compatibility mode has: A REQUESTED MAJOR OF 0 IS ACCEPTED, because what the
+# three surveyed 0.1 consumers ask of the package is true of 1.0.0 while the compatibility namespace
+# lasts. Everything else is SameMajorVersion, except that a version RANGE is judged by whether the
+# installed version falls inside it rather than by the major of its upper endpoint.
+
+set(PACKAGE_VERSION "@PROJECT_VERSION@")
+set(PACKAGE_VERSION_COMPATIBLE FALSE)
+set(PACKAGE_VERSION_EXACT FALSE)
+
+if(PACKAGE_VERSION MATCHES "^([0-9]+)")
+    set(filterInstalledMajor "${CMAKE_MATCH_1}")
+else()
+    # Unreachable while the version comes from project(): a hand-edited file fails here instead.
+    message(FATAL_ERROR "FilterConfigVersion: \"${PACKAGE_VERSION}\" does not begin with a number")
+endif()
+
+# String equality, exactly as the generated version files decide it.
+if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
+    set(PACKAGE_VERSION_EXACT TRUE)
+endif()
+
+if(NOT PACKAGE_FIND_VERSION)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+elseif(PACKAGE_VERSION_EXACT)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+elseif("${PACKAGE_FIND_VERSION_MAJOR}" EQUAL 0)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+elseif("${PACKAGE_FIND_VERSION_MAJOR}" EQUAL "${filterInstalledMajor}"
+       AND NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+endif()
+
+# CMake puts a range's lower endpoint in PACKAGE_FIND_VERSION, which the rules above have judged;
+# this is the upper one, without which 1.0...<1.5 would accept a 1.9 package.
+if(PACKAGE_VERSION_COMPATIBLE AND PACKAGE_FIND_VERSION_RANGE)
+    if(PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE")
+        if(PACKAGE_VERSION VERSION_GREATER PACKAGE_FIND_VERSION_MAX)
+            set(PACKAGE_VERSION_COMPATIBLE FALSE)
+        endif()
+    elseif(NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)
+        set(PACKAGE_VERSION_COMPATIBLE FALSE)
+    endif()
+endif()
+
+# include()d into the caller's scope, so it takes its working variable back out again.
+unset(filterInstalledMajor)

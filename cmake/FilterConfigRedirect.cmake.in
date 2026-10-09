@@ -1,0 +1,2 @@
+# Before 1.0 the package was installed here, and a build that pinned Filter_DIR still resolves.
+include("${CMAKE_CURRENT_LIST_DIR}/@filterRedirectPath@/FilterConfig.cmake")

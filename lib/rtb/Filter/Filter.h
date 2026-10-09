@@ -15,42 +15,12 @@
 
 #ifndef rtb_Filter_Filter_h
 #define rtb_Filter_Filter_h
-#include <array>
-#include <iostream>
-#include <vector>
-#include "TransferFunction.h"
-#include <complex>
 
-namespace rtb {
-    namespace Filter {
-
-        template<typename T = double>
-        class Filter {
-
-        public:
-            typedef std::complex<T> Complex;
-            Filter();
-            Filter(const TransferFunction<T>& tf);
-            void setTransferFunction(const TransferFunction<T>& tf);
-            void resetState();
-            T filter(T value);
-            std::vector<T> pass(const std::vector<T>& values);
-            template<typename U>
-            friend std::ostream& operator<< (std::ostream& os, const Filter<U>& tf);
-        private:
-            Complex directCoefficientsProduct() const;
-            Complex feedbackCoefficientsProduct() const;
-            void pushInput(Complex valueX);
-            void updateOutputState(Complex valueY);
-            TransferFunction<T> tf_;
-            std::vector<Complex>  x_;
-            std::vector<Complex>  y_;
-            size_t count_;
-            size_t n_, m_;
-        };
-    }
-} // namespace
-
-#include "Filter.cpp"
+// The class this header used to declare is now rtb::filter::DirectFormFilter, and
+// rtb::Filter::Filter is an alias template for it declared there. This file stays so that
+// #include "rtb/Filter/Filter.h" keeps resolving. It carries no [[deprecated]] of its own: there is
+// no portable way to deprecate a header, and the names it provides already warn through the
+// namespace.
+#include "DirectFormFilter.h"
 
 #endif

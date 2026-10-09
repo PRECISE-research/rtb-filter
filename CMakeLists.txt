@@ -1,47 +1,75 @@
-cmake_minimum_required(VERSION 2.8.11)
-project(Filter)
+cmake_minimum_required(VERSION 3.21)
 
-#should maybe check whether chosen compiler supports c++11
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/lib/rtb/Filter/Version.h" filterVersionLines
+     REGEX "^#define RTB_FILTER_VERSION_(MAJOR|MINOR|PATCH) ")
+set(filterVersionComponents)
+foreach(filterVersionComponent IN ITEMS MAJOR MINOR PATCH)
+    set(filterVersionValue "")
+    foreach(filterVersionLine IN LISTS filterVersionLines)
+        if(filterVersionLine MATCHES "^#define RTB_FILTER_VERSION_${filterVersionComponent} +([0-9]+)")
+            set(filterVersionValue "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    if(filterVersionValue STREQUAL "")
+        message(FATAL_ERROR "Filter: lib/rtb/Filter/Version.h defines no "
+                            "RTB_FILTER_VERSION_${filterVersionComponent}")
+    endif()
+    list(APPEND filterVersionComponents "${filterVersionValue}")
+endforeach()
+list(JOIN filterVersionComponents "." filterVersionFromHeader)
 
-if(UNIX)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread -std=c++11")
-endif(UNIX)
+project(Filter
+        VERSION      ${filterVersionFromHeader}
+        DESCRIPTION  "Header-only filters for real-time biomechanics"
+        HOMEPAGE_URL "https://github.com/RealTimeBiomechanics/Filter"
+        LANGUAGES    CXX)
 
-set(CMAKE_DEBUG_POSTFIX "d")
 include(GNUInstallDirs)
 
+# Off when this project is embedded: a host build wants the headers and nothing else.
+option(FILTER_BUILD_TESTING "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+option(FILTER_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
+option(FILTER_INSTALL "Generate install rules" ${PROJECT_IS_TOP_LEVEL})
+
+# Separate from FILTER_BUILD_TESTING: these stage an install and build other projects against it.
+option(FILTER_BUILD_PACKAGING_TESTS "Build the consumer packaging tests" ${FILTER_BUILD_TESTING})
+
+# Off even at top level: the benchmarks take minutes and nothing depends on them.
+option(FILTER_BUILD_BENCHMARKS "Build the benchmarks" OFF)
+
+# On because a consumer translation unit may be reading M_PI out of the <cmath> we pull in for it;
+# the headers themselves stopped needing it at 1.0.
+option(FILTER_DEFINE_USE_MATH_DEFINES "Keep defining _USE_MATH_DEFINES for consumers" ON)
+
+if(PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/CheckHeaderList.cmake")
+
 add_subdirectory(lib)
-add_subdirectory(tests)
 
-# Create ConcurrencyConfig.cmake
-set(ConfigPackageLocation ${CMAKE_INSTALL_LIBDIR}/Filter)
+if(FILTER_BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(test)
+endif()
 
-include(CMakePackageConfigHelpers)
-configure_package_config_file(FilterConfig.cmake.in
-                              ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-                              INSTALL_DESTINATION ${ConfigPackageLocation}
-                              PATH_VARS CMAKE_INSTALL_INCLUDEDIR)
+if(FILTER_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
 
-write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-                                    VERSION 0.1
-                                    COMPATIBILITY ExactVersion )
+if(FILTER_BUILD_BENCHMARKS)
+    add_subdirectory(benchmark)
+endif()
 
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigForInstall.cmake
-              DESTINATION ${ConfigPackageLocation}
-              RENAME FilterConfig.cmake)
+if(FILTER_INSTALL)
+    include("${CMAKE_CURRENT_LIST_DIR}/cmake/Install.cmake")
+endif()
 
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FilterConfigVersion.cmake
-              DESTINATION ${ConfigPackageLocation})
-
-install(EXPORT Filter_Exports NAMESPACE rtb::
-                              DESTINATION ${ConfigPackageLocation})
-
-# Uninstall target
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
-    IMMEDIATE @ONLY)
-
-add_custom_target(uninstall
-    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake)
-
+if(PROJECT_IS_TOP_LEVEL AND FILTER_INSTALL AND NOT TARGET uninstall)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
+                   @ONLY)
+    add_custom_target(uninstall
+                      COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake)
+endif()

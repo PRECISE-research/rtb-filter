@@ -1,0 +1,173 @@
+# Mechanises doc/development/coding-conventions.md, and nothing else. Every check switched on here
+# stands for a rule written down in that document, and every check switched off says which rule, or
+# which property of this code, exempts it. A linter that fires on code nobody intends to change
+# teaches people to scroll past it, and after that it catches nothing.
+#
+# There is no CI step for this. Run it by hand, against the compile database the top-level build
+# writes:
+#
+#     cmake -S . -B ../build/tidy -G Ninja
+#     run-clang-tidy -p ../build/tidy 'lib/|test/'
+#
+# The library is header-only, so the only translation units are the tests and the examples; a
+# library header is reached through HeaderFilterRegex below and not on its own.
+#
+# WHAT THAT COMMAND SAYS TODAY, run with clang-tidy 19.1.5 against the clang-cl build and counted
+# once per distinct file, line and check: nothing about lib/, nothing about examples/, and 89
+# findings in test/. Sixty-nine of those are performance-avoid-endl, on check() in support/Check.h
+# and on the per-case diagnostics that call it. A test harness that flushes every line it prints is
+# defensible -- a case that aborts afterwards has still printed -- but nobody has decided that, so
+# the check stays on and the finding stays visible rather than being exempted by a reason that was
+# invented to retire it. The other twenty are an ordinary backlog in eight files: the two malloc
+# calls and the two mutable counters testRealTimeSafety measures allocations WITH, two empty catch
+# blocks, three typedefs, three push_backs, two unmodified local copies, and one each of
+# redundant-member-init, special-member-functions, pro-type-member-init and
+# implicit-widening-of-multiplication-result. They are written down here so that the next person to
+# run the command knows what is already known.
+
+Checks: >
+  -*,
+  bugprone-*,
+  cppcoreguidelines-*,
+  performance-*,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  modernize-use-emplace,
+  readability-identifier-naming,
+  readability-const-return-type,
+  readability-redundant-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-avoid-do-while,
+  -cppcoreguidelines-macro-to-enum,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -performance-enum-size
+
+# Why each of those nine is off:
+#
+#   bugprone-easily-swappable-parameters
+#       The interface is built out of same-typed pairs that cannot be anything else: (value, time)
+#       and (value, dt) on StateSpaceFilter, (cutoffHz, sampleRateHz) on every designer, (b, a) on
+#       a transfer function. Naming them the other way round is a caller's mistake that a type
+#       cannot prevent without a units layer this library has decided not to ship, so the check
+#       reports the whole public interface and nothing actionable.
+#
+#   cppcoreguidelines-avoid-magic-numbers
+#       A digital filter is written in literals: the 2 in the bilinear transform, the 1 and 2 in
+#       1 + a1 + a2, the -3.0103 dB a test compares against. The numbers that are knobs already
+#       have names; the rest are the formula, and a name in front of them hides the derivation the
+#       comment above is explaining.
+#
+#   cppcoreguidelines-avoid-do-while
+#       No do-while in the tree, and no rule against one. Off so that adding one is a decision
+#       about the loop rather than an argument with the linter.
+#
+#   cppcoreguidelines-owning-memory
+#       There is no owning raw pointer anywhere here: state is by value, buffers are std::vector,
+#       and the sample loop allocates nothing at all. The check has nothing to say and only costs
+#       analysis time.
+#
+#   cppcoreguidelines-pro-bounds-*
+#       Fires on every vec[i] and every span[i] in a numerical codebase. The hot loops index by
+#       construction, and replacing the indexing is the one change that would make them slower.
+#
+#   bugprone-exception-escape
+#       Fires on the main() of every test and every example, all of which call designers that throw
+#       by contract: a set-up mistake in a test is meant to end the process with a diagnostic, and
+#       wrapping thirty mains in try/catch to say so would hide it behind a catch block instead.
+#
+#   cppcoreguidelines-avoid-c-arrays
+#       Fires on two shapes, both of which are the right code. In lib/ it is the fixed five-element
+#       diagnostic tables that name which coefficient of a section is not finite --
+#       "const T values[]{...}" beside "const char* const names[]{...}", in a path that is about to
+#       throw -- where std::array adds a type name and buys nothing; the -pro-bounds-* siblings that
+#       would fire on reading them are already off, two entries above. In test/ it is the generated
+#       golden tables, which are written by tools/generateGoldens.py and are not edited by hand at
+#       all. Measured: it was 1077 of the 1252 findings on this tree, 86 per cent of the output.
+#
+#   cppcoreguidelines-macro-to-enum
+#       Fires on RTB_FILTER_VERSION_MAJOR, _MINOR and _PATCH in Version.h, for the reason the
+#       AllowedRegexp below already accepts for cppcoreguidelines-macro-usage: the version has to be
+#       readable by the PREPROCESSOR, because a consumer who vendors the headers without the CMake
+#       tests it with #if. An enum cannot do that. One check exempting them and its sibling
+#       reporting them is the config disagreeing with itself.
+#
+#   performance-enum-size
+#       Every hit is a public API enum -- Response, PadMode, InitialState, Spacing, Mode,
+#       TimestampPolicy, Normalisation, CombFilter's Response and Form, and the deprecated Type.
+#       The underlying type of a public enum is part of the interface and changing it is a version
+#       decision, not a cleanup; and these are passed by value in set-up code, never stored per
+#       sample, so the byte it would save is never allocated in the first place.
+#
+# Not enabled, recorded here so that nobody adds one expecting an improvement:
+#
+#   llvm-header-guard           The guards are rtb_Filter_<Name>_h by decision, not the
+#                               path-derived form: these headers are installed into consumers'
+#                               include paths, where a bare Filter_h or Polynomial_h would collide.
+#                               The conventions document says so under the deviations heading.
+#   misc-include-cleaner        A .tpp is included from the foot of its own header and includes
+#                               that header back. The check cannot see that relationship and
+#                               reports both directions as unused.
+#   modernize-use-trailing-return-type   Not the style this library is written in.
+#   readability-identifier-length        b0, a1, s1_, fc, fs and wc are the names the literature
+#                                        uses for these quantities; spelling them out would make
+#                                        the difference equations harder to check against paper.
+
+# A .tpp holds template definitions and is included by its own header, so it is a header as far as
+# every check that asks the question is concerned.
+HeaderFileExtensions: ['', 'h', 'hh', 'hpp', 'hxx', 'tpp']
+
+# The library headers, the tests and the examples, including the .tpp files carrying the template
+# definitions. Both separators, because clang-tidy reports Windows paths with backslashes.
+HeaderFilterRegex: '.*[\/](lib|test|examples)[\/].*\.(h|tpp)$'
+
+# Empty on purpose. The backlog on code written before the conventions document has not been
+# measured, and promoting it to errors first would stop the build on exactly that code.
+WarningsAsErrors: ''
+
+CheckOptions:
+  # Types are CamelCase, everything else is camelBack, and a private data member ends in _.
+  - { key: readability-identifier-naming.ClassCase,           value: CamelCase }
+  - { key: readability-identifier-naming.StructCase,          value: CamelCase }
+  - { key: readability-identifier-naming.EnumCase,            value: CamelCase }
+  - { key: readability-identifier-naming.EnumConstantCase,    value: CamelCase }
+  - { key: readability-identifier-naming.TypeAliasCase,       value: CamelCase }
+  - { key: readability-identifier-naming.TypedefCase,         value: CamelCase }
+  - { key: readability-identifier-naming.FunctionCase,        value: camelBack }
+  - { key: readability-identifier-naming.VariableCase,        value: camelBack }
+  - { key: readability-identifier-naming.ParameterCase,       value: camelBack }
+  - { key: readability-identifier-naming.MemberCase,          value: camelBack }
+  - { key: readability-identifier-naming.PrivateMemberSuffix, value: '_' }
+  # camelBack and not lower_case: the conventions put namespaces with functions and locals, and
+  # rtb::filter::detail::stateSpaceDetail and adaptiveLineCancellerDetail are spelled that way.
+  # lower_case accepts rtb, filter and detail and rejects those two, which is the document's rule
+  # read as its examples rather than as what it says.
+  - { key: readability-identifier-naming.NamespaceCase,       value: camelBack }
+  # The one exception, exempted by name rather than left to fire: the deprecated rtb::Filter
+  # namespace is spelled with a capital because it is the pre-1.0 name, and respelling it is the
+  # whole thing the shim exists not to do.
+  - { key: readability-identifier-naming.NamespaceIgnoredRegexp, value: '^Filter$' }
+  # A, B, C, D, E and F in StateSpaceFilter::advanceLegacy. They are the names the pre-1.0 source
+  # gave the six step-matrix entries -- benchmark/legacy/StateSpaceFilter.cpp:55-60 -- and that
+  # function is kept operation for operation so that Mode::Legacy can be checked against it line by
+  # line. Renaming them would make the one file in the library that exists to be compared against
+  # another file harder to compare.
+  - { key: readability-identifier-naming.VariableIgnoredRegexp, value: '^[A-F]$' }
+  # A constant that is part of an interface reads like the rest of the interface.
+  - { key: readability-identifier-naming.ClassConstantCase,   value: camelBack }
+  # The preprocessor is where this library keeps its version and its deprecation message, because
+  # both have to survive a consumer who vendors the headers without the CMake. RTB_FILTER_ is the
+  # prefix those carry, and it is the reason macro-usage is not reported against them.
+  - { key: readability-identifier-naming.MacroDefinitionCase, value: UPPER_CASE }
+  - { key: cppcoreguidelines-macro-usage.AllowedRegexp,       value: '^RTB_FILTER_' }
+  # Header guards are the exception, and they are exempt by shape rather than by file. They are
+  # rtb_Filter_<Name>_h and <Name>_tpp, which is the deviation recorded in the conventions
+  # document; upper-casing them would rename every guard in the library and every guard a consumer
+  # has already seen installed.
+  - { key: readability-identifier-naming.MacroDefinitionIgnoredRegexp, value: '^[A-Za-z_][A-Za-z0-9_]*_(h|tpp)$' }
