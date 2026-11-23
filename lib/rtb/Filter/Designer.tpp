@@ -135,6 +135,29 @@ namespace rtb {
                                                 + designerText(static_cast<double>(section.a2)));
             }
 
+            // A low-pass section's gain at DC is (b0 + b1 + b2) / (1 + a1 + a2), and at a low
+            // cutoff both sums are of order (pi fc/fs)^2: differences of coefficients near 1 and 2.
+            // Rounding the coefficients to T moves each sum by about one unit in the last place of
+            // T, so the gain is off by about epsilon / (pi fc/fs)^2. That is nothing in double and
+            // several decibels in float below fc/fs of about 1e-4, with every section still stable.
+            // One percent a section is the line: a tenth-order cascade then stays within 0.5 dB.
+            template <std::floating_point T>
+            void validateUnitDcGain(const char* designer, const BiquadCoefficients<T>& section,
+                                    double cutoffHz, double sampleRateHz) {
+                const double numerator = static_cast<double>(section.b0) + static_cast<double>(section.b1)
+                                       + static_cast<double>(section.b2);
+                const double denominator = 1.0 + static_cast<double>(section.a1)
+                                         + static_cast<double>(section.a2);
+                const double gain = numerator / denominator;
+                if (!(std::abs(gain - 1.0) <= 0.01))
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": the cutoff is too low for this sample type, whose "
+                                                  "rounded coefficients no longer pass DC at unit gain, got "
+                                                  "cutoffHz=" + designerText(cutoffHz) + ", sampleRateHz="
+                                                + designerText(sampleRateHz) + " and a DC gain of "
+                                                + designerText(gain) + "; design in double");
+            }
+
             template <std::floating_point T>
             void validateDesign(const char* designer, const SosParameters<T>& design) {
                 for (std::size_t k = 0; k < design.sections.size(); ++k)
@@ -177,6 +200,7 @@ namespace rtb {
             section.a1 = static_cast<T>(2.0 * (kSquared - 1.0) * normalisation);
             section.a2 = static_cast<T>((1.0 - k / qualityFactor + kSquared) * normalisation);
             detail::validateSection("lowPassBiquad", "the section", section);
+            detail::validateUnitDcGain("lowPassBiquad", section, cutoffHz, sampleRateHz);
             return section;
         }
 
@@ -193,6 +217,7 @@ namespace rtb {
             section.a1 = static_cast<T>((k - 1.0) * normalisation);
             section.a2 = T{ 0 };
             detail::validateSection("firstOrderLowPassBiquad", "the section", section);
+            detail::validateUnitDcGain("firstOrderLowPassBiquad", section, cutoffHz, sampleRateHz);
             return section;
         }
 

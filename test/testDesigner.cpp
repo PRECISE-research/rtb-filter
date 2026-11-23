@@ -304,6 +304,14 @@ namespace {
             failed |= checkClose(std::abs(responseAt(single, 0.0)), 1.0, 1e-3,
                                  "the float design still passes DC at unit gain" + label);
         }
+        // Lower, and rounding to float corrupts the DC gain while every section stays stable:
+        // measured 3.3 dB low at order 4 and fc/fs = 5e-5. That is refused, and only in float.
+        failed |= checkThrows([] { return butterworthLowPass<float>(4, 0.1, 2000.0); }, "cutoffHz=0.1",
+                              "a float low-pass whose rounded coefficients lose unit DC gain is refused");
+        failed |= checkThrows([] { return lowPassBiquad<float>(0.1, 2000.0, 0.7071); }, "cutoffHz=0.1",
+                              "and so is the single section");
+        failed |= checkClose(std::abs(responseAt(butterworthLowPass<double>(4, 0.1, 2000.0), 0.0)), 1.0, 1e-6,
+                             "while the same design in double passes DC at unit gain");
         return failed ? 1 : 0;
     }
 
