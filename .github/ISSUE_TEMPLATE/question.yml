@@ -1,0 +1,16 @@
+name: Question
+description: Which filter to use, how a result was obtained, or how to move from 0.x.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [doc/choosing-a-filter.md](https://github.com/PRECISE-research/rtb-filter/blob/main/doc/choosing-a-filter.md) and
+        [doc/migration.md](https://github.com/PRECISE-research/rtb-filter/blob/main/doc/migration.md) answer the most common ones.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: The signal, its sample rate, and what you want from the filter.
+    validations:
+      required: true
