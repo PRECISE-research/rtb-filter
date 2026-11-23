@@ -1,13 +1,12 @@
 name: continuous integration
 
-# The two events that gate the default branch, which is main on the internal repository and master
-# on the public one. No path filter: the tests labelled "docs" read README.md, CHANGELOG.md and
+# The two events that gate the default branch. No path filter: the tests labelled "docs" read README.md, CHANGELOG.md and
 # doc/**, so a documentation-only change is one the suite can fail on.
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
 
 # A second push to the same branch makes the first run's answer irrelevant, so cancel it rather than
 # pay for it. Keyed on the ref so that two branches never cancel each other.
