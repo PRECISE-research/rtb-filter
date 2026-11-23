@@ -73,7 +73,7 @@ namespace rtb {
         [[nodiscard]] constexpr bool isStable(const BiquadCoefficients<T>& coefficients) noexcept {
             const T onePlusA2 = T{ 1 } + coefficients.a2;
             return coefficients.a2 > T{ -1 } && coefficients.a2 < T{ 1 }
-                && coefficients.a1 < onePlusA2 && coefficients.a1 > -onePlusA2;
+                && onePlusA2 > coefficients.a1 && -onePlusA2 < coefficients.a1;
         }
 
         // A cascade is stable exactly when every section is. An empty one is vacuously stable;

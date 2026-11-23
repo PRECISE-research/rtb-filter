@@ -173,10 +173,11 @@ filter_add_test_suite(testBiquad
   test that compares the code against itself passes whatever the code does.
 - **Tensor suites are registered with `TORCH`**: `filter_add_test_suite(testTensor TORCH ...)` and
   `filter_add_example(name TORCH)`. Such a target is not created while `FILTER_BUILD_TORCH_TESTS` is
-  off, and when it is on it links torch and compiles with `-ffp-contract=off` on GCC and Clang, so
-  the double reference is not fused into multiply-adds that torch never uses. Parity with the double
-  path is asserted with `memcmp` **and** against scipy, so the code is never only compared against
-  itself.
+  off, and when it is on it links torch. Parity with the double path is asserted with `memcmp`
+  **and** against scipy, so the code is never only compared against itself.
+- **Every suite compiles with `-ffp-contract=off` on GCC and Clang.** Several assert bit equality
+  with a reference compiled in the same file, and fusing one of the two into multiply-adds, which
+  GCC does by default wherever the target has FMA and torch never does, moves its last bit.
 - **Always `ctest --no-tests=error`.** ctest exits 0 when it finds no tests at all, so without it an
   empty suite is indistinguishable from a green one.
 - **`ctest` does not build.** Build first, or you are reading the last binary.

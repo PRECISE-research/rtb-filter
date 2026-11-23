@@ -31,11 +31,13 @@ function(filter_add_test_suite target)
     else()
         target_compile_options(${target} PRIVATE -Wall)
     endif()
+    # Every suite, not only the torch ones: several assert bit equality between the library and a
+    # reference compiled in the same file, and a compiler that contracts one of the two into fused
+    # multiply-adds moves its last bit. GCC contracts by default wherever the target has FMA, which
+    # an x86-64-v3 toolchain does; torch never fuses.
+    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>)
     if(arg_TORCH)
         target_link_libraries(${target} PRIVATE torch)
-        # These suites assert bit equality with a double reference compiled in the same file, and
-        # contracting that reference into fused multiply-adds moves its last bit; torch never fuses.
-        target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>)
     endif()
 
     string(REGEX REPLACE "^test" "" suite "${target}")
