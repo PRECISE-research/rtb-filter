@@ -136,6 +136,14 @@ namespace rtb {
             // The feedforward forms have no r, which is what makes the sample loop one expression
             // for all four combinations.
             const double r = isFeedback ? parameters.feedback : 0.0;
+            // The bound above is on the double the caller wrote; the filter runs on that double
+            // rounded to T. A feedback within half a unit in the last place of T below 1 rounds to
+            // exactly 1, a pole on the unit circle, and resetState(steadyValue) then divides by 0.
+            if (!(static_cast<T>(r) < T{ 1 }))
+                throw std::invalid_argument(where + "feedback must stay below 1 once rounded to the "
+                                                    "sample type, got feedback="
+                                            + detail::combValueText(parameters.feedback)
+                                            + ", which rounds to 1");
             // g makes |H| exactly 1 where the comb is meant to pass.
             const double gain = isFeedback ? (isNotching ? (1.0 + r) / 2.0 : (1.0 - r) / 2.0) : 0.5;
             const double bandwidth = isFeedback ? (1.0 - r) * parameters.fundamentalHz / std::numbers::pi
@@ -212,7 +220,8 @@ namespace rtb {
                 return;
             }
             // H(z=1): 0 for either notching form and exactly 1 for either peaking form.
-            // 1 - feedback_ is never 0, because setParameters rejects feedback >= 1.
+            // 1 - feedback_ is never 0, because setParameters rejects a feedback that is 1 or more
+            // as written or once rounded to T.
             const T dcGain = gain_ * (T{ 1 } + numeratorSign_) / (T{ 1 } - feedback_);
             const T settled = steadyValue * dcGain;
             std::fill(delayX_.begin(), delayX_.end(), steadyValue);

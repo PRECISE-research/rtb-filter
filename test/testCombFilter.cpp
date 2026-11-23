@@ -788,6 +788,15 @@ namespace {
         bad.fundamentalHz = 60.0;
         failed |= checkThrows([&] { CombFilter<float> rejected(bad); }, "58.8235",
                               "and the float set-up rejects a non-integer delay the same way");
+
+        // Below 1 as a double and exactly 1 as a float: accepted in double, refused in float, where
+        // it would be a pole on the unit circle and a division by zero in resetState(steadyValue).
+        wide.feedback = 0.99999999;
+        narrow.feedback = 0.99999999;
+        failed |= check(CombFilter<double>(wide).getParameters().feedback == 0.99999999,
+                        "a feedback of 0.99999999 is a valid double comb");
+        failed |= checkThrows([&] { CombFilter<float> rejected(narrow); }, "rounds to 1",
+                              "and is refused in float, where it rounds to 1");
         return failed ? 1 : 0;
     }
 
