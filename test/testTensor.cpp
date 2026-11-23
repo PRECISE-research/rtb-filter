@@ -1397,6 +1397,21 @@ namespace {
         failed |= coefficientCheck(causalLoss, a1, "a1, causal,");
         failed |= coefficientCheck(zeroLagLoss, b0, "b0 through filtfilt and its seeds,");
         failed |= coefficientCheck(zeroLagLoss, a1, "a1 through filtfilt and its seeds,");
+
+        // A streaming filter that truncates its state gradient, reused for a zero-lag pass: filtfilt
+        // runs on a copy, and the copy must not truncate, or the gradient keeps only the lag-0 path.
+        const auto zeroLagGradient = [&](bool truncate) {
+            SosFilter<Tensor> filter(fixed);
+            filter.setTruncateStateGradient(truncate);
+            const Tensor live = x.clone().requires_grad_(true);
+            (torch::stack(filter.filtfilt(live.unbind(0))) * w).sum().backward();
+            failed |= check(filter.getTruncateStateGradient() == truncate, "filtfilt leaves the filter's own flag alone");
+            return elementsOf<double>(live.grad());
+        };
+        BitComparison truncating;
+        compareBits(truncating, tensorOf(zeroLagGradient(true), { length }), zeroLagGradient(false));
+        failed |= checkBitEqual(truncating, "dL/dx through filtfilt is the same whether or not the filter "
+                                            "truncates its state gradient");
         return failed ? 1 : 0;
     }
 

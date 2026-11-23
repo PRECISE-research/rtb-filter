@@ -206,6 +206,10 @@ padded signal, which is a function of the samples, and detaching it makes the gr
 transient of both ends: on the test design it moves `dL/dx_15` through `filtfilt` from -25.75 to
 -0.075. A caller that wants detach-on-reset passes `x0.detach()`.
 
+`filtfilt` ignores `setTruncateStateGradient`. It runs on a scratch copy that never truncates, so a
+streaming filter that truncates can be reused for a zero-lag pass and the gradient through that pass
+is the whole one.
+
 Measured:
 
 | quantity | agreement |
