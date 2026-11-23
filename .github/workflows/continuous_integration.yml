@@ -24,9 +24,9 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -49,6 +49,14 @@ jobs:
           cmake -S . -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
           cmake --build build/clang
           ctest --test-dir build/clang --output-on-failure --no-tests=error
+
+      # The library's asserts are compiled out of every other configuration here: Release and
+      # RelWithDebInfo both define NDEBUG. This is the one build in which they run.
+      - name: GCC, Debug, with assertions
+        run: |
+          cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++
+          cmake --build build/debug
+          ctest --test-dir build/debug --output-on-failure --no-tests=error
 
       # RelWithDebInfo rather than Debug so the suite still runs at a usable speed under the
       # sanitizers, and with line numbers when something is reported. -fno-sanitize-recover=all
@@ -90,9 +98,9 @@ jobs:
   linux-torch:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -116,7 +124,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Ninja does not set up a compiler environment the way the Visual Studio generator does, so
       # cl, the headers and the libraries have to be on PATH before cmake runs. vswhere reports
@@ -125,14 +133,15 @@ jobs:
       # next one.
       #
       # Ninja Multi-Config so that one configure covers both configurations: the tests are built
-      # twice from the same tree, and RelWithDebInfo carries the assertions that Release drops.
+      # twice from the same tree, and Debug carries the assertions that Release drops, together
+      # with the checked iterators of the MSVC standard library.
       - name: Configure, build and test
         shell: cmd
         run: |
           set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
           for /f "usebackq tokens=*" %%i in (`"%vswhere%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           cmake -S . -B build/msvc -G "Ninja Multi-Config" || exit /b 1
-          cmake --build build/msvc --config RelWithDebInfo || exit /b 1
-          ctest --test-dir build/msvc -C RelWithDebInfo --output-on-failure --no-tests=error || exit /b 1
+          cmake --build build/msvc --config Debug || exit /b 1
+          ctest --test-dir build/msvc -C Debug --output-on-failure --no-tests=error || exit /b 1
           cmake --build build/msvc --config Release || exit /b 1
           ctest --test-dir build/msvc -C Release --output-on-failure --no-tests=error || exit /b 1
