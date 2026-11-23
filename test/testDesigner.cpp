@@ -733,6 +733,10 @@ namespace {
         const SosParameters<double> clipped(harmonicNotchBank<double>(50.0, 30.0, 1000.0, 40));
         failed |= check(clipped.sections.size() == 9,
                         "forty harmonics of 50 Hz at 1 kHz is the nine below Nyquist");
+        // "All of them": the count is a ceiling, and nothing is reserved for harmonics that do not fit.
+        const SosParameters<double> all(
+            harmonicNotchBank<double>(50.0, 30.0, 1000.0, std::numeric_limits<std::size_t>::max()));
+        failed |= check(all.sections.size() == 9, "and so is the largest count there is");
         failed |= checkThrows([] { return harmonicNotchBank<double>(50.0, 30.0, 1000.0, 0); },
                               "harmonics=0", "and zero harmonics is rejected naming the argument");
         // "centreHz", not "cutoffHz": a notch has no cutoff argument.

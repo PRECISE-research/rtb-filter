@@ -482,8 +482,12 @@ namespace rtb {
 
             SosParameters<T> design;
             design.sampleRateHz = sampleRateHz;
-            design.sections.reserve(harmonics);
             const double nyquistHz = 0.5 * sampleRateHz;
+            // Only the harmonics below Nyquist become sections, and "all of them" is a count the
+            // caller is invited to overstate: reserve for what fits, not for what was asked.
+            const double fitting = std::ceil(nyquistHz / fundamentalHz);
+            design.sections.reserve(fitting < static_cast<double>(harmonics) ? static_cast<std::size_t>(fitting)
+                                                                             : harmonics);
             for (std::size_t harmonic = 1; harmonic <= harmonics; ++harmonic) {
                 // A product and not an accumulated sum: the hundredth harmonic of 49.87 Hz is
                 // 4987 Hz and not ninety-nine roundings of an addition.
