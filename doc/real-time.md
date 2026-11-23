@@ -189,6 +189,22 @@ Take it around a whole processing block, where it is one register write for thou
 `ScopedDenormalsAreZero::isSupported()` is false where this build has no register to write — a 32-bit
 x86 build lands there — and constructing the object is then a no-op.
 
+## Reproducing the same bits
+
+The library is header-only, so its arithmetic is compiled with your flags. Where this documentation
+says "bit for bit" — against scipy, against the pre-1.0 numbers, between the double and the tensor
+path — it means a build in which the compiler does not contract `a * b + c` into a fused
+multiply-add, which rounds once where the two operations round twice.
+
+GCC contracts by default, and Clang within a single expression, on any target that has the
+instruction: aarch64, `-march=native`, and an x86-64-v3 toolchain such as Ubuntu 26.04's. MSVC 2022
+does not unless `/fp:contract` or `/fp:fast` is given. To get the same bits everywhere, compile the
+code that includes these headers with `-ffp-contract=off` on GCC and Clang. The test suite does.
+
+With contraction the results are as accurate, not less so; they differ from the reference in the
+last digits. Measured on the suite's own cases with GCC 15.2 on x86-64-v3, the differences were
+between 1e-16 and 1e-11.
+
 ## Threads
 
 **Distinct objects are safe to use from different threads. One object is not.** Every `filter()` here

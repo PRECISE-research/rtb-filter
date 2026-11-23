@@ -259,7 +259,8 @@ for that reason. Other dtypes and devices are accepted as one consistent set per
 not tested. The tensor test files compile with `-ffp-contract=off` on GCC and Clang: the double
 reference is compiled in the same file, and on a target with fused multiply-add (aarch64,
 `-march=native`) contraction would move its last bit away from torch, which never fuses. The result
-would be a parity failure, not a wrong filter. For the same reason the tensor code does not fuse ops
+would be a parity failure, not a wrong filter. Code of your own that relies on the parity needs the
+same flag ([real-time.md](real-time.md#reproducing-the-same-bits)). For the same reason the tensor code does not fuse ops
 (`addcmul` and the like), and spells `1.0 + a1` where the floating code spells `T{ 1 } + a1`: the
 former is bit-equal at tensors and would promote `float` to double.
 

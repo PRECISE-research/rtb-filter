@@ -593,8 +593,10 @@ namespace rtb {
             }
 
             // The pre-1.0 butter(order, fc, fs): one section for order 1 and 2 and one more for
-            // every even index below order, so an odd order is silently rounded up. No validation,
-            // deliberately -- a throw would fail calls that already survive.
+            // every even index below order, so an odd order is silently rounded up. No validation
+            // of its own, deliberately -- a throw would fail calls that already survive. It can
+            // still throw: a cutoff or sample rate of 0 gives a non-finite coefficient, which the
+            // TransferFunction constructor refuses, naming the coefficient and not the argument.
             template <std::floating_point T>
             TransferFunction<T> legacyExpandedCascade(unsigned order, double fc, double fs) {
                 TransferFunction<T> tf(legacySecondOrder<T>(fc, fs));

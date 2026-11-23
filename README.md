@@ -7,7 +7,8 @@ plates and EMG, one sample at a time or a whole trial at once. No dependencies, 
 libtorch only if you include `rtb/Filter/TensorSample.h`.
 
 - Butterworth low-, high-, band-pass and band-stop designs as second-order sections, matching
-  `scipy.signal.butter` and `sosfilt` bit for bit
+  `scipy.signal.butter` and `sosfilt` bit for bit when compiled without fused multiply-adds
+  ([doc/real-time.md](doc/real-time.md#reproducing-the-same-bits))
 - Zero-lag `filtfilt` for recorded data, with the multi-pass cutoff correction
 - A variable-timestep state-space filter that also returns velocity and acceleration
   (van den Bogert et al. 2013), for streams whose samples do not arrive on a clock
