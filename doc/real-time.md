@@ -66,6 +66,16 @@ instead of once per sample. Use `Biquad` directly only where the samples are kno
 This is a hold, not an interpolation, and it is not a substitute for cleaning the data. What it buys
 is that the damage is confined to the samples that were actually bad.
 
+Two limits of the test:
+
+* **It is on the input, not on the state.** A finite sample large enough to overflow inside the
+  filter, a `FLT_MAX` "missing sample" sentinel into an `SosFilter<float>` for instance, leaves an
+  infinity or a NaN in the state, every later output is NaN, and `isLastInputFinite()` stays true.
+  Replace sentinels with NaN before filtering, or call `resetState()` when an output is not finite.
+* **`filtfilt` on a recording that starts with a non-finite sample** begins its forward pass from
+  rest instead of from the steady state, because there is no value to seed it with, so the start
+  carries the full start-up transient. Trim a leading dropout first.
+
 ## `torch::Tensor` is not real-time
 
 At `torch::Tensor` the sample loop is not `noexcept`, because torch ops throw, and it allocates, because

@@ -228,7 +228,14 @@ because an in-place write to a tensor saved for backward is an error. So a copy 
 snapshot. `filtfilt` relies on it for its scratch copy, and so does the pattern of filtering a copy
 and assigning it back on commit.
 
-The rule binds the caller too. The tensor `filter` returns is the held output itself, the same
+The snapshot is of the **state**. The coefficients of a copy are the same tensors as the original's,
+handles to one storage, as they are the same tensors the filter was constructed from: that sharing
+is what lets an optimiser train them. So an optimiser step, or any other in-place write to the
+coefficients, changes the original and every copy together. For a copy with coefficients of its own,
+construct a new filter from parameters whose tensors you have cloned.
+
+The rule binds the caller too. The state accessors (`getState1()`, `getState2()`) return the state
+tensors themselves, so an in-place write to one, `zero_()` for instance, alters the filter. The tensor `filter` returns is the held output itself, the same
 tensor, and under truncation a detached view of the same storage; so is the last one `pass` returns.
 Writing to it in place, `e.clamp_(0, 1)` for instance, changes what the next non-finite sample
 returns. Clone it first, or use the out-of-place `torch::clamp`.
