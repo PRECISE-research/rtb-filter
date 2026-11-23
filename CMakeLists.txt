@@ -21,7 +21,7 @@ list(JOIN filterVersionComponents "." filterVersionFromHeader)
 project(Filter
         VERSION      ${filterVersionFromHeader}
         DESCRIPTION  "Header-only filters for real-time biomechanics"
-        HOMEPAGE_URL "https://github.com/RealTimeBiomechanics/Filter"
+        HOMEPAGE_URL "https://github.com/PRECISE-research/rtb-filter"
         LANGUAGES    CXX)
 
 include(GNUInstallDirs)

@@ -71,8 +71,8 @@ elseif(CONSUME_MODE STREQUAL "fetchcontent")
                             "this test never goes to the network")
     endif()
     FetchContent_Declare(Filter
-                         GIT_REPOSITORY "https://github.com/RealTimeBiomechanics/Filter.git"
-                         GIT_TAG        master)
+                         GIT_REPOSITORY "https://github.com/PRECISE-research/rtb-filter.git"
+                         GIT_TAG        main)
     FetchContent_MakeAvailable(Filter)
     set(filterEmbeddedSourceDir "${filter_SOURCE_DIR}")
 else()

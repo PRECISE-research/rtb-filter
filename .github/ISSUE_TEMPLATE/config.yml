@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/PRECISE-research/rtb-filter#readme
+    about: Which filter to choose, the guarantees, and how to upgrade from 0.x.

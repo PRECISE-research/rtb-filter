@@ -7,13 +7,17 @@ happens to offer. This page is the public summary of it: which entry points are 
 
 ## Who consumes it
 
+The projects below that use `find_package` were written against the pre-1.0 package from
+[RealTimeBiomechanics/Filter](https://github.com/RealTimeBiomechanics/Filter). The package and
+target names are unchanged here, so they pick up 1.0 once it is the copy installed.
+
 | project | how |
 |---|---|
 | [rtosim](https://github.com/RealTimeBiomechanics/rtosim) | `find_package(Filter REQUIRED)`, links `rtb::Filter`, and re-exports the five pre-1.0 headers from its own umbrella header |
 | [CEINMS](https://github.com/CEINMS/CEINMS) | `find_package(Filter REQUIRED)`, links `rtb::Filter` |
 | [cometa_middleware](https://github.com/RehabEngGroup/cometa_middleware) | `find_package(Filter REQUIRED)`, links `rtb::Filter` |
 | several private ROS 2 packages | `find_package(Filter REQUIRED)` and `find_package(Filter 0.1 REQUIRED)`, link `rtb::Filter` |
-| ceinms-nn (private) | vendors `lib/rtb/` at a pinned commit until 1.0 is released, with no CMake from this repository; uses `SosFilter` at `double` and at `torch::Tensor` (through `TensorSample.h`), `butterworthLowPass`, `butterworthZeroLagLowPass`, `responseAtHz` and `butterworthDcGroupDelay` |
+| ceinms-nn (private) | vendors `lib/rtb/` at a pinned commit, with no CMake from this repository; uses `SosFilter` at `double` and at `torch::Tensor` (through `TensorSample.h`), `butterworthLowPass`, `butterworthZeroLagLowPass`, `responseAtHz` and `butterworthDcGroupDelay` |
 | [xliu0105/catkin_ur](https://github.com/xliu0105/catkin_ur) | a **vendored copy** of a pre-1.0 release inside its own tree, included by path, with no `find_package` at all |
 
 Nobody in the survey uses `add_subdirectory` on this source tree, and nobody sets `Filter_DIR` in

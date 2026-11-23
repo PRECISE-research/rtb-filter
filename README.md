@@ -1,6 +1,6 @@
 # rtb::Filter
 
-[![continuous integration](https://github.com/RealTimeBiomechanics/Filter/actions/workflows/continuous_integration.yml/badge.svg)](https://github.com/RealTimeBiomechanics/Filter/actions/workflows/continuous_integration.yml)
+[![continuous integration](https://github.com/PRECISE-research/rtb-filter/actions/workflows/continuous_integration.yml/badge.svg)](https://github.com/PRECISE-research/rtb-filter/actions/workflows/continuous_integration.yml)
 
 Header-only C++20 digital filters for real-time biomechanics: motion capture, joint angles, force
 plates and EMG, one sample at a time or a whole trial at once. No dependencies, nothing to build;
@@ -22,7 +22,7 @@ libtorch only if you include `rtb/Filter/TensorSample.h`.
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Filter GIT_REPOSITORY https://github.com/RealTimeBiomechanics/Filter.git
+FetchContent_Declare(Filter GIT_REPOSITORY https://github.com/PRECISE-research/rtb-filter.git
                             GIT_TAG v1.0.0)
 FetchContent_MakeAvailable(Filter)
 target_link_libraries(app PRIVATE rtb::Filter)
@@ -165,6 +165,10 @@ project builds nothing but the library.
 - [doc/README.md](doc/README.md): index
 
 ## Related work
+
+This repository continues [RealTimeBiomechanics/Filter](https://github.com/RealTimeBiomechanics/Filter),
+which holds the pre-1.0 code. The CMake package and target keep their names, `Filter` and
+`rtb::Filter`, so a project that finds the old package finds this one.
 
 Designs are checked against `scipy.signal` (`butter`, `sosfilt`, `sosfiltfilt`, `freqz`) and the
 state-space filter against van den Bogert et al. (2013). The library is used by

@@ -1,0 +1,32 @@
+name: Bug report
+description: A filter, a design function or the build does not behave as documented.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what occurred instead. Include the numbers if a result is wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: The smallest program that shows the problem, with the design parameters (order, cutoff, sample rate) and the sample type (double, float or torch::Tensor).
+      render: cpp
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Full error or output
+      render: text
+  - type: input
+    id: environment
+    attributes:
+      label: Versions
+      description: Library version or commit, compiler and version, operating system, and any floating-point flags (-ffast-math, -march, /fp).
+      placeholder: "1.0.0, GCC 13.3, Ubuntu 24.04, -O2"
+    validations:
+      required: true
