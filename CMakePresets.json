@@ -51,6 +51,16 @@
       "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
+      "name": "gcc-torch",
+      "inherits": "gcc",
+      "displayName": "GCC (Ninja, Release) with the torch::Tensor suite",
+      "description": "The gcc preset plus the suite and the example that run Biquad and SosFilter on torch::Tensor. Set Torch_DIR in the environment first, to the directory that holds TorchConfig.cmake: share/cmake/Torch in a libtorch download, or Torch under torch.utils.cmake_prefix_path for a pip wheel.",
+      "cacheVariables": {
+        "FILTER_BUILD_TORCH_TESTS": "ON",
+        "Torch_DIR": "$env{Torch_DIR}"
+      }
+    },
+    {
       "name": "clang",
       "inherits": "base",
       "displayName": "Clang (Ninja, Release)",
@@ -94,6 +104,7 @@
     { "name": "msvc-vs", "inherits": "win", "configurePreset": "msvc-vs", "configuration": "Release" },
     { "name": "clang-cl", "inherits": "win", "configurePreset": "clang-cl", "configuration": "Release" },
     { "name": "gcc", "inherits": "posix", "configurePreset": "gcc" },
+    { "name": "gcc-torch", "inherits": "posix", "configurePreset": "gcc-torch" },
     { "name": "clang", "inherits": "posix", "configurePreset": "clang" },
     { "name": "asan-ubsan", "inherits": "posix", "configurePreset": "asan-ubsan" },
     { "name": "tidy", "configurePreset": "tidy" }
@@ -112,6 +123,7 @@
     { "name": "msvc-vs", "inherits": "win", "configurePreset": "msvc-vs", "configuration": "Release" },
     { "name": "clang-cl", "inherits": "win", "configurePreset": "clang-cl", "configuration": "Release" },
     { "name": "gcc", "inherits": "posix", "configurePreset": "gcc" },
+    { "name": "gcc-torch", "inherits": "posix", "configurePreset": "gcc-torch" },
     { "name": "clang", "inherits": "posix", "configurePreset": "clang" },
     { "name": "asan-ubsan", "inherits": "posix", "configurePreset": "asan-ubsan" },
     { "name": "tidy", "inherits": "common", "configurePreset": "tidy" }

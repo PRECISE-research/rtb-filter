@@ -1,7 +1,10 @@
 # The CTest name is "<suite>.<case>", where <suite> is the target name without the leading "test"
 # and with a lower-case first letter: testLegacyBehaviour registers legacyBehaviour.cascadeSizes.
+#
+# TORCH marks a suite that runs the filters on torch::Tensor: it registers nothing unless
+# FILTER_BUILD_TORCH_TESTS is on, and then links libtorch.
 function(filter_add_test_suite target)
-    cmake_parse_arguments(arg "" "" "SOURCES;CASES" ${ARGN})
+    cmake_parse_arguments(arg "TORCH" "" "SOURCES;CASES" ${ARGN})
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "filter_add_test_suite(${target}): unexpected ${arg_UNPARSED_ARGUMENTS}")
     endif()
@@ -10,6 +13,9 @@ function(filter_add_test_suite target)
     endif()
     if(NOT arg_CASES)
         message(FATAL_ERROR "filter_add_test_suite(${target}): CASES is required")
+    endif()
+    if(arg_TORCH AND NOT FILTER_BUILD_TORCH_TESTS)
+        return()
     endif()
 
     add_executable(${target} ${arg_SOURCES})
@@ -24,6 +30,14 @@ function(filter_add_test_suite target)
         target_compile_options(${target} PRIVATE /W4)
     else()
         target_compile_options(${target} PRIVATE -Wall)
+    endif()
+    # Every suite, not only the torch ones: several assert bit equality between the library and a
+    # reference compiled in the same file, and a compiler that contracts one of the two into fused
+    # multiply-adds moves its last bit. GCC contracts by default wherever the target has FMA, which
+    # an x86-64-v3 toolchain does; torch never fuses.
+    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>)
+    if(arg_TORCH)
+        target_link_libraries(${target} PRIVATE torch)
     endif()
 
     string(REGEX REPLACE "^test" "" suite "${target}")

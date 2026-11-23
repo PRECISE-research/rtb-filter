@@ -62,6 +62,16 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   real-time safety suite that counts allocations, consumer packaging tests for `find_package`,
   `add_subdirectory` and `FetchContent`, and a compatibility suite that compiles every deprecated
   spelling and asserts that it warns.
+* `torch::Tensor` as a sample type for `Biquad` and `SosFilter`, opt-in through
+  `rtb/Filter/TensorSample.h`, the only header that includes libtorch; nothing else changes and the
+  library still takes no dependency. Coefficients are tensors too (`SosParameters<torch::Tensor>`,
+  from a double design by `convertParameters`), so gradients reach samples and coefficients, through
+  the state by default (`setTruncateStateGradient`, `detachState`, Tensor only). Every element is
+  filtered as an independent double filter would filter it, bit for bit at `kDouble` on the CPU,
+  except `filtfilt`'s default pad on a per-channel design whose channels differ in order, and the
+  non-finite hold applies per element. `filtfilt` takes and returns
+  `std::vector<torch::Tensor>`. At Tensor the sample loop is not `noexcept` and allocates. The
+  concept `Sample` that admits it is in `Sample.h`; `doc/tensor.md` has the contract.
 * A dependency-free benchmark harness with the pre-1.0 implementation vendored as the baseline, and
   `doc/benchmarks.md`.
 * `CMakePresets.json`, a continuous integration workflow, `.clang-tidy`, `.clangd`, `.editorconfig`,

@@ -204,9 +204,10 @@ hertz, and an adaptive canceller's notch is wider than that at any usable step s
 **Affine projection.** It sits between LMS and RLS in both cost and complexity and needs a projection
 order, one more parameter with no obvious setting.
 
-**Frequency-domain block LMS.** It needs an FFT. This library has no dependency and is not taking one,
-and a block algorithm has a block of latency, which the sample-by-sample contract everything else here
-keeps does not.
+**Frequency-domain block LMS.** It needs an FFT, which this library does not take: its one optional
+dependency, libtorch, is reached only through `TensorSample.h`, for the tensor filters. A block
+algorithm also has a block of latency, which the sample-by-sample contract everything else here keeps
+does not.
 
 **A fractional-delay comb.** A fractional delay has a frequency-dependent phase of its own, so the
 loop delay differs per harmonic, and with it the effective pole radius and the notch width; the single
