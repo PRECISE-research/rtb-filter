@@ -530,12 +530,20 @@ namespace rtb {
             detail::validateOrder("butterworthZeroLagLowPass", order);
             detail::validateSampleRate("butterworthZeroLagLowPass", sampleRateHz);
             detail::validateCutoff("butterworthZeroLagLowPass", cutoffHz, sampleRateHz);
-            const double correctedCutoffHz = cutoffHz / multiPassCutoffCorrection(order, 2);
-            // Checked here rather than left to butterworthLowPass, so that the message names BOTH
-            // the cutoff the caller asked for and the wider one the correction produced.
+            // The correction is an analog identity, so it is applied where the design is analog: on
+            // the pre-warped frequency tan(pi fc/fs), not on the cutoff in hertz. Dividing the hertz
+            // instead is the same thing only while fc/fs is small; at 0.06 it left the two passes
+            // -2.94 dB down at the cutoff and at 0.2, -2.17 dB.
+            const double warped = std::tan(std::numbers::pi * cutoffHz / sampleRateHz)
+                                / multiPassCutoffCorrection(order, 2);
+            const double correctedCutoffHz = sampleRateHz * std::atan(warped) / std::numbers::pi;
+            // An arctangent is below pi/2, so the corrected cutoff is below Nyquist in exact
+            // arithmetic; this is for a cutoff so close to it that the rounding is not. Checked
+            // here rather than left to butterworthLowPass, so that the message names BOTH the
+            // cutoff the caller asked for and the wider one the correction produced.
             if (!(correctedCutoffHz < 0.5 * sampleRateHz))
                 throw std::invalid_argument(
-                    "butterworthZeroLagLowPass: the two-pass correction widens the design past "
+                    "butterworthZeroLagLowPass: the two-pass correction widens the design to "
                     "sampleRateHz/2, got cutoffHz=" + detail::designerText(cutoffHz)
                     + ", correctedCutoffHz=" + detail::designerText(correctedCutoffHz)
                     + ", sampleRateHz=" + detail::designerText(sampleRateHz));

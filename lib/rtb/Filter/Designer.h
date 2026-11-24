@@ -127,13 +127,16 @@ namespace rtb {
         // The factor a cutoff has to be DIVIDED by when a design is applied more than once, so that
         // the combined response is still -3.0103 dB at the cutoff asked for. It is always below 1,
         // so the design is made wider and the passes narrow it back; passes = 1 gives exactly 1.
-        // It is an analog identity (doc/theory.md), so measured over orders 1 to 6 with 2 and 4
-        // passes the combined gain is -3.0102 dB at fc/fs = 0.001 and -2.979 dB at 0.02.
+        // It is an analog identity (doc/theory.md), so dividing a cutoff IN HERTZ by it is exact
+        // only for a small fc/fs: measured over orders 1 to 6 with 2 and 4 passes the combined gain
+        // is -3.0102 dB at fc/fs = 0.001 and -2.979 dB at 0.02. Divide tan(pi*fc/fs) by it instead,
+        // as butterworthZeroLagLowPass does, and it is exact at any ratio.
         [[nodiscard]] inline double multiPassCutoffCorrection(std::size_t order, std::size_t passes);
 
-        // A low-pass to be run FORWARDS AND BACKWARDS over a recorded signal, designed at
-        // cutoffHz / multiPassCutoffCorrection(order, 2): it is the forward-backward result and not
-        // the single pass that is 3.0103 dB down at cutoffHz, so run once this design is wider.
+        // A low-pass to be run FORWARDS AND BACKWARDS over a recorded signal. Its pre-warped cutoff
+        // tan(pi*cutoffHz/sampleRateHz) is divided by multiPassCutoffCorrection(order, 2), so it is
+        // the forward-backward result and not the single pass that is 3.0103 dB down at cutoffHz,
+        // at any cutoffHz/sampleRateHz; run once, this design is wider.
         template <std::floating_point T = double>
         [[nodiscard]] SosParameters<T> butterworthZeroLagLowPass(std::size_t order, double cutoffHz,
                                                                  double sampleRateHz);

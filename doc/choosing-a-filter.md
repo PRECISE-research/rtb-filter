@@ -38,7 +38,7 @@ rtb::filter::SosFilter<double> f(rtb::filter::butterworthZeroLagLowPass<double>(
 const std::vector<double> y = f.filtfilt(recorded);
 ```
 
-`butterworthZeroLagLowPass` designs at `cutoffHz / multiPassCutoffCorrection(order, 2)`, so that the
+`butterworthZeroLagLowPass` widens the design by `multiPassCutoffCorrection(order, 2)`, so that the
 **forward-backward result** is 3 dB down at the cutoff you asked for. Run that design through a single
 pass and you have a filter with the wrong cutoff, deliberately wider than you asked for.
 

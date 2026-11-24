@@ -24,6 +24,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -862,19 +863,27 @@ namespace {
                 failed |= check(gainDbAt(design, 6.0) > goldens::minusThreeDecibels + 1.0,
                                 "and one pass is much wider than the cutoff, which is the point" + label);
                 failed |= check(isStable(design), "every section is stable" + label);
+                // The correction divides the pre-warped frequency, not the hertz.
+                const double warped = std::tan(std::numbers::pi * 6.0 / sampleRateHz)
+                                    / multiPassCutoffCorrection(order, 2);
                 const SosParameters<double> byHand(butterworthLowPass<double>(
-                    order, 6.0 / multiPassCutoffCorrection(order, 2), sampleRateHz));
+                    order, sampleRateHz * std::atan(warped) / std::numbers::pi, sampleRateHz));
                 for (std::size_t k = 0; k < design.sections.size() && k < byHand.sections.size(); ++k) {
                     failed |= checkClose(design.sections[k].a1, byHand.sections[k].a1, 0.0,
                                          "section " + std::to_string(k) + " is the corrected design" + label);
                 }
             }
         }
-        // The correction widens the design, so a cutoff legal for one pass can be illegal here.
-        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
-                              "correctedCutoffHz=", "a cutoff the correction pushes past Nyquist is rejected");
-        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
-                              "cutoffHz=490", "and the message names the cutoff that was asked for");
+        // Exact at any ratio, which dividing the hertz is not: that gave -2.94 dB at 0.06 and -2.17 dB
+        // at 0.2. And the corrected cutoff stays below Nyquist however close the one asked for is.
+        for (double ratio : { 0.006, 0.06, 0.1, 0.2, 0.4, 0.49 }) {
+            for (std::size_t order : { std::size_t{ 1 }, std::size_t{ 2 }, std::size_t{ 4 }, std::size_t{ 6 } }) {
+                const SosParameters<double> design(butterworthZeroLagLowPass<double>(order, ratio * 1000.0, 1000.0));
+                failed |= checkClose(2.0 * gainDbAt(design, ratio * 1000.0), goldens::minusThreeDecibels, 1e-9,
+                                     "two passes are -3.0103 dB down at fc/fs = " + std::to_string(ratio)
+                                         + ", order " + std::to_string(order));
+            }
+        }
         failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(0, 6.0, 1000.0); }, "order=0",
                               "a zero order is rejected");
         return failed ? 1 : 0;
