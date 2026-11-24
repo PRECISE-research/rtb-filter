@@ -2,7 +2,7 @@ rtb::Filter
 Header-only filters for real-time biomechanics
 https://github.com/PRECISE-research/rtb-filter
 
-Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani
+Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani
 
 Licensed under the Apache License, Version 2.0. The License is in LICENSE.txt
 and at http://www.apache.org/licenses/LICENSE-2.0
@@ -17,7 +17,7 @@ than the rest:
     lib/rtb/Filter/StateSpaceFilter.h
     lib/rtb/Filter/StateSpaceFilter.tpp
 
-        Copyright (c) 2010-2016
+        Copyright (c) 2010-2026
         T. van den Bogert, E. Ceseracciu, C. Pizzolato, M. Reggiani
 
 StateSpaceFilter implements the real-time second-order low-pass filter with

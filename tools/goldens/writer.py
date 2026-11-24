@@ -9,7 +9,7 @@ import math
 doubleFormat = "%.17g"
 
 licenceBlock = """/* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ * Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani                          *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
  * you may not use this file except in compliance with the License.           *
