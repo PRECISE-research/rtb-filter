@@ -100,6 +100,10 @@ and 1 kHz on a signal of amplitude 1: the steps arrive up to 1.66e-7 s off, and 
 1.45e-6 away from the same stream timed from zero — six good digits rather than the fifteen a double
 carries. The same stream through `filterTimeStep` agrees with a relative clock to 1.1e-14.
 
+A non-finite sample is held by both, and its time still counts. `filter` sees the gap in the next
+timestamp; `filterTimeStep` adds the steps it held to the step of the next finite sample. The two
+agree on a stream with dropouts, and the derivatives after a dropout are taken over the whole gap.
+
 The awkward cases a real stream produces, and what happens:
 
 | case | behaviour |
@@ -238,7 +242,7 @@ From the benchmark binary on the machine in `doc/benchmarks.md`; GCC 11.4 gives 
 | `Biquad<float>` | 28 |
 | `SosFilter<double>` | 72 |
 | `SosFilterBank<double>` | 136 |
-| `StateSpaceFilter<double>` | 144 |
+| `StateSpaceFilter<double>` | 152 |
 | `CombFilter<double>` | 144 |
 | `DirectFormFilter<double>` | 240 |
 

@@ -184,7 +184,7 @@ the same number for every one of these.
 | `SosFilter<double>` | 72 |
 | `SosFilterBank<double>` | 136 |
 | `DirectFormFilter<double>` | 240 |
-| `StateSpaceFilter<double>` | 144 |
+| `StateSpaceFilter<double>` | 152 |
 | `CombFilter<double>` | 144 |
 | `LmsFilter<double>` | 168 |
 | `AdaptiveLineCanceller<double>` | 144 |
@@ -203,7 +203,7 @@ so that it can still be printed and read back; counting that, one object owns **
 seven are allocated once at set-up and the sample loop touches only the last three, which is the
 part that matters, but the object is not small and a per-channel array of them is not a compact
 layout. `SosFilter` is the one to reach for when there are many channels. pre-1.0
-`StateSpaceFilter<double>` is 32 bytes against the new one's 144: the difference is the `Parameters`
+`StateSpaceFilter<double>` is 32 bytes against the new one's 152: the difference is the `Parameters`
 struct and the cached coefficients, and the cache is what the constant-dt row above buys with it.
 
 ## What the numbers say

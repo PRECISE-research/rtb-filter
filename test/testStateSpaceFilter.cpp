@@ -709,6 +709,31 @@ namespace {
             worst = std::max(worst, std::abs(clean.filter(sample, t) - interrupted.filter(sample, t)));
         }
         failed |= checkClose(worst, 0.0, 0.0, "and the samples after it are the ones it would have had");
+
+        // A fixed-step stream with dropouts against the same stream with timestamps. The value of a
+        // dropped sample is unknown, but its step still passed: the next finite sample is integrated
+        // over the whole gap, as the timestamp makes it, and not over one step, which would make
+        // its derivatives too large by the number of samples dropped.
+        Ssf byTime(correctedParameters(6.0, true));
+        Ssf byStep(correctedParameters(6.0, true));
+        double worstValue{ 0.0 }, worstFirst{ 0.0 }, worstSecond{ 0.0 };
+        for (std::size_t i = 0; i < 300; ++i) {
+            const bool dropped = (i >= 100 && i < 103) || i == 200;
+            const double sample = dropped ? std::numeric_limits<double>::quiet_NaN()
+                                          : std::sin(0.1 * static_cast<double>(i));
+            byTime.filter(sample, static_cast<double>(i) / 1000.0);
+            byStep.filterTimeStep(sample, 0.001);
+            worstValue = std::max(worstValue, std::abs(byTime.getFilteredValue() - byStep.getFilteredValue()));
+            worstFirst = std::max(worstFirst, std::abs(byTime.getFilteredFirstDerivative()
+                                                       - byStep.getFilteredFirstDerivative()));
+            worstSecond = std::max(worstSecond, std::abs(byTime.getFilteredSecondDerivative()
+                                                         - byStep.getFilteredSecondDerivative()));
+        }
+        failed |= checkClose(worstValue, 0.0, 1e-12, "filterTimeStep counts the time of the samples it held");
+        failed |= checkClose(worstFirst, 0.0, 1e-9, "so its first derivative is the timestamped one");
+        failed |= checkClose(worstSecond, 0.0, 1e-6, "and its second");
+        // 300 steps of 1 ms: the fixed-step clock starts one step in, at its first sample.
+        failed |= checkClose(byStep.getLastTime(), 0.3, 1e-12, "and its clock has not fallen behind");
         return failed ? 1 : 0;
     }
 
