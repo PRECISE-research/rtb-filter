@@ -121,6 +121,16 @@ jobs:
           cmake --build build/torch
           ctest --test-dir build/torch --output-on-failure --no-tests=error
 
+      # The tensor code has asserts of its own, and Release compiles them out. The wheel's libtorch
+      # is a release build either way; on Linux that links with a Debug build of the tests.
+      - name: GCC, Debug, with the torch::Tensor suite and assertions
+        run: |
+          cmake -S . -B build/torch-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ \
+                -DFILTER_BUILD_TORCH_TESTS=ON \
+                -DCMAKE_PREFIX_PATH="$(python -c 'import torch; print(torch.utils.cmake_prefix_path)')"
+          cmake --build build/torch-debug
+          ctest --test-dir build/torch-debug --output-on-failure --no-tests=error
+
   windows:
     runs-on: windows-latest
     steps:

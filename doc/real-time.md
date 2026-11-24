@@ -211,7 +211,7 @@ path — it means a build in which the compiler does not contract `a * b + c` in
 multiply-add, which rounds once where the two operations round twice.
 
 GCC contracts by default, and Clang within a single expression, on any target that has the
-instruction: aarch64, `-march=native`, and an x86-64-v3 toolchain such as Ubuntu 26.04's. MSVC 2022
+instruction: aarch64, `-march=native`, and any x86-64-v3 toolchain. MSVC 2022
 does not unless `/fp:contract` or `/fp:fast` is given. To get the same bits everywhere, compile the
 code that includes these headers with `-ffp-contract=off` on GCC and Clang. The test suite does.
 
