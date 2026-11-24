@@ -28,8 +28,10 @@ FetchContent_MakeAvailable(Filter)
 target_link_libraries(app PRIVATE rtb::Filter)
 ```
 
-An installed copy is found with `find_package(Filter 1.0 REQUIRED)`; a vendored one only needs
-`lib/rtb/` on the include path. The example below is `examples/quickstart.cpp`, compiled, run and
+An installed copy is found with `find_package(Filter 1.0 REQUIRED)`. If CMake reports that it
+could not find a package configuration file provided by "Filter", tell it where to look: add the
+install prefix to `CMAKE_PREFIX_PATH`, or set `Filter_DIR` to this repository's build directory to
+use it without installing. A vendored copy only needs `lib/rtb/` on the include path. The example below is `examples/quickstart.cpp`, compiled, run and
 compared with this block by the test suite.
 
 <!-- example: examples/quickstart.cpp -->
@@ -160,7 +162,6 @@ project builds nothing but the library.
 - [doc/adaptive.md](doc/adaptive.md): `LmsFilter` and `AdaptiveLineCanceller`
 - [doc/benchmarks.md](doc/benchmarks.md): measured per-sample cost
 - [doc/tensor.md](doc/tensor.md): `torch::Tensor` as the sample type, and which guarantees hold there
-- [doc/downstream-usage.md](doc/downstream-usage.md): what known users call
 - [doc/development/coding-conventions.md](doc/development/coding-conventions.md): how the code is written
 - [doc/README.md](doc/README.md): index
 
@@ -172,9 +173,8 @@ which holds the pre-1.0 code. The CMake package and target keep their names, `Fi
 
 Designs are checked against `scipy.signal` (`butter`, `sosfilt`, `sosfiltfilt`, `freqz`) and the
 state-space filter against van den Bogert et al. (2013). The library is used by
-[rtosim](https://github.com/RealTimeBiomechanics/rtosim) and [CEINMS](https://github.com/CEINMS/CEINMS);
-[doc/downstream-usage.md](doc/downstream-usage.md) lists what those call. Results tied to a release
-are reproduced from its tag and the numbers in [CHANGELOG.md](CHANGELOG.md).
+[rtosim](https://github.com/RealTimeBiomechanics/rtosim) and [CEINMS](https://github.com/CEINMS/CEINMS).
+Results tied to a release are reproduced from its tag and the numbers in [CHANGELOG.md](CHANGELOG.md).
 
 ## Citing
 
