@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite both the software and the paper listed under references."
+message: "If you use this software, please cite the paper under preferred-citation, and the one under references when the state-space filter is used."
 title: "rtb::Filter"
 abstract: "Header-only filters for real-time biomechanics."
 type: software
@@ -8,8 +8,6 @@ authors:
     given-names: Claudio
   - family-names: Reggiani
     given-names: Monica
-  - family-names: Ceseracciu
-    given-names: Elena
 license: Apache-2.0
 repository-code: "https://github.com/PRECISE-research/rtb-filter"
 # Tracks lib/rtb/Filter/Version.h, which is where the project() call reads the version from. There
@@ -21,6 +19,25 @@ keywords:
   - biomechanics
   - real-time
   - "C++"
+preferred-citation:
+  type: article
+  title: "Real-time inverse kinematics and inverse dynamics for lower limb applications using OpenSim"
+  authors:
+    - family-names: Pizzolato
+      given-names: Claudio
+    - family-names: Reggiani
+      given-names: Monica
+    - family-names: Modenese
+      given-names: Luca
+    - family-names: Lloyd
+      given-names: "David G."
+  journal: "Computer Methods in Biomechanics and Biomedical Engineering"
+  year: 2017
+  volume: 20
+  issue: 4
+  start: 436
+  end: 445
+  doi: "10.1080/10255842.2016.1240789"
 references:
   - type: article
     title: "A real-time system for biomechanical analysis of human movement and muscle function"
