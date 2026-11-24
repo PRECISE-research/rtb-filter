@@ -51,6 +51,11 @@ namespace rtb {
         // One second-order low-pass section: the bilinear transform of H(s) = 1/(s^2 + s/Q + 1) with
         // the cutoff pre-warped, K = tan(pi*fc/fs). Without the pre-warp a 300 Hz design at 1000 Hz
         // lands at 240.6 Hz. Q = 1/sqrt(2) is the second-order Butterworth.
+        //
+        // AT float, KEEP cutoffHz/sampleRateHz AT OR ABOVE 1e-3. Below it the rounded coefficients
+        // stop passing DC at unit gain, and a section more than 1% off is refused; which cutoffs
+        // are refused depends on how the coefficients round, so design in double instead and
+        // convert. This holds for every low-pass built from this section and the first-order one.
         template <std::floating_point T = double>
         [[nodiscard]] BiquadCoefficients<T> lowPassBiquad(double cutoffHz, double sampleRateHz,
                                                           double qualityFactor);

@@ -138,9 +138,13 @@ namespace rtb {
             // A low-pass section's gain at DC is (b0 + b1 + b2) / (1 + a1 + a2), and at a low
             // cutoff both sums are of order (pi fc/fs)^2: differences of coefficients near 1 and 2.
             // Rounding the coefficients to T moves each sum by about one unit in the last place of
-            // T, so the gain is off by about epsilon / (pi fc/fs)^2. That is nothing in double and
-            // several decibels in float below fc/fs of about 1e-4, with every section still stable.
-            // One percent a section is the line: a tenth-order cascade then stays within 0.5 dB.
+            // T, so the gain is off by about epsilon / (pi fc/fs)^2. That is nothing in double; in
+            // float it passes one percent somewhere below fc/fs = 1e-3 and reaches several decibels
+            // by 5e-5, with every section still stable. One percent a section is the line: a
+            // tenth-order cascade then stays within 0.5 dB. The documented floor for float is
+            // fc/fs = 1e-3, above which no design of order 1 to 10 is refused (the highest refusal
+            // measured is at 4.6e-4); below it, whether a design is refused depends on how its
+            // coefficients happen to round.
             template <std::floating_point T>
             void validateUnitDcGain(const char* designer, const BiquadCoefficients<T>& section,
                                     double cutoffHz, double sampleRateHz) {
