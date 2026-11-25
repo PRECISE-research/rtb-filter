@@ -211,7 +211,7 @@ From the benchmark binary on the machine in `doc/benchmarks.md`; GCC 11.4 gives 
 | `Biquad<double>` | 56 |
 | `Biquad<float>` | 28 |
 | `SosFilter<double>` | 72 |
-| `SosFilterBank<double>` | 136 |
+| `SosFilterBank<double>` | 128 |
 | `StateSpaceFilter<double>` | 144 |
 | `CombFilter<double>` | 144 |
 | `DirectFormFilter<double>` | 240 |
