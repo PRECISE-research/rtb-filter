@@ -98,8 +98,8 @@ namespace rtb {
             void resetState() noexcept;
 
             // Seed the state with the fixed point of the recursion for a constant input, so that
-            // the very first output is already the settled one. For x0 = 1 this is
-            // scipy.signal.lfilter_zi BIT FOR BIT, on every golden design that has a state. A seed
+            // the very first output is already the settled one. For x0 = 1 this is the state
+            // scipy.signal.lfilter_zi computes; the tests check the settled output, not its bits. A seed
             // that cannot be used resets to rest, because it would go straight into the recursion:
             // that covers a NON-FINITE steadyValue and a filter whose sum(a) is zero.
             void resetState(T steadyValue) noexcept;

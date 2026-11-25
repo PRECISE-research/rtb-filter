@@ -206,8 +206,8 @@ x86 build lands there — and constructing the object is then a no-op.
 ## Reproducing the same bits
 
 The library is header-only, so its arithmetic is compiled with your flags. Where this documentation
-says "bit for bit" — against scipy, against the pre-1.0 numbers, between the double and the tensor
-path — it means a build in which the compiler does not contract `a * b + c` into a fused
+says "bit for bit" — against the pre-1.0 numbers, between the double and the tensor path — it
+means a build in which the compiler does not contract `a * b + c` into a fused
 multiply-add, which rounds once where the two operations round twice.
 
 GCC contracts by default, and Clang within a single expression, on any target that has the
