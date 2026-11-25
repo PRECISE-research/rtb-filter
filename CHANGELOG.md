@@ -22,7 +22,10 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   `harmonicNotchBank`, `butterworthDampingRatios` and `butterworthQualityFactors`.
 * `cascadedButterworthLowPass`, the pre-1.0 `butter` under a name that says what it is.
 * Zero-lag offline filtering: `SosFilter::filtfilt` matching `scipy.signal.sosfiltfilt`,
-  `multiPassCutoffCorrection` and `butterworthZeroLagLowPass`.
+  `multiPassCutoffCorrection` and `butterworthZeroLagLowPass`. The latter applies the correction to
+  the pre-warped cutoff, so its two passes are -3.0103 dB at the cutoff at any `fc/fs`; dividing the
+  cutoff in hertz instead, the usual hand calculation, gives -2.94 dB at `fc/fs` = 0.06 (6 Hz at
+  100 Hz) and -2.17 dB at 0.2.
 * `butterworthDcGroupDelay`, the latency a causal design costs.
 * Block APIs, which do not reset the state and are correct in place: `process(in, out)` on `Biquad`,
   `SosFilter`, `DirectFormFilter`, `CombFilter` and `AdaptiveLineCanceller`, and `process(samples)`
@@ -50,8 +53,9 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   its own version; `All.h`, an umbrella header.
 * A non-finite input policy on every filter class: a NaN or an infinity returns the last valid output
   and leaves the state untouched, reported by `isLastInputFinite()`.
-* `StateSpaceFilter::filterTimeStep(value, dt)` as a full peer of `filter(value, time)`,
-  `Parameters` with `Mode`, `prewarp` and `TimestampPolicy`, `wasLastSampleSeeded()`,
+* `StateSpaceFilter::filterTimeStep(value, dt)` as a full peer of `filter(value, time)`, which
+  agrees with it on a stream with dropouts: a held sample's step is added to the next finite one's.
+  With it, `Parameters` with `Mode`, `prewarp` and `TimestampPolicy`, `wasLastSampleSeeded()`,
   `isInitialised()` and `getLastRawValue()`.
 * `Polynomial::zeros(degree)` and `Polynomial::evaluateAt` (Horner).
 * `TransferFunction::getResponseAt` made public, plus `getNumerator`, `getDenominator`,
@@ -70,7 +74,7 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   filtered as an independent double filter would filter it, bit for bit at `kDouble` on the CPU,
   except `filtfilt`'s default pad on a per-channel design whose channels differ in order, and the
   non-finite hold applies per element. `filtfilt` takes and returns
-  `std::vector<torch::Tensor>`. At Tensor the sample loop is not `noexcept` and allocates. The
+  `std::vector<torch::Tensor>`, and gives the whole gradient whether or not the filter truncates. At Tensor the sample loop is not `noexcept` and allocates. The
   concept `Sample` that admits it is in `Sample.h`; `doc/tensor.md` has the contract.
 * A dependency-free benchmark harness with the pre-1.0 implementation vendored as the baseline, and
   `doc/benchmarks.md`.
@@ -89,7 +93,10 @@ are corrected, and both corrections move results: see **Numerical behaviour chan
   a filter refuses a genuinely complex coefficient at set-up, naming the index and the value. A
   coefficient stored as a `std::complex` with a zero imaginary part is real and still works.
 * Every design and set-up entry point validates its arguments **and** the design it produced, and
-  throws `std::invalid_argument` naming the offending value.
+  throws `std::invalid_argument` naming the offending value. That includes the design as rounded to
+  `T`: a `float` low-pass whose rounded coefficients are more than 1% off unit gain at DC is
+  refused, which happens below a `cutoffHz/sampleRateHz` of about 1e-3, and so is a `float` comb
+  feedback that rounds to 1.
 * The sample loop is `noexcept` and allocation-free on every class. The one exception is
   `StateSpaceFilter` under `TimestampPolicy::Throw`.
 * Template bodies moved from `*.cpp` to `*.tpp`, which changes the installed file names.

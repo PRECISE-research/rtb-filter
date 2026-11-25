@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016                                                    *
+ * Copyright (c) 2010-2026                                                    *
  * T. van den Bogert, E. Ceseracciu, C. Pizzolato, M. Reggiani                *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *

@@ -66,6 +66,16 @@ instead of once per sample. Use `Biquad` directly only where the samples are kno
 This is a hold, not an interpolation, and it is not a substitute for cleaning the data. What it buys
 is that the damage is confined to the samples that were actually bad.
 
+Two limits of the test:
+
+* **It is on the input, not on the state.** A finite sample large enough to overflow inside the
+  filter, a `FLT_MAX` "missing sample" sentinel into an `SosFilter<float>` for instance, leaves an
+  infinity or a NaN in the state, every later output is NaN, and `isLastInputFinite()` stays true.
+  Replace sentinels with NaN before filtering, or call `resetState()` when an output is not finite.
+* **`filtfilt` on a recording that starts with a non-finite sample** begins its forward pass from
+  rest instead of from the steady state, because there is no value to seed it with, so the start
+  carries the full start-up transient. Trim a leading dropout first.
+
 ## `torch::Tensor` is not real-time
 
 At `torch::Tensor` the sample loop is not `noexcept`, because torch ops throw, and it allocates, because
@@ -89,6 +99,10 @@ gone in the caller's argument and nothing in this library can recover it. Measur
 and 1 kHz on a signal of amplitude 1: the steps arrive up to 1.66e-7 s off, and the output ends up
 1.45e-6 away from the same stream timed from zero — six good digits rather than the fifteen a double
 carries. The same stream through `filterTimeStep` agrees with a relative clock to 1.1e-14.
+
+A non-finite sample is held by both, and its time still counts. `filter` sees the gap in the next
+timestamp; `filterTimeStep` adds the steps it held to the step of the next finite sample. The two
+agree on a stream with dropouts, and the derivatives after a dropout are taken over the whole gap.
 
 The awkward cases a real stream produces, and what happens:
 
@@ -189,6 +203,22 @@ Take it around a whole processing block, where it is one register write for thou
 `ScopedDenormalsAreZero::isSupported()` is false where this build has no register to write — a 32-bit
 x86 build lands there — and constructing the object is then a no-op.
 
+## Reproducing the same bits
+
+The library is header-only, so its arithmetic is compiled with your flags. Where this documentation
+says "bit for bit" — against the pre-1.0 numbers, between the double and the tensor path — it
+means a build in which the compiler does not contract `a * b + c` into a fused
+multiply-add, which rounds once where the two operations round twice.
+
+GCC contracts by default, and Clang within a single expression, on any target that has the
+instruction: aarch64, `-march=native`, and any x86-64-v3 toolchain. MSVC 2022
+does not unless `/fp:contract` or `/fp:fast` is given. To get the same bits everywhere, compile the
+code that includes these headers with `-ffp-contract=off` on GCC and Clang. The test suite does.
+
+With contraction the results are as accurate, not less so; they differ from the reference in the
+last digits. Measured on the suite's own cases with GCC 15.2 on x86-64-v3, the differences were
+between 1e-16 and 1e-11.
+
 ## Threads
 
 **Distinct objects are safe to use from different threads. One object is not.** Every `filter()` here
@@ -212,7 +242,7 @@ From the benchmark binary on the machine in `doc/benchmarks.md`; GCC 11.4 gives 
 | `Biquad<float>` | 28 |
 | `SosFilter<double>` | 72 |
 | `SosFilterBank<double>` | 128 |
-| `StateSpaceFilter<double>` | 144 |
+| `StateSpaceFilter<double>` | 152 |
 | `CombFilter<double>` | 144 |
 | `DirectFormFilter<double>` | 240 |
 

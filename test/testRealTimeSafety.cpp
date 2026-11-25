@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ * Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani                          *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
  * you may not use this file except in compliance with the License.           *
@@ -308,7 +308,7 @@ namespace {
     static_assert(std::is_trivially_copyable_v<StateSpaceFilter<double>>
                   && std::is_trivially_copyable_v<StateSpaceFilter<float>>);
     // Why its set-up allocates nothing: a member that moved to the heap would move these sizes.
-    static_assert(sizeof(StateSpaceFilter<double>) == 144 && sizeof(StateSpaceFilter<float>) == 128);
+    static_assert(sizeof(StateSpaceFilter<double>) == 152 && sizeof(StateSpaceFilter<float>) == 136);
     static_assert(std::is_trivially_copyable_v<Biquad<double>> && std::is_trivially_copyable_v<Biquad<float>>);
     static_assert(sizeof(Biquad<double>) == 56 && sizeof(Biquad<float>) == 28);
 

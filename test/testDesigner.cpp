@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ * Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani                          *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
  * you may not use this file except in compliance with the License.           *
@@ -24,6 +24,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -304,6 +305,14 @@ namespace {
             failed |= checkClose(std::abs(responseAt(single, 0.0)), 1.0, 1e-3,
                                  "the float design still passes DC at unit gain" + label);
         }
+        // Lower, and rounding to float corrupts the DC gain while every section stays stable:
+        // measured 3.3 dB low at order 4 and fc/fs = 5e-5. That is refused, and only in float.
+        failed |= checkThrows([] { return butterworthLowPass<float>(4, 0.1, 2000.0); }, "cutoffHz=0.1",
+                              "a float low-pass whose rounded coefficients lose unit DC gain is refused");
+        failed |= checkThrows([] { return lowPassBiquad<float>(0.1, 2000.0, 0.7071); }, "cutoffHz=0.1",
+                              "and so is the single section");
+        failed |= checkClose(std::abs(responseAt(butterworthLowPass<double>(4, 0.1, 2000.0), 0.0)), 1.0, 1e-6,
+                             "while the same design in double passes DC at unit gain");
         return failed ? 1 : 0;
     }
 
@@ -725,6 +734,10 @@ namespace {
         const SosParameters<double> clipped(harmonicNotchBank<double>(50.0, 30.0, 1000.0, 40));
         failed |= check(clipped.sections.size() == 9,
                         "forty harmonics of 50 Hz at 1 kHz is the nine below Nyquist");
+        // "All of them": the count is a ceiling, and nothing is reserved for harmonics that do not fit.
+        const SosParameters<double> all(
+            harmonicNotchBank<double>(50.0, 30.0, 1000.0, std::numeric_limits<std::size_t>::max()));
+        failed |= check(all.sections.size() == 9, "and so is the largest count there is");
         failed |= checkThrows([] { return harmonicNotchBank<double>(50.0, 30.0, 1000.0, 0); },
                               "harmonics=0", "and zero harmonics is rejected naming the argument");
         // "centreHz", not "cutoffHz": a notch has no cutoff argument.
@@ -850,19 +863,27 @@ namespace {
                 failed |= check(gainDbAt(design, 6.0) > goldens::minusThreeDecibels + 1.0,
                                 "and one pass is much wider than the cutoff, which is the point" + label);
                 failed |= check(isStable(design), "every section is stable" + label);
+                // The correction divides the pre-warped frequency, not the hertz.
+                const double warped = std::tan(std::numbers::pi * 6.0 / sampleRateHz)
+                                    / multiPassCutoffCorrection(order, 2);
                 const SosParameters<double> byHand(butterworthLowPass<double>(
-                    order, 6.0 / multiPassCutoffCorrection(order, 2), sampleRateHz));
+                    order, sampleRateHz * std::atan(warped) / std::numbers::pi, sampleRateHz));
                 for (std::size_t k = 0; k < design.sections.size() && k < byHand.sections.size(); ++k) {
                     failed |= checkClose(design.sections[k].a1, byHand.sections[k].a1, 0.0,
                                          "section " + std::to_string(k) + " is the corrected design" + label);
                 }
             }
         }
-        // The correction widens the design, so a cutoff legal for one pass can be illegal here.
-        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
-                              "correctedCutoffHz=", "a cutoff the correction pushes past Nyquist is rejected");
-        failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(2, 490.0, 1000.0); },
-                              "cutoffHz=490", "and the message names the cutoff that was asked for");
+        // Exact at any ratio, which dividing the hertz is not: that gave -2.94 dB at 0.06 and -2.17 dB
+        // at 0.2. And the corrected cutoff stays below Nyquist however close the one asked for is.
+        for (double ratio : { 0.006, 0.06, 0.1, 0.2, 0.4, 0.49 }) {
+            for (std::size_t order : { std::size_t{ 1 }, std::size_t{ 2 }, std::size_t{ 4 }, std::size_t{ 6 } }) {
+                const SosParameters<double> design(butterworthZeroLagLowPass<double>(order, ratio * 1000.0, 1000.0));
+                failed |= checkClose(2.0 * gainDbAt(design, ratio * 1000.0), goldens::minusThreeDecibels, 1e-9,
+                                     "two passes are -3.0103 dB down at fc/fs = " + std::to_string(ratio)
+                                         + ", order " + std::to_string(order));
+            }
+        }
         failed |= checkThrows([] { return butterworthZeroLagLowPass<double>(0, 6.0, 1000.0); }, "order=0",
                               "a zero order is rejected");
         return failed ? 1 : 0;

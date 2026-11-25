@@ -1,7 +1,7 @@
 # Migrating to 1.0
 
-Every pre-1.0 spelling still compiles. It warns, it goes on working for the whole of 1.x, and it is
-removed in 2.0. This page says what each one became, which numbers moved, and how to get the old
+Every pre-1.0 spelling still compiles, with the two exceptions the table below marks as removed. It
+warns, it goes on working for the whole of 1.x, and it is removed in 2.0. This page says what each one became, which numbers moved, and how to get the old
 numbers back when you need them.
 
 ## Nothing changes if you only
@@ -36,13 +36,14 @@ the numbers.
 | `Polynomial::solveFor(v)` | `Polynomial::evaluateAt(v)` | deprecated member, same bits |
 | `Polynomial(std::size_t degree)` | `Polynomial<T>::zeros(degree)` | **removed**, not deprecated |
 | `Polynomial(const std::vector<...>&)` implicit | the same constructors, now `explicit` | initializer-list constructors stay implicit |
+| `TransferFunction(vector, Polynomial)` and `(Polynomial, vector)`, one argument of each kind | `TransferFunction(Polynomial<T>(vector), polynomial)`, or two vectors, or two polynomials | **removed**: it relied on the implicit conversion in the row above |
 | `TransferFunction::a(i)` | `getDenominatorCoefficient(i)` | deprecated member |
 | `TransferFunction::b(i)` | `getNumeratorCoefficient(i)` | deprecated member |
 | `TransferFunction::getBode(x, gain, phase)` | `freqz(design, points, spacing, minHz, maxHz)` in `FrequencyResponse.h` | `getBode` kept, unchanged signature |
 | `StateSpaceFilter::filter(v, t, f0)` | `setParameters({.cutoffHz = f0})` once, then `filter(v, t)` | deprecated member |
 | `StateSpaceFilter::pass(values, f0)` | `process(in, out, dt)`, or `filterTimeStep(v, dt)` per sample | deprecated member; `pass` assumed a 1 ms step |
 | `StateSpaceFilter::resetState(t, v, d, dd)` | the same call | **it now honours its four arguments**; before 1.0 it ignored them and reset to rest |
-| `Filter::filter/pass/resetState/setTransferFunction` | the same calls on `DirectFormFilter` | unchanged |
+| `Filter::filter/pass/resetState/setTransferFunction` | the same calls on `DirectFormFilter` | same signatures; results agree to rounding, not bit for bit, and two behaviours changed: complex coefficients are refused (below) and a non-finite input is held |
 
 Three pre-1.0 behaviours could not be kept:
 
@@ -170,7 +171,8 @@ filter.setParameters(p);
 ```
 
 `Mode::Legacy` is the pre-1.0 recursion exactly, bit for bit, on any stream of finite samples with
-finite, non-decreasing timestamps. It is not bit for bit on a stream that is not one of those: a
+finite, non-decreasing timestamps, in a build that does not fuse multiply-adds
+([real-time.md](real-time.md#reproducing-the-same-bits)). It is not bit for bit on a stream that is not one of those: a
 non-finite sample is now held rather than propagated for ever, and a timestamp that goes backwards
 follows `Parameters::outOfOrderTimestamps` (whose default, `Reset`, is what pre-1.0 did). The
 deprecated `filter(value, time, cutoffHz)` and `pass(values, cutoffHz)` filter in whatever mode the

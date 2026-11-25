@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ * Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani                          *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
  * you may not use this file except in compliance with the License.           *
@@ -409,6 +409,10 @@ namespace rtb {
             // A scratch copy, so that a filter in the middle of a live stream is not disturbed; it
             // is reseeded below, so it starts from the first padded sample and nothing of a stream.
             SosFilter<T> scratch(*this);
+            // A zero-lag pass is one offline computation, and its gradient is the gradient of all of
+            // it. Truncation is a property of the live stream this was copied from: carried over, it
+            // would detach the state at every sample and leave only the lag-0 path of each pass.
+            scratch.truncateStateGradient_ = false;
 
             std::vector<T> working = detail::extend(values, edge, padMode);
 

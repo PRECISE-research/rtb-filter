@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016                                                    *
+ * Copyright (c) 2010-2026                                                    *
  * T. van den Bogert, E. Ceseracciu, C. Pizzolato, M. Reggiani                *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
@@ -84,6 +84,10 @@ namespace rtb {
             // Peers: filter() is handed an absolute timestamp and works the step out,
             // filterTimeStep() is handed the step. Neither is [[nodiscard]]: reading the value back
             // through the observers is a supported use.
+            //
+            // A non-finite value is held by both. Its time still counts: filter() sees it in the
+            // next timestamp, and filterTimeStep() adds the steps it held to the next finite
+            // sample's step, so the two agree on a stream with dropouts.
             T filter(T value, double timeSeconds);
             T filterTimeStep(T value, double dtSeconds);
 
@@ -159,6 +163,9 @@ namespace rtb {
             double cachedDt_{ -1.0 };
             double cachedCutoffHz_{ 0.0 };
             double lastTime_{ 0.0 };
+            // The steps of the non-finite samples filterTimeStep has held since the last finite
+            // one. The value of a dropped sample is unknown, but the time it took still passed.
+            double skippedTime_{ 0.0 };
             T lastValue_{};
             T lastFirstDerivative_{};
             T lastSecondDerivative_{};

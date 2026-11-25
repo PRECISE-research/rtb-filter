@@ -180,7 +180,11 @@ Results tied to a release are reproduced from its tag and the numbers in [CHANGE
 
 ## Citing
 
-See [CITATION.cff](CITATION.cff). `StateSpaceFilter` implements van den Bogert AJ, Geijtenbeek T,
+See [CITATION.cff](CITATION.cff). Cite Pizzolato C, Reggiani M, Modenese L, Lloyd DG (2017),
+*Real-time inverse kinematics and inverse dynamics for lower limb applications using OpenSim*,
+Comput Methods Biomech Biomed Engin 20(4):436–445,
+[doi:10.1080/10255842.2016.1240789](https://doi.org/10.1080/10255842.2016.1240789).
+`StateSpaceFilter` implements van den Bogert AJ, Geijtenbeek T,
 Even-Zohar O, Steenbrink F, Hardin EC (2013), *A real-time system for biomechanical analysis of
 human movement and muscle function*, Med Biol Eng Comput 51(10):1069–1077,
 [doi:10.1007/s11517-013-1076-z](https://doi.org/10.1007/s11517-013-1076-z); cite it when the

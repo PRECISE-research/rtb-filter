@@ -79,6 +79,15 @@ The sections are ordered with the first-order one first and then the pairs in in
 keeps the intermediate signal at the scale of the input for as long as possible — worth having when
 `T` is `float`, free when it is `double`.
 
+**A `float` low-pass needs `fc/fs` of at least 1e-3.** A low-pass section's gain at DC is
+`(b0 + b1 + b2) / (1 + a1 + a2)`, and at a low cutoff both sums are differences of coefficients near 1
+and 2 that come to about `(pi fc/fs)^2`. Rounding the coefficients to `float` moves each sum by about
+one unit in its last place, so the gain is off by about `epsilon / (pi fc/fs)^2` while every section
+is still stable. The low-pass designers refuse a section whose DC gain is more than 1% off once
+rounded. Over orders 1 to 10 no design at or above `fc/fs` = 1e-3 is refused, and the highest refusal
+measured is at 4.6e-4; below that, whether a given cutoff is refused depends on how its coefficients
+happen to round, so a sweep of cutoffs throws here and there. Below the floor, design in `double`.
+
 ### Band-pass and band-stop
 
 `butterworthBandPass(prototypeOrder, lowHz, highHz, fs)` transforms the low-pass prototype poles
@@ -157,9 +166,14 @@ is made:
 `butterworthZeroLagLowPass(order, fc, fs)` applies it for two passes so that the forward-backward
 result, and not the single pass, is 3.0103 dB down at `fc`.
 
-Because it is an analog identity and the bilinear transform warps the frequency axis, the digital
-result is exact only in the limit of a small `fc/fs`. Measured combined gain at the cutoff, designs at
-6 Hz on a 1000 Hz stream (`fc/fs` = 0.006):
+It is an analog identity, and the bilinear transform warps the frequency axis, so where it is
+applied matters. `butterworthZeroLagLowPass` applies it to the pre-warped frequency, which is the
+analog one: it designs at the cutoff `fc'` with `tan(pi fc'/fs) = tan(pi fc/fs) / C`, and the two
+passes are then 3.0103 dB down at `fc` for any `fc/fs`, to rounding.
+
+Dividing the cutoff **in hertz** by `C` and designing at `fc / C`, which is how the 0.802 is usually
+applied by hand, is exact only in the limit of a small `fc/fs`. Measured combined gain at the cutoff
+for that, designs at 6 Hz on a 1000 Hz stream (`fc/fs` = 0.006):
 
 | order | two passes | four passes |
 |---|---|---|
@@ -170,9 +184,10 @@ result is exact only in the limit of a small `fc/fs`. Measured combined gain at 
 
 The residue is a function of the ratio, the order *and* the pass count, so it needs all three to be
 quoted. At `fc/fs` = 0.001 the same eight cases lie between -3.01022 and -3.01028 dB, which is the
-analog identity to five decimals. At 0.02 they have spread out: the two-pass order-2 design — which
-is what `butterworthZeroLagLowPass` builds — is -3.00287 dB, 0.0074 dB off the 3.0103 it asked for,
-and the worst of the eight, order 1 over four passes, is -2.97910 dB, 0.031 dB off. `passes = 1`
+analog identity to five decimals. At 0.02 they have spread out: the two-pass order-2 design is
+-3.00287 dB, 0.0074 dB off the 3.0103 it asked for, and the worst of the eight, order 1 over four
+passes, is -2.97910 dB, 0.031 dB off. It grows quickly from there: two passes of an order-4 design
+are -2.94 dB at `fc/fs` = 0.06, which is 6 Hz on a 100 Hz stream, and -2.17 dB at 0.2. `passes = 1`
 gives exactly 1, so the correction is safe to apply unconditionally.
 
 ### Padding, and what it does not buy

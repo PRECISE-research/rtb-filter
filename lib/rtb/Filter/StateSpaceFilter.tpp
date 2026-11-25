@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016                                                    *
+ * Copyright (c) 2010-2026                                                    *
  * T. van den Bogert, E. Ceseracciu, C. Pizzolato, M. Reggiani                *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
@@ -77,6 +77,7 @@ namespace rtb {
             lastFirstDerivative_ = T{};
             lastSecondDerivative_ = T{};
             lastTime_ = timeSeconds;
+            skippedTime_ = 0.0;
             initialised_ = true;
             lastSampleSeeded_ = true;
         }
@@ -202,6 +203,8 @@ namespace rtb {
         T StateSpaceFilter<T>::filter(T value, double timeSeconds) {
             if (holdsNonFinite(value))
                 return lastValue_;
+            // A timestamp carries the whole gap, so steps held by filterTimeStep are not owed.
+            skippedTime_ = 0.0;
             if (!std::isfinite(timeSeconds) || (initialised_ && timeSeconds < lastTime_)) {
                 if (p_.outOfOrderTimestamps == TimestampPolicy::Throw)
                     throw std::invalid_argument("StateSpaceFilter::filter: timeSeconds must be finite and "
@@ -222,8 +225,14 @@ namespace rtb {
 
         template <std::floating_point T>
         T StateSpaceFilter<T>::filterTimeStep(T value, double dtSeconds) {
-            if (holdsNonFinite(value))
+            if (holdsNonFinite(value)) {
+                // The value is held, the clock is not: without this the next finite sample would
+                // be integrated over one step when several had passed, and the derivatives of that
+                // sample would be too large by the number of samples dropped.
+                if (std::isfinite(dtSeconds) && dtSeconds > 0.0)
+                    skippedTime_ += dtSeconds;
                 return lastValue_;
+            }
             if (!std::isfinite(dtSeconds) || dtSeconds < 0.0) {
                 if (p_.outOfOrderTimestamps == TimestampPolicy::Throw)
                     throw std::invalid_argument("StateSpaceFilter::filterTimeStep: dtSeconds must be finite "
@@ -233,12 +242,14 @@ namespace rtb {
                                                 + stateSpaceDetail::asText(lastTime_));
                 return reseedOrIgnore(value, lastTime_ + dtSeconds);
             }
-            if (!initialised_ || isBeyondPrewarp(dtSeconds)) {
-                seedFrom(value, lastTime_ + dtSeconds);
+            const double step = dtSeconds + skippedTime_;
+            skippedTime_ = 0.0;
+            if (!initialised_ || isBeyondPrewarp(step)) {
+                seedFrom(value, lastTime_ + step);
                 return lastValue_;
             }
-            advance(value, dtSeconds);
-            lastTime_ += dtSeconds;
+            advance(value, step);
+            lastTime_ += step;
             return lastValue_;
         }
 
@@ -260,6 +271,7 @@ namespace rtb {
         template <std::floating_point T>
         void StateSpaceFilter<T>::resetState() noexcept {
             lastTime_ = 0.0;
+            skippedTime_ = 0.0;
             lastValue_ = T{};
             lastRawValue_ = T{};
             lastFirstDerivative_ = T{};
@@ -282,6 +294,7 @@ namespace rtb {
                 return;
             }
             lastTime_ = timeSeconds;
+            skippedTime_ = 0.0;
             lastValue_ = value;
             // The raw value too, so that the next sample is filtered against the given state.
             lastRawValue_ = value;

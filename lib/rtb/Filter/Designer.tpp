@@ -1,5 +1,5 @@
 /* -------------------------------------------------------------------------- *
- * Copyright (c) 2010-2016 C. Pizzolato, M. Reggiani                          *
+ * Copyright (c) 2010-2026 C. Pizzolato, M. Reggiani                          *
  *                                                                            *
  * Licensed under the Apache License, Version 2.0 (the "License");            *
  * you may not use this file except in compliance with the License.           *
@@ -135,6 +135,33 @@ namespace rtb {
                                                 + designerText(static_cast<double>(section.a2)));
             }
 
+            // A low-pass section's gain at DC is (b0 + b1 + b2) / (1 + a1 + a2), and at a low
+            // cutoff both sums are of order (pi fc/fs)^2: differences of coefficients near 1 and 2.
+            // Rounding the coefficients to T moves each sum by about one unit in the last place of
+            // T, so the gain is off by about epsilon / (pi fc/fs)^2. That is nothing in double; in
+            // float it passes one percent somewhere below fc/fs = 1e-3 and reaches several decibels
+            // by 5e-5, with every section still stable. One percent a section is the line: a
+            // tenth-order cascade then stays within 0.5 dB. The documented floor for float is
+            // fc/fs = 1e-3, above which no design of order 1 to 10 is refused (the highest refusal
+            // measured is at 4.6e-4); below it, whether a design is refused depends on how its
+            // coefficients happen to round.
+            template <std::floating_point T>
+            void validateUnitDcGain(const char* designer, const BiquadCoefficients<T>& section,
+                                    double cutoffHz, double sampleRateHz) {
+                const double numerator = static_cast<double>(section.b0) + static_cast<double>(section.b1)
+                                       + static_cast<double>(section.b2);
+                const double denominator = 1.0 + static_cast<double>(section.a1)
+                                         + static_cast<double>(section.a2);
+                const double gain = numerator / denominator;
+                if (!(std::abs(gain - 1.0) <= 0.01))
+                    throw std::invalid_argument(std::string(designer)
+                                                + ": the cutoff is too low for this sample type, whose "
+                                                  "rounded coefficients no longer pass DC at unit gain, got "
+                                                  "cutoffHz=" + designerText(cutoffHz) + ", sampleRateHz="
+                                                + designerText(sampleRateHz) + " and a DC gain of "
+                                                + designerText(gain) + "; design in double");
+            }
+
             template <std::floating_point T>
             void validateDesign(const char* designer, const SosParameters<T>& design) {
                 for (std::size_t k = 0; k < design.sections.size(); ++k)
@@ -177,6 +204,7 @@ namespace rtb {
             section.a1 = static_cast<T>(2.0 * (kSquared - 1.0) * normalisation);
             section.a2 = static_cast<T>((1.0 - k / qualityFactor + kSquared) * normalisation);
             detail::validateSection("lowPassBiquad", "the section", section);
+            detail::validateUnitDcGain("lowPassBiquad", section, cutoffHz, sampleRateHz);
             return section;
         }
 
@@ -193,6 +221,7 @@ namespace rtb {
             section.a1 = static_cast<T>((k - 1.0) * normalisation);
             section.a2 = T{ 0 };
             detail::validateSection("firstOrderLowPassBiquad", "the section", section);
+            detail::validateUnitDcGain("firstOrderLowPassBiquad", section, cutoffHz, sampleRateHz);
             return section;
         }
 
@@ -457,8 +486,12 @@ namespace rtb {
 
             SosParameters<T> design;
             design.sampleRateHz = sampleRateHz;
-            design.sections.reserve(harmonics);
             const double nyquistHz = 0.5 * sampleRateHz;
+            // Only the harmonics below Nyquist become sections, and "all of them" is a count the
+            // caller is invited to overstate: reserve for what fits, not for what was asked.
+            const double fitting = std::ceil(nyquistHz / fundamentalHz);
+            design.sections.reserve(fitting < static_cast<double>(harmonics) ? static_cast<std::size_t>(fitting)
+                                                                             : harmonics);
             for (std::size_t harmonic = 1; harmonic <= harmonics; ++harmonic) {
                 // A product and not an accumulated sum: the hundredth harmonic of 49.87 Hz is
                 // 4987 Hz and not ninety-nine roundings of an addition.
@@ -501,12 +534,20 @@ namespace rtb {
             detail::validateOrder("butterworthZeroLagLowPass", order);
             detail::validateSampleRate("butterworthZeroLagLowPass", sampleRateHz);
             detail::validateCutoff("butterworthZeroLagLowPass", cutoffHz, sampleRateHz);
-            const double correctedCutoffHz = cutoffHz / multiPassCutoffCorrection(order, 2);
-            // Checked here rather than left to butterworthLowPass, so that the message names BOTH
-            // the cutoff the caller asked for and the wider one the correction produced.
+            // The correction is an analog identity, so it is applied where the design is analog: on
+            // the pre-warped frequency tan(pi fc/fs), not on the cutoff in hertz. Dividing the hertz
+            // instead is the same thing only while fc/fs is small; at 0.06 it left the two passes
+            // -2.94 dB down at the cutoff and at 0.2, -2.17 dB.
+            const double warped = std::tan(std::numbers::pi * cutoffHz / sampleRateHz)
+                                / multiPassCutoffCorrection(order, 2);
+            const double correctedCutoffHz = sampleRateHz * std::atan(warped) / std::numbers::pi;
+            // An arctangent is below pi/2, so the corrected cutoff is below Nyquist in exact
+            // arithmetic; this is for a cutoff so close to it that the rounding is not. Checked
+            // here rather than left to butterworthLowPass, so that the message names BOTH the
+            // cutoff the caller asked for and the wider one the correction produced.
             if (!(correctedCutoffHz < 0.5 * sampleRateHz))
                 throw std::invalid_argument(
-                    "butterworthZeroLagLowPass: the two-pass correction widens the design past "
+                    "butterworthZeroLagLowPass: the two-pass correction widens the design to "
                     "sampleRateHz/2, got cutoffHz=" + detail::designerText(cutoffHz)
                     + ", correctedCutoffHz=" + detail::designerText(correctedCutoffHz)
                     + ", sampleRateHz=" + detail::designerText(sampleRateHz));
@@ -564,8 +605,10 @@ namespace rtb {
             }
 
             // The pre-1.0 butter(order, fc, fs): one section for order 1 and 2 and one more for
-            // every even index below order, so an odd order is silently rounded up. No validation,
-            // deliberately -- a throw would fail calls that already survive.
+            // every even index below order, so an odd order is silently rounded up. No validation
+            // of its own, deliberately -- a throw would fail calls that already survive. It can
+            // still throw: a cutoff or sample rate of 0 gives a non-finite coefficient, which the
+            // TransferFunction constructor refuses, naming the coefficient and not the argument.
             template <std::floating_point T>
             TransferFunction<T> legacyExpandedCascade(unsigned order, double fc, double fs) {
                 TransferFunction<T> tf(legacySecondOrder<T>(fc, fs));

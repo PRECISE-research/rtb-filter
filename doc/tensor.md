@@ -206,6 +206,10 @@ padded signal, which is a function of the samples, and detaching it makes the gr
 transient of both ends: on the test design it moves `dL/dx_15` through `filtfilt` from -25.75 to
 -0.075. A caller that wants detach-on-reset passes `x0.detach()`.
 
+`filtfilt` ignores `setTruncateStateGradient`. It runs on a scratch copy that never truncates, so a
+streaming filter that truncates can be reused for a zero-lag pass and the gradient through that pass
+is the whole one.
+
 Measured:
 
 | quantity | agreement |
@@ -224,7 +228,14 @@ because an in-place write to a tensor saved for backward is an error. So a copy 
 snapshot. `filtfilt` relies on it for its scratch copy, and so does the pattern of filtering a copy
 and assigning it back on commit.
 
-The rule binds the caller too. The tensor `filter` returns is the held output itself, the same
+The snapshot is of the **state**. The coefficients of a copy are the same tensors as the original's,
+handles to one storage, as they are the same tensors the filter was constructed from: that sharing
+is what lets an optimiser train them. So an optimiser step, or any other in-place write to the
+coefficients, changes the original and every copy together. For a copy with coefficients of its own,
+construct a new filter from parameters whose tensors you have cloned.
+
+The rule binds the caller too. The state accessors (`getState1()`, `getState2()`) return the state
+tensors themselves, so an in-place write to one, `zero_()` for instance, alters the filter. The tensor `filter` returns is the held output itself, the same
 tensor, and under truncation a detached view of the same storage; so is the last one `pass` returns.
 Writing to it in place, `e.clamp_(0, 1)` for instance, changes what the next non-finite sample
 returns. Clone it first, or use the out-of-place `torch::clamp`.
@@ -255,7 +266,8 @@ for that reason. Other dtypes and devices are accepted as one consistent set per
 not tested. The tensor test files compile with `-ffp-contract=off` on GCC and Clang: the double
 reference is compiled in the same file, and on a target with fused multiply-add (aarch64,
 `-march=native`) contraction would move its last bit away from torch, which never fuses. The result
-would be a parity failure, not a wrong filter. For the same reason the tensor code does not fuse ops
+would be a parity failure, not a wrong filter. Code of your own that relies on the parity needs the
+same flag ([real-time.md](real-time.md#reproducing-the-same-bits)). For the same reason the tensor code does not fuse ops
 (`addcmul` and the like), and spells `1.0 + a1` where the floating code spells `T{ 1 } + a1`: the
 former is bit-equal at tensors and would promote `float` to double.
 
