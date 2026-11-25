@@ -158,8 +158,9 @@ namespace rtb {
             lastInputFinite_ = true;
             const std::size_t n = s_.size();
             if (n == 0) {
-                // A pure gain has no state at all, and the loop below would read b_[1].
-                lastOutput_ = b_[0] * x;
+                // A pure gain has no state at all, and the loop below would read b_[1]. A
+                // moved-from filter has no b_ either, and passes the input through.
+                lastOutput_ = b_.empty() ? x : b_[0] * x;
                 return lastOutput_;
             }
             const T y = b_[0] * x + s_[0];

@@ -135,7 +135,10 @@ namespace rtb {
             lastInputFinite_ = true;
 
             T estimate{};
-            for (std::size_t harmonic = 0; harmonic < p_.harmonics; ++harmonic) {
+            // reference_.size() and not p_.harmonics: a move empties the buffers and keeps the
+            // parameters, and this way a moved-from canceller returns its input unchanged.
+            const std::size_t harmonics = reference_.size() / 2;
+            for (std::size_t harmonic = 0; harmonic < harmonics; ++harmonic) {
                 // A multiple of the accumulated fundamental phase rather than one accumulator per
                 // harmonic, which would drift apart.
                 const double angle = phase_ * static_cast<double>(harmonic + 1);
@@ -188,7 +191,7 @@ namespace rtb {
 
         template <std::floating_point T>
         T AdaptiveLineCanceller<T>::getHarmonicAmplitude(std::size_t harmonic) const noexcept {
-            if (harmonic == 0 || harmonic > p_.harmonics)
+            if (harmonic == 0 || harmonic > weights_.size() / 2)
                 return T{};
             const std::size_t cosineIndex = 2 * (harmonic - 1);
             // std::hypot rather than sqrt(wc*wc + ws*ws): the squares of a float weight pair can
@@ -198,7 +201,7 @@ namespace rtb {
 
         template <std::floating_point T>
         T AdaptiveLineCanceller<T>::getHarmonicPhase(std::size_t harmonic) const noexcept {
-            if (harmonic == 0 || harmonic > p_.harmonics)
+            if (harmonic == 0 || harmonic > weights_.size() / 2)
                 return T{};
             const std::size_t cosineIndex = 2 * (harmonic - 1);
             // wc cos + ws sin = hypot(wc, ws) * cos(angle - atan2(ws, wc)), so the phase that makes

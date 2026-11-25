@@ -17,4 +17,5 @@ filter_add_test_suite(testCombFilter
             processIsInPlaceSafe
             floatAgreesWithDouble
             streamsBothTypes
-            defaultFilterIsUsable)
+            defaultFilterIsUsable
+            movedFromFilterPassesInputThrough)
