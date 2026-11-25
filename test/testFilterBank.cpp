@@ -715,6 +715,25 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runMovedFromBankHasNoChannels() {
+        bool failed{ false };
+        // A move empties the per-channel buffers; the stored channel count used to survive it, so
+        // processFrame walked channels the buffers no longer had.
+        SosFilterBank<double> source(twoSectionDesign(), 3);
+        const SosFilterBank<double> moved(std::move(source));
+        failed |= check(source.getChannelCount() == 0,  // NOLINT(bugprone-use-after-move)
+                        "a moved-from bank has no channels");
+        failed |= check(moved.getChannelCount() == 3, "and the bank it moved into keeps all three");
+        source.processFrame(std::span<const double>(), std::span<double>());
+        source.resetState();
+        source.setChannelCount(2);
+        double frame[2]{ 1.0, 2.0 };
+        source.processFrame(frame, frame);
+        failed |= check(std::isfinite(frame[0]) && std::isfinite(frame[1]),
+                        "and setChannelCount makes it a working bank again");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -728,6 +747,7 @@ namespace {
         { "nonFiniteInputIsHeldPerChannel", &runNonFiniteInputIsHeldPerChannel },
         { "rejectsBadSetUp", &runRejectsBadSetUp },
         { "bothTypesAndStreams", &runBothTypesAndStreams },
+        { "movedFromBankHasNoChannels", &runMovedFromBankHasNoChannels },
     };
 
     int usage(const char* program) {

@@ -882,6 +882,19 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runMovedFromFilterPassesInputThrough() {
+        bool failed{ false };
+        // A move empties the delay line and keeps the parameters; filter() used to index the
+        // empty buffer.
+        Comb source;
+        const Comb moved(std::move(source));
+        failed |= checkClose(source.filter(0.25), 0.25, 0.0,  // NOLINT(bugprone-use-after-move)
+                             "a moved-from comb returns its input unchanged");
+        failed |= checkClose(moved.getResponseAt(0.0).real(), 0.0, 0.0,
+                             "and the comb it moved into keeps the design");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -906,6 +919,7 @@ namespace {
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
         { "streamsBothTypes", &runStreamsBothTypes },
         { "defaultFilterIsUsable", &runDefaultFilterIsUsable },
+        { "movedFromFilterPassesInputThrough", &runMovedFromFilterPassesInputThrough },
     };
 
     int usage(const char* program) {

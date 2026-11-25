@@ -110,7 +110,7 @@ The awkward cases a real stream produces, and what happens:
 |---|---|
 | first sample | becomes the state: output is the input, both derivatives zero |
 | repeated timestamp | value and first derivative stay exactly where they were; the acceleration is read off the state equation and stays finite. The sample does become the previous raw input, so a repeat carrying a *different* value moves the sample after it |
-| gap with `cutoffHz*dt >= 0.5` | reseeds from that sample, as from a first one. `wasLastSampleSeeded()` reports it |
+| gap with `cutoffHz*dt >= 0.5` | with `prewarp` on (the default), reseeds from that sample, as from a first one, and `wasLastSampleSeeded()` reports it. With `prewarp` off the gap is filtered like any other step |
 | timestamp strictly backwards, or not finite | follows `Parameters::outOfOrderTimestamps`: `Reset` (the default, and what pre-1.0 did) starts again, `Ignore` returns the current value, `Throw` reports it |
 | non-finite sample | held, as above |
 
@@ -241,7 +241,7 @@ From the benchmark binary on the machine in `doc/benchmarks.md`; GCC 11.4 gives 
 | `Biquad<double>` | 56 |
 | `Biquad<float>` | 28 |
 | `SosFilter<double>` | 72 |
-| `SosFilterBank<double>` | 136 |
+| `SosFilterBank<double>` | 128 |
 | `StateSpaceFilter<double>` | 152 |
 | `CombFilter<double>` | 144 |
 | `DirectFormFilter<double>` | 240 |

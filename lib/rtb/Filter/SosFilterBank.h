@@ -55,7 +55,7 @@ namespace rtb {
         public:
             using Parameters = SosParameters<T>;
 
-            // A default-constructed bank has no design and no channels.
+            // A default-constructed bank has no design and no channels, and neither has a moved-from one.
             SosFilterBank() = default;
             SosFilterBank(const Parameters& parameters, std::size_t channelCount);
 
@@ -67,7 +67,9 @@ namespace rtb {
             void setChannelCount(std::size_t channelCount);
 
             [[nodiscard]] const Parameters& getParameters() const noexcept { return p_; }
-            [[nodiscard]] std::size_t getChannelCount() const noexcept { return channelCount_; }
+            // Read off the buffers rather than stored beside them: a move empties the buffers, so a
+            // moved-from bank has no channels instead of a count its buffers do not back.
+            [[nodiscard]] std::size_t getChannelCount() const noexcept { return lastOutput_.size(); }
             [[nodiscard]] std::size_t getSectionCount() const noexcept { return p_.sections.size(); }
             [[nodiscard]] double getSampleRateHz() const noexcept { return p_.sampleRateHz; }
 
@@ -92,23 +94,22 @@ namespace rtb {
             // again after the next finite one. This and the two observers below take the same index
             // precondition as filter and processFrame.
             [[nodiscard]] bool isLastInputFinite(std::size_t channel) const noexcept {
-                assert(channel < channelCount_);
+                assert(channel < getChannelCount());
                 return lastInputFinite_[channel] != 0;
             }
 
             // The live state of one section of one channel, for diagnostics.
             [[nodiscard]] T getState1(std::size_t section, std::size_t channel) const noexcept {
-                assert(section < getSectionCount() && channel < channelCount_);
-                return s1_[section * channelCount_ + channel];
+                assert(section < getSectionCount() && channel < getChannelCount());
+                return s1_[section * getChannelCount() + channel];
             }
             [[nodiscard]] T getState2(std::size_t section, std::size_t channel) const noexcept {
-                assert(section < getSectionCount() && channel < channelCount_);
-                return s2_[section * channelCount_ + channel];
+                assert(section < getSectionCount() && channel < getChannelCount());
+                return s2_[section * getChannelCount() + channel];
             }
 
         private:
             Parameters p_{};
-            std::size_t channelCount_{ 0 };
             // sections*channels each, section-major: section k of channel c is at k*channelCount+c.
             std::vector<T> s1_, s2_;
             // lastInputFinite_ is a byte per channel and not std::vector<bool>: that specialisation

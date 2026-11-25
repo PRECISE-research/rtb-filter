@@ -77,7 +77,8 @@ namespace rtb {
             };
 
             // Builds the design its own defaults describe, so that a default-constructed object
-            // never reports a design its weights do not implement.
+            // never reports a design its weights do not implement. On a moved-from object the
+            // buffers are gone and the parameters are not, and filter() returns its input unchanged.
             AdaptiveLineCanceller();
             explicit AdaptiveLineCanceller(const Parameters& parameters);
 

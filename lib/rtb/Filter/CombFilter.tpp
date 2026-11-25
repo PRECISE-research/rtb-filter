@@ -178,6 +178,11 @@ namespace rtb {
                 return lastOutput_;
             }
             lastInputFinite_ = true;
+            // Only reachable on a moved-from object, whose delay line is gone: pass the input through.
+            if (delayX_.empty()) {
+                lastOutput_ = x;
+                return x;
+            }
             const std::size_t index = readWriteIndex_;
             // One expression for all four transfer functions: numeratorSign_ places the zeros and
             // feedback_ is 0 for the feedforward forms.

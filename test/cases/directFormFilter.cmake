@@ -18,4 +18,5 @@ filter_add_test_suite(testDirectFormFilter
             linearityAndTimeInvariance
             holdsLastOutputOnNonFiniteInput
             floatAgreesWithDouble
-            floatDivergesOnTheExpandedNotch)
+            floatDivergesOnTheExpandedNotch
+            movedFromFilterPassesInputThrough)

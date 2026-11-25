@@ -69,7 +69,8 @@ namespace rtb {
             };
 
             // NOT "= default": there is no delay length that means "not a comb yet", so this builds
-            // the default Parameters and the class has no state in which filter() is unusable.
+            // the default Parameters. On a moved-from object the delay line is gone and the
+            // parameters are not, and filter() returns its input unchanged.
             CombFilter();
             explicit CombFilter(const Parameters& parameters);
 

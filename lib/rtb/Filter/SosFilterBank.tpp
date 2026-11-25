@@ -73,8 +73,8 @@ namespace rtb {
             // Everything is allocated before anything is stored, and the stores are moves, so a
             // std::bad_alloc leaves the bank describing the design it already had.
             Parameters validated = parameters;
-            std::vector<T> newState1(validated.sections.size() * channelCount_, T{});
-            std::vector<T> newState2(validated.sections.size() * channelCount_, T{});
+            std::vector<T> newState1(validated.sections.size() * getChannelCount(), T{});
+            std::vector<T> newState2(validated.sections.size() * getChannelCount(), T{});
 
             p_ = std::move(validated);
             s1_ = std::move(newState1);
@@ -95,7 +95,6 @@ namespace rtb {
             std::vector<T> newLastOutput(channelCount, T{});
             std::vector<char> newLastInputFinite(channelCount, char{ 1 });
 
-            channelCount_ = channelCount;
             s1_ = std::move(newState1);
             s2_ = std::move(newState2);
             lastOutput_ = std::move(newLastOutput);
@@ -104,13 +103,14 @@ namespace rtb {
 
         template <std::floating_point T>
         void SosFilterBank<T>::processFrame(std::span<const T> in, std::span<T> out) noexcept {
-            assert(in.size() == channelCount_);
-            assert(out.size() == channelCount_);
+            const std::size_t channelCount = getChannelCount();
+            assert(in.size() == channelCount);
+            assert(out.size() == channelCount);
 
             // Pass one reads every input sample before pass two writes anything through it, which
             // is what makes the whole frame in-place safe. A channel that is holding is seeded here
             // with the value it will keep.
-            for (std::size_t channel = 0; channel < channelCount_; ++channel) {
+            for (std::size_t channel = 0; channel < channelCount; ++channel) {
                 const T x = in[channel];
                 const bool finite = std::isfinite(x);
                 lastInputFinite_[channel] = finite ? char{ 1 } : char{ 0 };
@@ -120,8 +120,8 @@ namespace rtb {
             const std::size_t sectionCount = p_.sections.size();
             for (std::size_t section = 0; section < sectionCount; ++section) {
                 const BiquadCoefficients<T>& c = p_.sections[section];
-                const std::size_t base = section * channelCount_;
-                for (std::size_t channel = 0; channel < channelCount_; ++channel) {
+                const std::size_t base = section * channelCount;
+                for (std::size_t channel = 0; channel < channelCount; ++channel) {
                     // Re-read per section rather than partitioning the frame once: a partition
                     // needs a list of indices, which is an allocation or a cap on the channel count.
                     if (lastInputFinite_[channel] == char{ 0 })
@@ -138,13 +138,13 @@ namespace rtb {
             }
 
             // Unconditional: a holding channel already carries its held value in out.
-            for (std::size_t channel = 0; channel < channelCount_; ++channel)
+            for (std::size_t channel = 0; channel < channelCount; ++channel)
                 lastOutput_[channel] = out[channel];
         }
 
         template <std::floating_point T>
         T SosFilterBank<T>::filter(std::size_t channel, T x) noexcept {
-            assert(channel < channelCount_);
+            assert(channel < getChannelCount());
             if (!std::isfinite(x)) {
                 lastInputFinite_[channel] = char{ 0 };
                 return lastOutput_[channel];
@@ -154,7 +154,7 @@ namespace rtb {
             const std::size_t sectionCount = p_.sections.size();
             for (std::size_t section = 0; section < sectionCount; ++section) {
                 const BiquadCoefficients<T>& c = p_.sections[section];
-                const std::size_t i = section * channelCount_ + channel;
+                const std::size_t i = section * getChannelCount() + channel;
                 const T y = c.b0 * x + s1_[i];
                 s1_[i] = c.b1 * x - c.a1 * y + s2_[i];
                 s2_[i] = c.b2 * x - c.a2 * y;
@@ -170,7 +170,7 @@ namespace rtb {
                 s1_[i] = T{};
                 s2_[i] = T{};
             }
-            for (std::size_t channel = 0; channel < channelCount_; ++channel) {
+            for (std::size_t channel = 0; channel < getChannelCount(); ++channel) {
                 lastOutput_[channel] = T{};
                 lastInputFinite_[channel] = char{ 1 };
             }
@@ -178,15 +178,15 @@ namespace rtb {
 
         template <std::floating_point T>
         void SosFilterBank<T>::resetState(std::span<const T> steadyValuePerChannel) noexcept {
-            assert(steadyValuePerChannel.size() == channelCount_);
+            assert(steadyValuePerChannel.size() == getChannelCount());
 
             const std::size_t sectionCount = p_.sections.size();
-            for (std::size_t channel = 0; channel < channelCount_; ++channel) {
+            for (std::size_t channel = 0; channel < getChannelCount(); ++channel) {
                 const T steadyValue = steadyValuePerChannel[channel];
                 if (!std::isfinite(steadyValue)) {
                     for (std::size_t section = 0; section < sectionCount; ++section) {
-                        s1_[section * channelCount_ + channel] = T{};
-                        s2_[section * channelCount_ + channel] = T{};
+                        s1_[section * getChannelCount() + channel] = T{};
+                        s2_[section * getChannelCount() + channel] = T{};
                     }
                     lastOutput_[channel] = T{};
                     lastInputFinite_[channel] = char{ 1 };
@@ -198,7 +198,7 @@ namespace rtb {
                     // The fixed point of the recursion for a constant input, as in
                     // Biquad::resetState(steadyValue); y is also what the next section sees.
                     const BiquadCoefficients<T>& c = p_.sections[section];
-                    const std::size_t i = section * channelCount_ + channel;
+                    const std::size_t i = section * getChannelCount() + channel;
                     const T y = level * (c.b0 + c.b1 + c.b2) / (T{ 1 } + c.a1 + c.a2);
                     s1_[i] = (c.b1 + c.b2) * level - (c.a1 + c.a2) * y;
                     s2_[i] = c.b2 * level - c.a2 * y;

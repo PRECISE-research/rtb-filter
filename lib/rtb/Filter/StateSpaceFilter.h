@@ -40,8 +40,9 @@ namespace rtb {
         // 1.8e9 s, where a Unix or ROS 2 clock sits -- so prefer filterTimeStep(value, dt) or a
         // time measured from the start of the stream.
         //
-        // A first sample, and one arriving after a gap of half a cutoff period or more, are taken
-        // as the state rather than filtered; wasLastSampleSeeded() reports both. A non-finite
+        // A first sample, and with prewarp on one arriving after a gap of half a cutoff period or
+        // more, are taken as the state rather than filtered; wasLastSampleSeeded() reports both.
+        // With prewarp off a gap of any length is filtered. A non-finite
         // sample is held, and isLastInputFinite() reports it.
         //
         // The constructor and setParameters throw std::invalid_argument. The sample loop allocates

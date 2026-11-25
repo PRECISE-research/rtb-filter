@@ -26,6 +26,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rtb/Filter/DirectFormFilter.h"
@@ -762,6 +763,18 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runMovedFromFilterPassesInputThrough() {
+        bool failed{ false };
+        // A move empties b_; the stateless branch of filter() used to read b_[0].
+        DirectFormFilter<double> source;
+        const DirectFormFilter<double> moved(std::move(source));
+        failed |= checkClose(source.filter(0.25), 0.25, 0.0,  // NOLINT(bugprone-use-after-move)
+                             "a moved-from filter returns its input unchanged");
+        failed |= check(moved.getNumeratorCoefficients().size() == 1,
+                        "and the filter it moved into keeps b = {1}");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -787,6 +800,7 @@ namespace {
         { "holdsLastOutputOnNonFiniteInput", &runHoldsLastOutputOnNonFiniteInput },
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
         { "floatDivergesOnTheExpandedNotch", &runFloatDivergesOnTheExpandedNotch },
+        { "movedFromFilterPassesInputThrough", &runMovedFromFilterPassesInputThrough },
     };
 
     int usage(const char* program) {

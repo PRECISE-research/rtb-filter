@@ -9,7 +9,6 @@
 | [theory.md](theory.md) | the formulas as implemented, with the measurements behind each decision |
 | [benchmarks.md](benchmarks.md) | measured per-sample cost, the machine, and how much to trust it |
 | [tensor.md](tensor.md) | `Biquad` and `SosFilter` on `torch::Tensor`: enabling it, what runs, which guarantees hold, gradients, parity and cost |
-| [downstream-usage.md](downstream-usage.md) | what known consumers call, and what the compatibility layer keeps working |
 | [development/coding-conventions.md](development/coding-conventions.md) | what the code is written to, and where it departs from that on purpose |
 
 Also at the top of the repository: [README.md](../README.md) for the thirty-second example and the
