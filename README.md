@@ -7,7 +7,7 @@ plates and EMG, one sample at a time or a whole trial at once. No dependencies, 
 libtorch only if you include `rtb/Filter/TensorSample.h`.
 
 - Butterworth low-, high-, band-pass and band-stop designs as second-order sections, matching
-  `scipy.signal.butter` and `sosfilt` bit for bit
+  `scipy.signal.butter` to 1e-12 on the coefficients and `sosfilt` to 1e-12 on the output
 - Zero-lag `filtfilt` for recorded data, with the multi-pass cutoff correction
 - A variable-timestep state-space filter that also returns velocity and acceleration
   (van den Bogert et al. 2013), for streams whose samples do not arrive on a clock
@@ -113,7 +113,9 @@ use `harmonicNotchBank` where the absolute level is the measurement. Unwrap angl
 
 - `y[n] = sum_k b[k] x[n-k] - sum_{k>=1} a[k] y[n-k]`, with `a[0]` normalised to 1. Index `k` means `z^-k`.
 - Design and set-up validate everything and throw `std::invalid_argument` naming the offending value.
-- `filter`, `process`, `resetState` and every observer are `noexcept` and allocation-free.
+- `filter`, `process`, `resetState` and every observer are `noexcept` and allocation-free, except
+  `StateSpaceFilter`'s `filter`, `filterTimeStep` and `process`, which throw under
+  `TimestampPolicy::Throw`.
 - A NaN or infinite input returns the last valid output and leaves the state untouched;
   `isLastInputFinite()` reports it.
 - Run-time filtering is real-valued; `Polynomial` and `TransferFunction` stay complex for analysis.

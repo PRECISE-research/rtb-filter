@@ -6,4 +6,5 @@ filter_add_test_suite(testFilterBank
             channelCountChangeResetsState
             nonFiniteInputIsHeldPerChannel
             rejectsBadSetUp
-            bothTypesAndStreams)
+            bothTypesAndStreams
+            movedFromBankHasNoChannels)

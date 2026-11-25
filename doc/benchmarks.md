@@ -182,7 +182,7 @@ the same number for every one of these.
 | `Biquad<float>` | 28 |
 | `SosParameters<double>` | 32 |
 | `SosFilter<double>` | 72 |
-| `SosFilterBank<double>` | 136 |
+| `SosFilterBank<double>` | 128 |
 | `DirectFormFilter<double>` | 240 |
 | `StateSpaceFilter<double>` | 144 |
 | `CombFilter<double>` | 144 |

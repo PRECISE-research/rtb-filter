@@ -938,6 +938,21 @@ namespace {
         return failed ? 1 : 0;
     }
 
+    int runMovedFromCancellerPassesInputThrough() {
+        bool failed{ false };
+        // A move empties the weights and the reference and keeps the parameters; filter() used to
+        // write reference_[0..2*harmonics) into the empty buffer.
+        AdaptiveLineCanceller<double> source;
+        const AdaptiveLineCanceller<double> moved(std::move(source));
+        failed |= checkClose(source.filter(0.25), 0.25, 0.0,  // NOLINT(bugprone-use-after-move)
+                             "a moved-from canceller returns its input unchanged");
+        failed |= checkClose(source.getHarmonicAmplitude(1), 0.0, 0.0,
+                             "and reports no harmonic rather than reading the empty weights");
+        failed |= check(moved.getWeights().size() == 2 * moved.getParameters().harmonics,
+                        "and the canceller it moved into keeps its weights");
+        return failed ? 1 : 0;
+    }
+
     struct Case {
         const char* name;
         int (*run)();
@@ -961,6 +976,7 @@ namespace {
         { "rejectsInvalidHelperArguments", &runRejectsInvalidHelperArguments },
         { "floatAgreesWithDouble", &runFloatAgreesWithDouble },
         { "streamsBothTypes", &runStreamsBothTypes },
+        { "movedFromCancellerPassesInputThrough", &runMovedFromCancellerPassesInputThrough },
     };
 
     int usage(const char* program) {

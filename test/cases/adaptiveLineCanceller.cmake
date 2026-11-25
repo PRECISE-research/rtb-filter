@@ -16,4 +16,5 @@ filter_add_test_suite(testAdaptiveLineCanceller
             rejectsInvalidParameters
             rejectsInvalidHelperArguments
             floatAgreesWithDouble
-            streamsBothTypes)
+            streamsBothTypes
+            movedFromCancellerPassesInputThrough)

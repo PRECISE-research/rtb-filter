@@ -69,6 +69,7 @@ namespace rtb {
 
         public:
             // A default-constructed filter is the identity: b = {1}, a = {1} and no state at all.
+            // A moved-from one has no coefficients either, and filter() returns its input unchanged.
             DirectFormFilter() = default;
             explicit DirectFormFilter(const TransferFunction<T>& tf);
 
