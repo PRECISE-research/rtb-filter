@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-04
 
 The first version with tests, documentation and a stated contract. Two long-standing numerical defects
 are corrected, and both corrections move results: see **Numerical behaviour changes** below, and
