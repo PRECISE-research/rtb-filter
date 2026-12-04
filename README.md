@@ -23,7 +23,7 @@ libtorch only if you include `rtb/Filter/TensorSample.h`.
 ```cmake
 include(FetchContent)
 FetchContent_Declare(Filter GIT_REPOSITORY https://github.com/PRECISE-research/rtb-filter.git
-                            GIT_TAG v1.0.0)
+                            GIT_TAG 1.0.0)
 FetchContent_MakeAvailable(Filter)
 target_link_libraries(app PRIVATE rtb::Filter)
 ```

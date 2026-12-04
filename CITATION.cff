@@ -10,9 +10,10 @@ authors:
     given-names: Monica
 license: Apache-2.0
 repository-code: "https://github.com/PRECISE-research/rtb-filter"
-# Tracks lib/rtb/Filter/Version.h, which is where the project() call reads the version from. There
-# is no date-released here because nothing has been released under this version yet.
+# Tracks lib/rtb/Filter/Version.h, which is where the project() call reads the version from, and
+# the date of the matching tag.
 version: 1.0.0
+date-released: "2026-12-04"
 keywords:
   - digital filter
   - Butterworth
